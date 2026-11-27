@@ -44,7 +44,8 @@ class ServoSpec:
     hole_dia: float = 1.8  #: measured
     shaft_offset: float = 5.9  #: shaft axis from the body end (measured)
     top_height: float = 3.8  #: gear boss above the body (measured)
-    shaft_height: float = 3.0  #: spline above the gear housing. ASSUMED
+    #: spline above the gear boss; not measured, it ends inside the fitted horn. ASSUMED
+    shaft_height: float = 3.0
     mass_g: float = 13.5  #: vendor figure, confirmed by the user
     #: Single-sided horn (supplied with the servo, measured): shaft center to tip, and
     #: 4 holes along the arm; the last is ``horn_last_hole`` from the tip.
@@ -52,6 +53,16 @@ class ServoSpec:
     horn_hole_pitch: float = 2.5
     horn_holes: int = 4
     horn_last_hole: float = 1.9
+    horn_thickness: float = 1.5  #: arm thickness (measured)
+    horn_gap: float = 2.4  #: gear boss ↔ arm underside, horn pushed fully onto the spline (measured)
+    #: gear boss ↔ top of the fitted horn's center, spline included, horn screw not (measured)
+    horn_height: float = 4.5
+    horn_center_dia: float = 7.0  #: raised center. ASSUMED
+
+    @property
+    def horn_center_raise(self) -> float:
+        """How far the horn's center stands proud of the arm, away from the servo."""
+        return self.horn_height - self.horn_gap - self.horn_thickness
 
 
 NEMA17_SPEC = Nema17Spec()
@@ -102,14 +113,18 @@ def servo_ft90m() -> Solid:
 
 
 def servo_horn() -> Solid:
-    """FT90M single-sided horn. Origin: shaft axis on the horn's back face; arm toward +X,
-    thickness along +Z (``horn_thickness`` ASSUMED 1.8 mm).
+    """FT90M single-sided horn. Origin: shaft axis in the plane of the arm's outer face (away
+    from the servo); arm toward +X, thickness along +Z (toward the servo), raised center
+    toward -Z. Fitted, the arm's inner face is ``horn_gap`` above the gear boss.
     """
-    thickness = 1.8
-    hub = cylinder(d=7, h=thickness, fn=32)
+    thickness = FT90M_SPEC.horn_thickness
+    hub = cylinder(d=FT90M_SPEC.horn_center_dia, h=thickness, fn=32)
     arm = hull(
-        cylinder(d=7, h=thickness, fn=32),
+        cylinder(d=FT90M_SPEC.horn_center_dia, h=thickness, fn=32),
         cylinder(d=3.4, h=thickness, fn=24).translate([FT90M_SPEC.horn_length - 1.7, 0, 0]),
+    )
+    center = cylinder(d=FT90M_SPEC.horn_center_dia, h=FT90M_SPEC.horn_center_raise, fn=32).translate(
+        [0, 0, -FT90M_SPEC.horn_center_raise]
     )
     holes = [
         cylinder(d=1.2, h=thickness + 2, fn=12).translate(
@@ -117,4 +132,4 @@ def servo_horn() -> Solid:
         )
         for i in range(FT90M_SPEC.horn_holes)
     ]
-    return ((hub | arm) - holes).color("WhiteSmoke")
+    return ((hub | arm | center) - holes).color("WhiteSmoke")
