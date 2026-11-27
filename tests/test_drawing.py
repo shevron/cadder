@@ -1,6 +1,11 @@
-"""1:1 SVG drawings and Markdown tables."""
+"""SVG drawings, their PDF export and Markdown tables."""
 
-from cadder.drawing import SvgDrawing, markdown_table, stroke
+import itertools
+import re
+
+import pytest
+
+from cadder.drawing import SvgDrawing, markdown_table, spread, stroke, write_pdf
 
 
 def test_drawing_flips_y_and_sizes_the_sheet_in_mm() -> None:
@@ -36,4 +41,33 @@ def test_markdown_table() -> None:
         "|---|------|---|",
         "| 1 | hole | 2.5 |",
         "| 2 | slot | 10 |",
+    ]
+
+
+def test_spread_keeps_labels_apart_and_leaves_clear_ones_alone() -> None:
+    assert spread([0, 10, 20], 3) == [0, 10, 20]
+    moved = spread([0, 10, 10.2, 10.4, 12], 3)
+    assert moved[0] == 0
+    assert all(b - a >= 3 - 1e-6 for a, b in itertools.pairwise(moved))
+
+
+def test_scale_and_origin_place_model_points_on_the_sheet() -> None:
+    drawing = SvgDrawing(100, 100, origin=(10, 20), scale=0.5)
+    drawing.circle(40, 60, 4, "")
+    assert drawing.elements == ['<circle cx="30" cy="50" r="2" />']
+
+
+def test_chain_dimensions_label_the_spacings() -> None:
+    drawing = SvgDrawing(100, 100)
+    drawing.chain_dimensions([0, 12.5, 50], "x", 0, -1)
+    assert [e.split(">")[1].split("<")[0] for e in drawing.elements if e.startswith("<text")] == ["12.5", "37.5"]
+
+
+def test_pdf_pages_have_the_sheet_sizes(tmp_path) -> None:
+    path = tmp_path / "sheets.pdf"
+    write_pdf(path, [SvgDrawing(254, 127), SvgDrawing(127, 254)])
+    boxes = re.findall(rb"/MediaBox \[ ?0 0 ([\d.]+) ([\d.]+) ?\]", path.read_bytes())
+    assert [(float(w), float(h)) for w, h in boxes] == [
+        pytest.approx((720, 360), abs=0.01),  # 254 mm = 10 in = 720 pt
+        pytest.approx((360, 720), abs=0.01),
     ]

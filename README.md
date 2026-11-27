@@ -57,7 +57,7 @@ complete small example.
 | `cadder.materials` | `Material`, `PrintProfile` and `MaterialLibrary`, which reads a project's materials TOML and print profiles folder |
 | `cadder.regions` | `Box` / `Cylinder` regions that select faces and nodes for loads, supports and limits; `Placement` |
 | `cadder.checks` | `DesignError`, `run_design_checks` |
-| `cadder.drawing` | `SvgDrawing` (1:1 sheets in mm with y up: drilling templates, cutting layouts) and `markdown_table` |
+| `cadder.drawing` | `SvgDrawing` (sheets in mm with y up, 1:1 or scaled, with dimension labels: drilling templates, cutting layouts), `write_pdf` and `markdown_table` |
 | `cadder.fem` | The FEM check (needs FreeCAD's gmsh and CalculiX): STL cleaning, meshing, CalculiX, failure index, verdicts with spec and geometry hashes, reports and pictures |
 | `cadder.diff` | The design diff between git revisions: per-revision snapshots, part and assembly comparison, a self-contained HTML report with a 3D viewer |
 | `cadder.render` | STL export and PythonSCAD renders (normal and all-sides inspection views) |
