@@ -8,7 +8,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
-from cadder.fem.runner import FemResult, export_part_stl
+from cadder.fem.runner import FemResult, criterion_key, export_part_stl
 from cadder.fem.stl import clean_stl
 from cadder.part import MaterialPart, Part
 
@@ -23,13 +23,48 @@ def file_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
+def _governing_line(result: FemResult) -> list[str]:
+    """The criterion with the highest utilization, and the picture to look at first."""
+    if not result.criteria:
+        return []
+    top = max(result.criteria, key=lambda c: c.utilization)
+    sheet = f"viz/{top.case}_sheet.png"
+    picture = f"; overview picture: [{sheet}]({sheet})" if sheet in result.pictures else ""
+    return [f"Governing: {top.name} ({top.case}) at {top.utilization:.0%}, {top.status.value}{picture}", ""]
+
+
+def _comparison(result: FemResult) -> list[str]:
+    """How the utilizations changed since the baseline run (the previous or the official one)."""
+    baseline = result.baseline
+    if not baseline:
+        return []
+    before = baseline["utilization"]
+    assert isinstance(before, dict)
+    lines = [
+        f"## Change since {baseline['source']} ({baseline['finished'] or 'date unknown'}: {baseline['status']})",
+        "",
+        "| Criterion | Load case | Before | Now | Change |",
+        "|---|---|---|---|---|",
+    ]
+    for c in result.criteria:
+        old = before.get(criterion_key(c.name, c.case))
+        change = "new" if old is None else f"{c.utilization - old:+.0%}".replace("-0%", "+0%")
+        shown = "-" if old is None else f"{old:.0%}"
+        lines.append(f"| {c.name} | {c.case} | {shown} | {c.utilization:.0%} | {change} |")
+    gone = sorted(set(before) - {criterion_key(c.name, c.case) for c in result.criteria})
+    if gone:
+        lines += ["", f"No longer checked: {', '.join(gone)}"]
+    return [*lines, ""]
+
+
 def markdown(result: FemResult) -> str:
-    """The report: verdict, criteria, sanity checks, assumptions."""
+    """The report: verdict, criteria, change since the baseline, sanity checks, assumptions."""
     lines = [
         f"# FEM check: {result.part}",
         "",
-        f"**Verdict: {result.status.value}** ({result.seconds:g} s)",
+        f"**Verdict: {result.status.value}** ({result.seconds:g} s, {result.finished or 'not run'})",
         "",
+        *_governing_line(result),
         "| Criterion | Load case | Value | Limit | Used | Status |",
         "|---|---|---|---|---|---|",
     ]
@@ -37,7 +72,7 @@ def markdown(result: FemResult) -> str:
         lines.append(
             f"| {c.name} | {c.case} | {c.value:g} | {c.limit:g} {c.unit} | {c.utilization:.0%} | {c.status.value} |"
         )
-    lines += ["", "Details:", ""]
+    lines += ["", *_comparison(result), "Details:", ""]
     lines += [f"- {c.name} ({c.case}): {c.detail}" for c in result.criteria if c.detail]
     lines += ["", "## Sanity checks", ""]
     lines += [f"- {'ok' if c.ok else '**FAILED**'} {c.name}: {c.detail}" for c in result.checks]
@@ -47,7 +82,8 @@ def markdown(result: FemResult) -> str:
         lines += [
             "",
             "Utilization = failure index × safety factor (1.0 = at the allowable; blue is fine, "
-            "red is over). The `.vtu` files open in ParaView or FreeCAD.",
+            "red is over). `<case>_sheet.png` shows the front utilization, both hot-spot close-ups "
+            "and the displacement on one image. The `.vtu` files open in ParaView or FreeCAD.",
         ]
     lines += ["", "## Assumed inputs", ""]
     lines += [f"- {a}" for a in result.assumed]

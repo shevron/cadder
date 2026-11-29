@@ -4,10 +4,14 @@ import math
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
+import numpy as np
+from numpy.typing import NDArray
+
 from cadder.regions import Region
-from cadder.tools import find_tool
+from cadder.tools import gmsh_command
 from cadder.types import Vec3
 
 #: Nodes closer than this (mm) are the same node.
@@ -35,6 +39,16 @@ class Mesh:
     faces: list[TriFace]
     size: float
     strategy: int = 0  #: index into STRATEGIES that produced it
+
+    @cached_property
+    def face_corners(self) -> NDArray[np.float64]:
+        """Corner positions of every boundary face (faces × 3 corners × 3)."""
+        return np.array([[self.nodes[n] for n in face.nodes[:3]] for face in self.faces]).reshape(-1, 3, 3)
+
+    @cached_property
+    def face_normals(self) -> NDArray[np.float64]:
+        """Outward unit normal of every boundary face (faces × 3)."""
+        return np.array([face.normal for face in self.faces]).reshape(-1, 3)
 
     def min_tet_volume(self) -> float:
         """Smallest signed volume of a tetrahedron (≤ 0 means an inverted or flat element)."""
@@ -129,7 +143,7 @@ def mesh_stl(stl: Path, field: SizeField, workdir: Path, name: str, first_strate
         msh.unlink(missing_ok=True)
         try:
             result = subprocess.run(
-                [str(find_tool("gmsh")), "-3", "-nopopup", str(geo), "-o", str(msh), "-v", "1"],
+                [*gmsh_command(), "-3", "-nopopup", str(geo), "-o", str(msh), "-v", "1"],
                 capture_output=True,
                 text=True,
                 timeout=GMSH_TIMEOUT_S,
@@ -137,8 +151,13 @@ def mesh_stl(stl: Path, field: SizeField, workdir: Path, name: str, first_strate
         except subprocess.TimeoutExpired:
             last = f"timed out after {GMSH_TIMEOUT_S} s (is the STL too fine? use CADDER_FN=20)"
             continue
+        errors = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith("Error")]
         if result.returncode == 0 and msh.is_file():
-            mesh = read_msh(msh, used.near)
+            try:
+                mesh = read_msh(msh, used.near)
+            except RuntimeError as exc:  # gmsh may report an error, exit 0 and write no volume mesh
+                last = f"{exc} ({' '.join(errors[:1])})"
+                continue
             if mesh.min_tet_volume() > 0:
                 mesh.strategy = index
                 return mesh
@@ -291,27 +310,19 @@ def cover_region(mesh: Mesh, region: Region, sample_count: int = SAMPLES) -> lis
     Sampling each face (instead of testing its centroid) makes the covered area, and so the
     loads and supports built from it, nearly independent of the element size.
     """
-    lower, upper = region.bounds()
+    lower, upper = (np.array(bound) for bound in region.bounds())
+    corners = mesh.face_corners
+    near = np.all((corners.max(axis=1) >= lower - 1e-6) & (corners.min(axis=1) <= upper + 1e-6), axis=1)
+    candidates = np.flatnonzero(near & region.faces_toward(mesh.face_normals))
     bary = _sub_triangles(sample_count)
+    points = np.einsum("sk,fkj->fsj", np.array(bary), corners[candidates])
+    inside = region.contains_points(points.reshape(-1, 3)).reshape(len(candidates), len(bary))
     covers = []
-    for face in mesh.faces:
-        a, b, c = (mesh.nodes[k] for k in face.nodes[:3])
-        if any(max(a[i], b[i], c[i]) < lower[i] - 1e-6 or min(a[i], b[i], c[i]) > upper[i] + 1e-6 for i in range(3)):
-            continue
-        samples = tuple(
-            ((la, lb, lc), face.area / (sample_count * sample_count))
-            for la, lb, lc in bary
-            if region.matches(
-                (
-                    la * a[0] + lb * b[0] + lc * c[0],
-                    la * a[1] + lb * b[1] + lc * c[1],
-                    la * a[2] + lb * b[2] + lc * c[2],
-                ),
-                face.normal,
-            )
-        )
-        if samples:
-            covers.append(Cover(face, samples))
+    for row, index in enumerate(candidates.tolist()):
+        if inside[row].any():
+            face = mesh.faces[index]
+            area = face.area / (sample_count * sample_count)
+            covers.append(Cover(face, tuple((bary[k], area) for k in np.flatnonzero(inside[row]).tolist())))
     return covers
 
 

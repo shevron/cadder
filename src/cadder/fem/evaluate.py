@@ -1,9 +1,12 @@
 """Judging results: failure index of printed material, displacement limits and verdicts."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+
+import numpy as np
+from numpy.typing import NDArray
 
 from cadder.fem.ccx import Tensor, local_axes
 from cadder.fem.mesh import Mesh
@@ -44,42 +47,56 @@ class Strengths:
     shear_build: float  #: shear between layers (ASSUMED equal to ``build``)
 
 
-def to_local(stress: Tensor, build: Vec3) -> list[list[float]]:
-    """The stress tensor in material axes (1, 2 in the layer plane, 3 along the build)."""
-    axes = local_axes(build)
-    sxx, syy, szz, sxy, syz, szx = stress
-    matrix = [[sxx, sxy, szx], [sxy, syy, syz], [szx, syz, szz]]
-    return [
-        [sum(axes[i][a] * matrix[a][b] * axes[j][b] for a in range(3) for b in range(3)) for j in range(3)]
-        for i in range(3)
-    ]
+def to_local(stresses: NDArray[np.float64], build: Vec3) -> NDArray[np.float64]:
+    """Stress tensors (rows ``xx, yy, zz, xy, yz, zx``) as 3 × 3 matrices in material axes (1, 2 in
+    the layer plane, 3 along the build)."""
+    axes = np.array(local_axes(build))
+    xx, yy, zz, xy, yz, zx = np.asarray(stresses, dtype=float).T
+    matrices = np.stack([np.stack([xx, xy, zx], -1), np.stack([xy, yy, yz], -1), np.stack([zx, yz, zz], -1)], -2)
+    local: NDArray[np.float64] = np.einsum("ia,nab,jb->nij", axes, matrices, axes)
+    return local
 
 
-def failure_index(stress: Tensor, build: Vec3, allow: Strengths) -> tuple[float, str]:
-    """Failure index (1 = at the allowable) and the mode that governs it.
+def failure_indices(
+    stresses: NDArray[np.float64], build: Vec3, allow: Strengths
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Failure index of every stress row (1 = at the allowable), and whether the in-plane mode
+    governs it (else the interlayer mode).
 
     Modes: ``in-plane`` (largest in-plane principal stress, tension or compression, over the
     in-plane strength) and ``interlayer`` (tension across the layers and shear between them,
     combined quadratically).
     """
-    local_stress = to_local(stress, build)
-    mean = (local_stress[0][0] + local_stress[1][1]) / 2
-    radius = math.hypot((local_stress[0][0] - local_stress[1][1]) / 2, local_stress[0][1])
-    in_plane = (abs(mean) + radius) / allow.in_plane
-    tension = max(local_stress[2][2], 0.0) / allow.build
-    shear = math.hypot(local_stress[0][2], local_stress[1][2]) / allow.shear_build
-    interlayer = math.hypot(tension, shear)
-    return (in_plane, "in-plane") if in_plane >= interlayer else (interlayer, "interlayer")
+    local_stress = to_local(stresses, build)
+    mean = (local_stress[:, 0, 0] + local_stress[:, 1, 1]) / 2
+    radius = np.hypot((local_stress[:, 0, 0] - local_stress[:, 1, 1]) / 2, local_stress[:, 0, 1])
+    in_plane = (np.abs(mean) + radius) / allow.in_plane
+    tension = np.maximum(local_stress[:, 2, 2], 0.0) / allow.build
+    shear = np.hypot(local_stress[:, 0, 2], local_stress[:, 1, 2]) / allow.shear_build
+    interlayer = np.hypot(tension, shear)
+    governs_in_plane = in_plane >= interlayer
+    return np.where(governs_in_plane, in_plane, interlayer), governs_in_plane
+
+
+def _mode(governs_in_plane: bool) -> str:
+    """Name of the governing failure mode."""
+    return "in-plane" if governs_in_plane else "interlayer"
+
+
+def failure_index(stress: Tensor, build: Vec3, allow: Strengths) -> tuple[float, str]:
+    """Failure index of one stress state and the mode that governs it (see :func:`failure_indices`)."""
+    values, in_plane = failure_indices(np.array([stress]), build, allow)
+    return float(values[0]), _mode(bool(in_plane[0]))
 
 
 def stress_components(stress: Tensor, build: Vec3) -> tuple[float, float, float]:
     """In-plane principal stress of largest magnitude, stress across the layers (signed) and
     shear between the layers, all in MPa."""
-    local_stress = to_local(stress, build)
+    local_stress = to_local(np.array([stress]), build)[0]
     mean = (local_stress[0][0] + local_stress[1][1]) / 2
     radius = math.hypot((local_stress[0][0] - local_stress[1][1]) / 2, local_stress[0][1])
     principal = mean + radius if abs(mean + radius) >= abs(mean - radius) else mean - radius
-    return principal, local_stress[2][2], math.hypot(local_stress[0][2], local_stress[1][2])
+    return float(principal), float(local_stress[2][2]), math.hypot(local_stress[0][2], local_stress[1][2])
 
 
 @dataclass(frozen=True)
@@ -96,23 +113,25 @@ class StressResult:
 
 def stress_result(
     mesh: Mesh,
-    stresses: dict[int, Tensor],
+    stresses: Mapping[int, Tensor],
     build: Vec3,
     allow: Strengths,
     excluded: set[int],
 ) -> StressResult:
     """Failure index over all nodes, and over the nodes away from loads and supports."""
-    peak = (-1.0, 0, "")
-    robust = (-1.0, 0, "")
-    for node, tensor in stresses.items():
-        index_value, mode = failure_index(tensor, build, allow)
-        if index_value > peak[0]:
-            peak = (index_value, node, mode)
-        if node not in excluded and index_value > robust[0]:
-            robust = (index_value, node, mode)
-    if robust[1] == 0:
-        robust = peak
-    return StressResult(peak[0], peak[1], peak[2], robust[0], robust[1], robust[2])
+    nodes = np.fromiter(stresses, dtype=np.int64, count=len(stresses))
+    values, in_plane = failure_indices(np.array(list(stresses.values())), build, allow)
+    peak = int(np.argmax(values))
+    kept = ~np.isin(nodes, np.fromiter(excluded, dtype=np.int64, count=len(excluded)))
+    robust = int(np.flatnonzero(kept)[np.argmax(values[kept])]) if kept.any() else peak
+    return StressResult(
+        float(values[peak]),
+        int(nodes[peak]),
+        _mode(bool(in_plane[peak])),
+        float(values[robust]),
+        int(nodes[robust]),
+        _mode(bool(in_plane[robust])),
+    )
 
 
 def near_nodes(mesh: Mesh, seeds: set[int], radius: float) -> set[int]:

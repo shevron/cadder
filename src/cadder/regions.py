@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import numpy as np
+from numpy.typing import NDArray
 from pythonscad import cube, cylinder
 
 from cadder.geometry import FN_HOLE
@@ -46,6 +48,16 @@ def _faces_toward(facing: Vec3 | None, tol_deg: float, normal: Sequence[float] |
     return _dot(_unit(normal), _unit(facing)) >= math.cos(math.radians(tol_deg))
 
 
+def _faces_toward_all(facing: Vec3 | None, tol_deg: float, normals: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Which rows of ``normals`` pass a region's ``facing`` filter."""
+    if facing is None:
+        return np.ones(len(normals), dtype=bool)
+    lengths = np.linalg.norm(normals, axis=1)
+    cosines = normals @ np.array(_unit(facing)) / np.where(lengths > 0, lengths, 1.0)
+    passing: NDArray[np.bool_] = (cosines >= math.cos(math.radians(tol_deg))) & (lengths > 0)
+    return passing
+
+
 @dataclass(frozen=True)
 class Box:
     """An axis-aligned box from ``lo`` to ``hi`` (mm)."""
@@ -58,6 +70,15 @@ class Box:
     def contains(self, p: Sequence[float]) -> bool:
         """Whether point ``p`` lies in the box."""
         return all(self.lo[i] <= p[i] <= self.hi[i] for i in range(3))
+
+    def contains_points(self, points: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Which rows of ``points`` (n × 3) lie in the box."""
+        inside: NDArray[np.bool_] = np.all((points >= np.array(self.lo)) & (points <= np.array(self.hi)), axis=1)
+        return inside
+
+    def faces_toward(self, normals: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Which rows of ``normals`` (n × 3) pass the ``facing`` filter."""
+        return _faces_toward_all(self.facing, self.facing_tol_deg, normals)
 
     def matches(self, centroid: Sequence[float], normal: Sequence[float] | None = None) -> bool:
         """Whether a face with this centroid and outward normal belongs to the region."""
@@ -106,6 +127,20 @@ class Cylinder:
         along = _dot(rel, self.axis)
         radial = math.sqrt(max(0.0, _dot(rel, rel) - along * along))
         return abs(along) <= self.half_length and self.inner_radius <= radial <= self.radius
+
+    def contains_points(self, points: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Which rows of ``points`` (n × 3) lie in the cylinder (or ring)."""
+        relative = points - np.array(self.center)
+        along = relative @ np.array(self.axis)
+        radial = np.sqrt(np.maximum(0.0, np.einsum("ij,ij->i", relative, relative) - along * along))
+        inside: NDArray[np.bool_] = (
+            (np.abs(along) <= self.half_length) & (self.inner_radius <= radial) & (radial <= self.radius)
+        )
+        return inside
+
+    def faces_toward(self, normals: NDArray[np.float64]) -> NDArray[np.bool_]:
+        """Which rows of ``normals`` (n × 3) pass the ``facing`` filter."""
+        return _faces_toward_all(self.facing, self.facing_tol_deg, normals)
 
     def matches(self, centroid: Sequence[float], normal: Sequence[float] | None = None) -> bool:
         """Whether a face with this centroid and outward normal belongs to the region."""

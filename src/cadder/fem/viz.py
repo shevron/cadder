@@ -1,13 +1,16 @@
-"""Pictures of a FEM result: export the fields, then render them with VTK (FreeCAD's Python)."""
+"""Pictures of a FEM result: export the fields, then render them with VTK (one subprocess per load case)."""
 
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
+
 from cadder.fem.ccx import Tensor
-from cadder.fem.evaluate import Strengths, failure_index
+from cadder.fem.evaluate import Strengths, failure_indices
 from cadder.fem.mesh import Mesh
-from cadder.tools import find_tool
+from cadder.tools import vtk_python
 from cadder.types import Vec3
 
 RENDER_SCRIPT = Path(__file__).with_name("viz_render.py")
@@ -19,7 +22,8 @@ def node_utilization(
     stresses: dict[int, Tensor], build: Vec3, allow: Strengths, safety_factor: float
 ) -> dict[int, float]:
     """Failure index × safety factor at every node (1.0 = at the allowable)."""
-    return {n: failure_index(s, build, allow)[0] * safety_factor for n, s in stresses.items()}
+    values, _ = failure_indices(np.array(list(stresses.values())), build, allow)
+    return dict(zip(stresses, (values * safety_factor).tolist(), strict=True))
 
 
 def _outward_triangles(mesh: Mesh, index: dict[int, int]) -> list[list[int]]:
@@ -67,18 +71,22 @@ def write_case_data(
     path.write_text(json.dumps(data, separators=(",", ":")))
 
 
+def _render_case(data: Path, out_dir: Path) -> list[Path]:
+    """Render the pictures and ``.vtu`` of one data file; returns the files written."""
+    result = subprocess.run(
+        [str(vtk_python()), str(RENDER_SCRIPT), str(data), str(out_dir)],
+        capture_output=True,
+        text=True,
+        timeout=RENDER_TIMEOUT_S,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"rendering {data.name} failed: {result.stderr.strip()[-300:]}")
+    return [out_dir / name for name in result.stdout.split() if name]
+
+
 def render(data_files: list[Path], out_dir: Path) -> list[Path]:
-    """Render the pictures and ``.vtu`` of every data file; returns the files written."""
+    """Render the pictures and ``.vtu`` of every data file (in parallel); returns the files written."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    for data in data_files:
-        result = subprocess.run(
-            [str(find_tool("python")), str(RENDER_SCRIPT), str(data), str(out_dir)],
-            capture_output=True,
-            text=True,
-            timeout=RENDER_TIMEOUT_S,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"rendering {data.name} failed: {result.stderr.strip()[-300:]}")
-        written += [out_dir / name for name in result.stdout.split() if name]
-    return written
+    with ThreadPoolExecutor(max_workers=max(1, len(data_files))) as pool:
+        written = pool.map(_render_case, data_files, [out_dir] * len(data_files))
+    return [path for files in written for path in files]

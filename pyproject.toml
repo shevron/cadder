@@ -11,6 +11,7 @@ license = "LGPL-3.0-or-later"
 license-files = ["LICENSE", "LICENSES/*.txt"]
 requires-python = ">=3.14"
 dependencies = [
+    "numpy>=2",
     "planegcs>=0.9.6",  # FreeCAD's sketch solver (CPSK); macOS builds it from source: brew install eigen boost
     "pythonscad>=1.1",
     "reportlab>=5.1.2",
@@ -22,8 +23,10 @@ dependencies = [
 module-name = ["cadder", "cpsk_core"]
 
 [project.optional-dependencies]
-diff = ["numpy>=2", "manifold3d>=3.0"]
-photo = ["numpy>=2", "opencv-python-headless>=4.10", "pillow>=11", "pillow-heif>=0.20"]  # cadder.photo
+diff = ["manifold3d>=3.0"]
+# cadder.fem: the mesher, the picture renderer and the installer of CalculiX (``cadder fem-setup``)
+fem = ["gmsh>=4.15", "py-rattler>=0.29", "vtk>=9.7"]
+photo = ["opencv-python-headless>=4.10", "pillow>=11", "pillow-heif>=0.20"]  # cadder.photo
 dev = ["mypy>=1.10", "pytest>=8", "ruff>=0.6"]
 
 [project.scripts]
@@ -63,7 +66,7 @@ strict = true
 cache_dir = ".mypy_cache"
 
 [[tool.mypy.overrides]]
-module = ["cadder.fem.viz_render", "cadder.freecad.build"]  # run in FreeCAD's Python, not this one
+module = ["cadder.fem.viz_render", "cadder.freecad.build"]  # untyped scripts run in a subprocess (VTK, FreeCAD)
 ignore_errors = true
 ignore_missing_imports = true
 

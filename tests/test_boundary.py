@@ -6,7 +6,7 @@ import sys
 
 import cadder
 
-#: run inside FreeCAD's Python
+#: scripts run in a subprocess (FreeCAD's Python; VTK, which only the fem extra has)
 FREECAD_ONLY = {"cadder.freecad.build", "cadder.fem.viz_render"}
 
 

@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 from demo.project import LIBRARY
 from pythonscad import cube, export
@@ -16,8 +17,8 @@ from cadder.fem.evaluate import (
     worst,
 )
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
-from cadder.fem.report import spec_hash, status_lines
-from cadder.fem.runner import RunOptions, analyze
+from cadder.fem.report import markdown, spec_hash, status_lines
+from cadder.fem.runner import RunOptions, analyze, criterion_key
 from cadder.fem.solve import proportional
 from cadder.fem.stl import clean_stl
 from cadder.part import (
@@ -235,8 +236,36 @@ def test_viz_writes_pictures_and_a_vtu_for_every_load_case(tmp_path):
     result = analyze(beam_part((0, 0, 1)), tmp_path, options, log=lambda _: None, stl=stl)
     assert not [n for n in result.notes if n.startswith("pictures not written")], result.notes
     names = {p.split("/")[-1] for p in result.pictures}
-    assert {"tip_utilization.png", "tip_displacement.png", "tip_hotspot.png", "tip.vtu"} <= names
+    assert {"tip_utilization.png", "tip_displacement.png", "tip_hotspot.png", "tip_sheet.png", "tip.vtu"} <= names
     assert all((tmp_path / "beam" / p).stat().st_size > 1000 for p in result.pictures)
+
+
+@needs_solvers
+def test_a_second_run_reports_the_change_since_the_first(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, graded=False)
+    first = analyze(beam_part((0, 0, 1)), tmp_path, options, lambda _: None, stl)
+    assert first.baseline == {}
+    second = analyze(beam_part((1, 0, 0)), tmp_path, options, lambda _: None, stl)
+    assert second.baseline["source"] == "the previous run"
+    assert second.baseline["utilization"] == {criterion_key(c.name, c.case): c.utilization for c in first.criteria}
+    assert "## Change since the previous run" in markdown(second)
+
+
+def test_regions_test_many_points_and_normals_as_they_test_one():
+    points = [(x * 0.7, y * 0.7, z * 0.7) for x in range(-6, 7) for y in range(-6, 7) for z in range(-6, 7)]
+    normals = [(1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.6, 0.8, 0.0), (0.0, 1.0, 0.0)]
+    regions = [
+        (Box((-1, -2, -3), (2, 1, 0.5), facing=(1, 0, 0)), (0.0, 0.0, 0.0)),
+        (
+            Cylinder((0.5, 0, 0), (0, 0, 1), 3.0, 2.0, inner_radius=1.0, facing=(0, 1, 0), facing_tol_deg=60),
+            (2.5, 0, 0),
+        ),
+    ]
+    for region, inside in regions:
+        assert region.contains_points(np.array(points)).tolist() == [region.contains(p) for p in points]
+        assert region.faces_toward(np.array(normals)).tolist() == [region.matches(inside, n) for n in normals]
 
 
 def test_placement_turns_vectors_boxes_and_cylinders():

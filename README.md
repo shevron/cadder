@@ -58,7 +58,7 @@ complete small example.
 | `cadder.regions` | `Box` / `Cylinder` regions that select faces and nodes for loads, supports and limits; `Placement` |
 | `cadder.checks` | `DesignError`, `run_design_checks` |
 | `cadder.drawing` | `SvgDrawing` (sheets in mm with y up, 1:1 or scaled, with dimension labels: drilling templates, cutting layouts), `write_pdf` and `markdown_table` |
-| `cadder.fem` | The FEM check (needs FreeCAD's gmsh and CalculiX): STL cleaning, meshing, CalculiX, failure index, verdicts with spec and geometry hashes, reports and pictures |
+| `cadder.fem` | The FEM check (the `fem` extra; CalculiX from `cadder fem-setup`): STL cleaning, meshing, CalculiX, failure index, verdicts with spec and geometry hashes, reports and pictures |
 | `cadder.diff` | The design diff between git revisions: per-revision snapshots, part and assembly comparison, a self-contained HTML report with a 3D viewer |
 | `cadder.render` | STL export and PythonSCAD renders (normal and all-sides inspection views) |
 | `cadder.photo` | Measuring parts from photos: a printed ChArUco target, rectification (camera pose, scale, perspective), sub-pixel edges and holes in mm, parallax correction, a photo quality check, a feature file drawn back onto the photo (`photo` extra) |
@@ -91,13 +91,15 @@ A project adds its own commands through `Project.commands`, and can offer its ow
 (`python -m mypackage`) with `cadder.cli.run(PROJECT)`.
 
 Environment: `CADDER_FN` lowers the facet count (the FEM export uses 20);
-`CADDER_FREECAD_BIN_DIR` points to FreeCAD's `bin` folder (`ccx`, `gmsh`, `freecadcmd`; default:
-`/Applications/FreeCAD.app/Contents/Resources/bin`); `PYTHONSCAD` to the PythonSCAD app.
+`CADDER_CCX` picks the CalculiX binary for the FEM checks, `CADDER_TOOLS_DIR` where
+`cadder fem-setup` installs it (default `~/.cache/cadder/tools`); `CADDER_FREECAD_BIN_DIR` points
+to FreeCAD's `bin` folder (`freecadcmd`, and the fallback `ccx`, `gmsh` and Python with VTK;
+default: `/Applications/FreeCAD.app/Contents/Resources/bin`); `PYTHONSCAD` to the PythonSCAD app.
 
 ## Development
 
 ```bash
-uv sync --extra dev --extra diff --extra photo   # from the workspace root, or here
+uv sync --extra dev --extra diff --extra fem --extra photo   # from the workspace root, or here
 uv run python -m pytest              # cadder's tests (tests/, on the fixture project)
 uv run mypy && uv run ruff check .   # strict types and lint; `plotzker` imports are banned (TID251)
 make test-cpsk-core                  # (workspace root) cpsk_core's tests on FreeCAD's Python 3.11

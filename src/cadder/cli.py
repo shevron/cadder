@@ -11,6 +11,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder part NAME [--json]    # a part's print/FEM properties (--json: for an FEM reviewer)
     cadder fem-status            # FEM state of every part, stale verdicts flagged
     cadder fem NAME...           # FEM check of parts → fem/results/, fem/verdicts.toml
+    cadder fem-setup             # install CalculiX for the FEM checks, show the tools in use
     cadder diff [A [B]]          # parts changed between git revisions
     cadder all                   # check, stl, the project's extra outputs, render
     cadder photo COMMAND         # measure parts from photos (docs/photo.md; the photo extra)
@@ -244,12 +245,14 @@ def _fem_command(
     ] = False,
     out: OutDir = None,
 ) -> None:
-    """FEM check of parts (needs FreeCAD's gmsh and CalculiX); exit code 1 unless all pass."""
+    """FEM check of parts (needs the fem extra and `fem-setup`); exit code 1 unless all pass."""
     project: Project = ctx.obj
     from cadder.fem.runner import RunOptions
 
-    options = RunOptions(size, refine.value, not uniform, solver, viz, project.spec)
-    folder = out or project.path("fem")
+    official = project.path("fem")
+    folder = out or official
+    reference = official if folder.resolve() != official.resolve() else None
+    options = RunOptions(size, refine.value, not uniform, solver, viz, project.spec, reference)
     if not run_fem(project, names, folder, options, record=not no_record):
         raise typer.Exit(1)
 
@@ -263,6 +266,17 @@ def _fem_status_command(
     """Show the FEM state of every part; stale verdicts are flagged."""
     project: Project = ctx.obj
     typer.echo("\n".join(fem_status(project, not no_geometry)))
+
+
+def _fem_setup_command(
+    force: Annotated[bool, typer.Option(help="Reinstall CalculiX even if it is installed.")] = False,
+) -> None:
+    """Install CalculiX (conda-forge's build) for the FEM checks and show the tools they use."""
+    from cadder.fem.install import install_calculix
+    from cadder.tools import fem_tool_lines
+
+    install_calculix(force, log=typer.echo)
+    typer.echo("\n".join(fem_tool_lines()))
 
 
 def _diff_command(
@@ -331,6 +345,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("part", _part_command),
     ("fem", _fem_command),
     ("fem-status", _fem_status_command),
+    ("fem-setup", _fem_setup_command),
     ("diff", _diff_command),
     ("freecad", _freecad_command),
     ("all", _all_command),

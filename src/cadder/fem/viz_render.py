@@ -1,9 +1,11 @@
-"""Renders one load case with VTK. Runs in FreeCAD's Python, not in the project environment.
+"""Renders one load case with VTK, in a subprocess (the project's Python with the ``fem`` extra,
+or FreeCAD's): standard library and VTK only.
 
 Usage: python viz_render.py DATA.json OUT_DIR   (prints the file names it wrote)
 
 Writes <case>_utilization.png (and _rear), <case>_displacement.png, <case>_hotspot.png (and
-_rear) and <case>.vtu (the undeformed mesh with displacement and utilization fields).
+_rear), <case>_sheet.png (front utilization, both hot-spot close-ups and displacement on one
+image) and <case>.vtu (the undeformed mesh with displacement and utilization fields).
 Shapes are drawn deformed (scale printed on the image) over a faint ghost of the original.
 """
 
@@ -16,6 +18,9 @@ from pathlib import Path
 import vtk
 
 UTIL_RANGE = (0.0, 2.0)
+#: Size of a single picture and of one panel of the sheet (pixels), and their label font sizes.
+PICTURE_SIZE, PANEL_SIZE = (1200, 850), (800, 566)
+PICTURE_FONT, PANEL_FONT = 15, 13
 
 
 def load(path):
@@ -85,8 +90,8 @@ def displacement_colors(top):
     return ctf
 
 
-def render(poly, ghost, colors, rng, field, bar_title, text, camera, marker, out, size=(1200, 850)):
-    """One image."""
+def render(poly, ghost, colors, rng, field, bar_title, text, camera, marker, size=PICTURE_SIZE, font=PICTURE_FONT):
+    """One image (``vtkImageData``)."""
     poly.GetPointData().SetActiveScalars(field)
     mapper = vtk.vtkPolyDataMapper()
     mapper.SetInputData(poly)
@@ -128,14 +133,14 @@ def render(poly, ghost, colors, rng, field, bar_title, text, camera, marker, out
     bar.SetPosition(0.9, 0.2)
     bar.GetTitleTextProperty().SetColor(0, 0, 0)
     bar.GetLabelTextProperty().SetColor(0, 0, 0)
-    renderer.AddActor2D(bar)
+    renderer.AddViewProp(bar)
     label = vtk.vtkTextActor()
     label.SetInput(text)
     label.SetPosition(12, 12)
     label.GetTextProperty().SetColor(0, 0, 0)
-    label.GetTextProperty().SetFontSize(15)
+    label.GetTextProperty().SetFontSize(font)
     label.GetTextProperty().SetLineSpacing(1.2)
-    renderer.AddActor2D(label)
+    renderer.AddViewProp(label)
     window = vtk.vtkRenderWindow()
     window.SetOffScreenRendering(1)
     window.SetMultiSamples(4)
@@ -151,10 +156,33 @@ def render(poly, ghost, colors, rng, field, bar_title, text, camera, marker, out
     grab = vtk.vtkWindowToImageFilter()
     grab.SetInput(window)
     grab.Update()
+    image = vtk.vtkImageData()
+    image.DeepCopy(grab.GetOutput())
+    window.Finalize()
+    return image
+
+
+def write_png(image, path):
+    """Save an image as PNG."""
     writer = vtk.vtkPNGWriter()
-    writer.SetFileName(str(out))
-    writer.SetInputConnection(grab.GetOutputPort())
+    writer.SetFileName(str(path))
+    writer.SetInputData(image)
     writer.Write()
+
+
+def _append(images, axis):
+    """Images side by side (axis 0) or stacked (axis 1: the first one at the bottom)."""
+    append = vtk.vtkImageAppend()
+    append.SetAppendAxis(axis)
+    for image in images:
+        append.AddInputData(image)
+    append.Update()
+    return append.GetOutput()
+
+
+def sheet(rows):
+    """One image of panels: ``rows`` from top to bottom, each a list of images from left to right."""
+    return _append([_append(row, 0) for row in reversed(rows)], 1)
 
 
 def write_vtu(data, path, disp, util):
@@ -199,7 +227,7 @@ def normalize(v):
 
 def _render_into(names, out, name, *args):
     """Render the picture ``name`` into ``out`` and note it in ``names``."""
-    render(*args, out / name)
+    write_png(render(*args), out / name)
     names.append(name)
 
 
@@ -276,6 +304,43 @@ def main():
             (hot_def, direction, 0.7 * diag),
             mark,
         )
+    status = data["lines"][0]
+    panel_args = (
+        (
+            view,
+            1.9 * diag,
+            center,
+            "utilization, front",
+            (utilization_colors(), UTIL_RANGE, "utilization", "utilization"),
+        ),
+        (
+            view,
+            0.7 * diag,
+            hot_def,
+            "hot spot (magenta ball), front",
+            (utilization_colors(), UTIL_RANGE, "utilization", "utilization"),
+        ),
+        (
+            back,
+            0.7 * diag,
+            hot_def,
+            "hot spot (magenta ball), rear",
+            (utilization_colors(), UTIL_RANGE, "utilization", "utilization"),
+        ),
+        (
+            view,
+            1.9 * diag,
+            center,
+            "displacement magnitude",
+            (displacement_colors(top), (0, top), "displacement_mm", "|u| [mm]"),
+        ),
+    )
+    panels = []
+    for index, (direction, distance, focal, title, look) in enumerate(panel_args):
+        text = f"{head if index == 0 else status}\n{title}\n{note}"
+        panels.append(render(deformed, ghost, *look, text, (focal, direction, distance), mark, PANEL_SIZE, PANEL_FONT))
+    write_png(sheet([panels[:2], panels[2:]]), out / f"{case}_sheet.png")
+    names.append(f"{case}_sheet.png")
     write_vtu(data, out / f"{case}.vtu", disp, util)
     names.append(f"{case}.vtu")
     print(" ".join(names))

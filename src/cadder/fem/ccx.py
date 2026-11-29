@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cadder.fem.mesh import Mesh
-from cadder.tools import find_tool
+from cadder.tools import find_ccx
 from cadder.types import Vec3
 
 Tensor = tuple[float, float, float, float, float, float]  #: xx, yy, zz, xy, yz, zx
@@ -131,7 +131,7 @@ def run_ccx(inp: Path, threads: int = 1) -> Results:
     """Run CalculiX on ``inp`` with ``threads`` threads and read ``<name>.frd``."""
     try:
         result = subprocess.run(
-            [str(find_tool("ccx")), inp.stem],
+            [str(find_ccx()), inp.stem],
             cwd=inp.parent,
             capture_output=True,
             text=True,

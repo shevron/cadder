@@ -65,12 +65,19 @@ cadder fem NAME... [--viz] [--refine auto|always|never] [--size MM] [--uniform]
                    [--no-record] [--out DIR]
 ```
 
-It needs gmsh and CalculiX (bundled in FreeCAD.app, or set `CADDER_FREECAD_BIN_DIR`). The part is
+It needs cadder's `fem` extra (the gmsh and VTK Python packages, and py-rattler) and CalculiX:
+`cadder fem-setup` installs conda-forge's build (about 26 MB, no conda needed) into
+`~/.cache/cadder/tools` (`CADDER_TOOLS_DIR`) and lists the tools a check would use. CalculiX is
+looked for in this order: `CADDER_CCX` (a `ccx` binary of your own), the one `fem-setup`
+installed, `ccx` or `ccx_2.xx` (Homebrew's name) on `PATH`, and FreeCAD's bundled copy
+(`CADDER_FREECAD_BIN_DIR`); gmsh and VTK fall back to FreeCAD's too. FreeCAD's `ccx` gives the
+same results but solves on one core, about half as fast. The part is
 exported in its analysis frame with 20-facet holes (`CADDER_FN=20`, in a subprocess), cleaned,
 meshed (quadratic tetrahedra, fine near loads and supports) and solved per load case. A second,
 finer mesh is solved only when some criterion is between **0.6 and 1.6** of its limit (or with
 `--refine always`), and then the two are compared. Load cases that are multiples of each other
-are solved once. A small part takes about 10 s, a large bracket a minute or two with pictures.
+are solved once, in parallel. A small part takes about 10 s, a large bracket about 30-40 s with
+pictures.
 
 **Official and diagnostic runs.** A plain run is the official check: it writes
 `fem/results/NAME/` (git-ignored: `report.md`, `result.json`, `part.json`, `final.msh`,
@@ -79,6 +86,11 @@ verdict, date, a hash of the cleaned STL and a hash of the part properties; if e
 changes the verdict is stale and the check must be repeated). **Diagnostic runs** (a finer mesh,
 a different size) use `--no-record --out DIR` so they overwrite neither the official result nor
 the verdict. The official verdict is always the one from the default settings.
+
+**Comparison.** Each run keeps the result before it (`previous_result.json`), and the report
+gives the change of every criterion's utilization since then; a diagnostic run (`--out`
+elsewhere) is compared with the official result instead. The report also names the governing
+criterion and its overview picture.
 
 ## Reading a result
 
@@ -103,6 +115,8 @@ the verdict. The official verdict is always the one from the default settings.
   exceeds the limit, and how much the peak changed between meshes.
 - **Pictures** (`viz/`): deformed shape over a ghost, colored by utilization (blue fine, orange at
   the allowable, red over) or displacement; a magenta ball marks the governing point.
+  `<case>_sheet.png` has the front utilization, the hot spot from the front and the rear, and the
+  displacement on one image: look at it first, and at the single pictures only when needed.
 
 ## Assembly checks: deflections and play that add up
 

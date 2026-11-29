@@ -1,5 +1,6 @@
 """Run the FEM check of a part: mesh, solve every load case, judge, and write the results."""
 
+import datetime
 import json
 import math
 import os
@@ -54,6 +55,8 @@ SMALL_PART_SIZE, LARGE_PART_SIZE, SMALL_PART_LIMIT = 2.0, 2.2, 80.0
 GRADING, MAX_FAR_SIZE = 2.5, 6.0
 #: A second, finer mesh is solved when a criterion's utilization is inside this band.
 REFINE_BAND = (0.6, 1.6)
+#: The result of the run before, kept next to the new one for the comparison in the report.
+PREVIOUS_RESULT = "previous_result.json"
 
 
 @dataclass
@@ -93,6 +96,10 @@ class FemResult:
     files: dict[str, str] = field(default_factory=dict)
     pictures: list[str] = field(default_factory=list)
     seconds: float = 0.0
+    finished: str = ""  #: local date and time the run ended (ISO)
+    #: the result this one is compared with: ``source``, ``finished``, ``status`` and the
+    #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
+    baseline: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         """JSON-ready form."""
@@ -239,6 +246,9 @@ class RunOptions:
     viz: bool = False  #: also write pictures and a .vtu per load case
     #: the project's spec (``"package.module:PROJECT"``): the part is exported in a subprocess
     project: str = ""
+    #: folder of the official results a diagnostic run is compared with (``None``: compare with
+    #: the previous run in the same folder)
+    reference: Path | None = None
 
 
 def _size_field(part: MaterialPart, extent: float, options: RunOptions) -> SizeField:
@@ -435,6 +445,24 @@ def _pictures(
     return [f"viz/{f.name}" for f in written]
 
 
+def criterion_key(name: str, case: str) -> str:
+    """How a criterion is matched between two runs: ``"<criterion> (<case>)"``."""
+    return f"{name} ({case})"
+
+
+def _baseline(path: Path, source: str) -> dict[str, object]:
+    """What a run is compared with: the verdict and utilizations of the result in ``path``."""
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text())
+    return {
+        "source": source,
+        "finished": data.get("finished", ""),
+        "status": data.get("status", ""),
+        "utilization": {criterion_key(c["name"], c["case"]): c["utilization"] for c in data.get("criteria", [])},
+    }
+
+
 def _keep_only(work: Path, tag: str) -> None:
     """Keep the files of mesh ``tag`` under the fixed name ``final``; delete the others."""
     for path in list(work.glob("coarse*")) + list(work.glob("fine*")):
@@ -463,10 +491,16 @@ def analyze(
     started = time.time()
     work = out_dir / part.name
     work.mkdir(parents=True, exist_ok=True)
+    if (work / "result.json").is_file():
+        (work / "result.json").replace(work / PREVIOUS_RESULT)
     for old in work.glob("*"):
-        if old.is_file():
+        if old.is_file() and old.name != PREVIOUS_RESULT:
             old.unlink()
     result = FemResult(part.name, Status.PASS)
+    if options.reference is not None:
+        result.baseline = _baseline(options.reference / part.name / "result.json", "the official result")
+    else:
+        result.baseline = _baseline(work / PREVIOUS_RESULT, "the previous run")
 
     log(f"  exporting and cleaning the STL ({FEM_FACETS} facets per hole)")
     raw = stl or work / "part_raw.stl"
@@ -531,6 +565,7 @@ def analyze(
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             result.notes.append(f"pictures not written: {exc}")
     result.seconds = round(time.time() - started, 1)
+    result.finished = datetime.datetime.now().isoformat(timespec="seconds")
     _keep_only(work, tag)
     (work / "result.json").write_text(json.dumps(result.to_dict(), indent=2))
     (work / "part.json").write_text(json.dumps(part.to_dict(), indent=2))
