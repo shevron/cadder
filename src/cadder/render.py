@@ -70,7 +70,7 @@ def export_stls(
     written = []
     for name in select(names, [n for n, p in parts.items() if p.stl]):
         path = out_dir / f"{name}.stl"
-        export(parts[name].build(), str(path))
+        export(parts[name].print_solid(), str(path))
         log(f"wrote {shown(project, path)}")
         written.append(path)
     return written
@@ -152,7 +152,11 @@ def render_pngs(
                     from pythonscad import show
                     from cadder.project import load_project
                     project = load_project({project.spec!r})
-                    show({{**project.parts(), **project.assemblies()}}[{name!r}].build())
+                    parts = project.parts()
+                    if {name!r} in parts:
+                        show(parts[{name!r}].print_solid())
+                    else:
+                        show(project.assemblies()[{name!r}].build())
                     """
                 )
             )

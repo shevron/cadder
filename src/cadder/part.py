@@ -1,6 +1,9 @@
 """Parts: what a project makes or buys, with everything the checks need to know about it.
 
-* :class:`Part`: a name, a description and the geometry in its output orientation (the STL).
+* :class:`Part`: a :class:`~cadder.component.Component` with geometry. ``part.solid()`` is the
+  geometry in the part's model frame (where its handles are, and where assemblies place it);
+  ``part.print_solid()`` turns it onto the print bed or cutting sheet by ``print_pose``.
+* :class:`PurchasedPart`: bought, not made (no STL); :mod:`cadder.hardware` subclasses it.
 * :class:`MaterialPart`: a concrete part of a known material (a plywood or metal plate, a
   purchased part, a print), with an optional :class:`FemSpec`: load cases, supports and allowed
   deflections.
@@ -8,19 +11,23 @@
   normal), which is also the axis of the material's layered properties.
 
 Units: mm, N, MPa, degrees, mm/s². Loads, supports and limits are given in the part's analysis
-frame (:attr:`MaterialPart.frame`): its output frame (the STL) or the installed frame (the
-part's assembly frame, where loads are easiest to state).
+frame (:attr:`MaterialPart.frame`): its output frame (the STL) or the installed frame (its model
+frame, where it sits in assemblies and loads are easiest to state).
 """
 
 import dataclasses
 import math
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, ClassVar, Self
 
+import numpy as np
+
+from cadder.component import Component, transform_handles
+from cadder.handles import compose, mirror_matrix
 from cadder.materials import Material, PrintProfile
 from cadder.regions import Region
-from cadder.types import Frame, Vec3
+from cadder.types import Frame, Matrix, Vec3
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -149,13 +156,62 @@ class FemSpec:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Part:
-    """A part of the project: a name, a description and its geometry."""
+class Part(Component):
+    """A part of the project: a component with geometry.
 
-    name: str  #: registry key and STL file name
-    description: str
-    build: Callable[[], Solid]  #: in its output orientation (print bed, cutting sheet...)
+    Every part gives its geometry the same way: :meth:`solid`, built once by :meth:`build`. A
+    subclass overrides :meth:`build` (as the hardware classes do); a project part without its
+    own class passes a ``builder`` instead. Parts compare equal by their fields (equal hardware
+    is interchangeable); the geometry, the handles and the print pose don't take part.
+    """
+
+    #: makes the geometry in the model frame (``None``: the subclass overrides :meth:`build`)
+    builder: Callable[[], Solid] | None = None
+    #: turns the model frame onto the print bed or cutting sheet (``None``: it already is)
+    print_pose: Matrix | None = field(default=None, compare=False)
     stl: bool = True  #: exported by the ``stl`` command (False: e.g. a purchased part)
+
+    def build(self) -> Solid:
+        """Make the geometry in the model frame (called once, by :meth:`solid`)."""
+        if self.builder is None:
+            raise NotImplementedError(f"part {self.name}: no geometry (give a builder or override build())")
+        return self.builder()
+
+    def solid(self) -> Solid:
+        """The geometry in the model frame, built on first use. Don't modify it: transforms
+        return new solids, but setting attributes on it would change every later call's."""
+        cached: Solid | None = self.__dict__.get("_solid")
+        if cached is None:
+            cached = self.build()
+            object.__setattr__(self, "_solid", cached)
+        return cached
+
+    def print_solid(self) -> Solid:
+        """The geometry in its output orientation: on the print bed (the STL) or cutting sheet."""
+        return self.solid() if self.print_pose is None else self.solid().align(self.print_pose)
+
+    def mirrored(self, normal: Sequence[float], *, name: str, description: str | None = None) -> Self:
+        """The mirror image through the plane through the origin with ``normal``: geometry and
+        handles mirrored together (the handles become left-handed), printed the same side up."""
+        mirror = mirror_matrix(normal)
+        pose = None if self.print_pose is None else _mirrored_pose(self.print_pose, normal)
+        changes: dict[str, object] = {
+            "name": name,
+            "description": self.description if description is None else description,
+            "builder": lambda: self.solid().mirror(list(normal)),
+            "handles": transform_handles(self.handles, mirror),
+            "print_pose": pose,
+            **self._mirrored_fields(normal, pose),
+        }
+        return dataclasses.replace(self, **changes)  # type: ignore[arg-type]
+
+    def _mirrored_fields(self, normal: Sequence[float], pose: Matrix | None) -> dict[str, object]:
+        """Fields of a subclass that change in the mirror image."""
+        return {}
+
+    def analysis_geometry(self) -> Solid:
+        """The part in its analysis frame."""
+        return self.print_solid()
 
     @property
     def fem_status(self) -> str:
@@ -165,10 +221,6 @@ class Part:
     def unchecked_state(self) -> str | None:
         """Why no FEM verdict applies to this part, or ``None`` if one should."""
         return self.fem_status
-
-    def analysis_geometry(self) -> Solid:
-        """The part in its analysis frame."""
-        return self.build()
 
     def listing(self) -> str:
         """Its line in the list of parts."""
@@ -202,8 +254,6 @@ class MaterialPart(Part):
     #: ``frame``; ``None`` for an isotropic material
     material_axis: Vec3 | None = None
     frame: Frame = "output"
-    #: the geometry in ``frame`` when that is not the output frame (``None``: :attr:`build`)
-    analysis: Callable[[], Solid] | None = None
     structural: bool = True  #: carries load, so it needs an FEM check
     fem: FemSpec | None = None
     mirror_of: str | None = None  #: exact mirror image of this part: its check applies
@@ -212,14 +262,27 @@ class MaterialPart(Part):
         """Check the axis, the analysis geometry and the FEM state."""
         if self.material_axis is not None and math.isclose(math.hypot(*self.material_axis), 0):
             raise ValueError(f"part {self.name}: zero material axis")
-        if self.frame == "installed" and self.analysis is None:
-            raise ValueError(f"part {self.name}: an installed analysis frame needs `analysis`")
         if self.fem is not None and not self.structural:
             raise ValueError(f"part {self.name}: a non-structural part has no FEM spec")
 
     def analysis_geometry(self) -> Solid:
-        """The part in its analysis frame."""
-        return (self.analysis or self.build)()
+        """The part in its analysis frame: the model frame, or the output frame."""
+        return self.solid() if self.frame == "installed" else self.print_solid()
+
+    def _mirrored_fields(self, normal: Sequence[float], pose: Matrix | None) -> dict[str, object]:
+        """The image is covered by this part's FEM check; its material axis is mirrored."""
+        axis = None if self.material_axis is None else self._mirror_in_frame(self.material_axis, normal, pose)
+        return {"fem": None, "mirror_of": self.name, "material_axis": axis}
+
+    def _mirror_in_frame(self, vector: Vec3, normal: Sequence[float], pose: Matrix | None) -> Vec3:
+        """A direction given in the analysis frame, in the mirror image's analysis frame."""
+        mirror = np.asarray(mirror_matrix(normal))
+        if self.frame == "output":  # from this print to the image's print (model frames between)
+            original = np.eye(4) if self.print_pose is None else np.asarray(self.print_pose)
+            image = np.eye(4) if pose is None else np.asarray(pose)
+            mirror = image @ mirror @ np.linalg.inv(original)
+        x, y, z = (float(v) for v in mirror[:3, :3] @ np.asarray(vector, dtype=float))
+        return x, y, z
 
     @property
     def axis(self) -> Vec3:
@@ -340,6 +403,13 @@ class PrintedPart(MaterialPart):
     def _knockdowns(self) -> tuple[float, float]:
         return self.profile.stiffness_factor, self.profile.strength_factor
 
+    def _mirrored_fields(self, normal: Sequence[float], pose: Matrix | None) -> dict[str, object]:
+        """The build direction is the material axis: mirrored with it."""
+        fields = super()._mirrored_fields(normal, pose)
+        fields["build_direction"] = self._mirror_in_frame(self.build_direction, normal, pose)
+        del fields["material_axis"]  # set from the build direction
+        return fields
+
     def _setup_label(self) -> str:
         return f"{self.profile.name}/{self.material.name:<6}"
 
@@ -361,6 +431,24 @@ class PrintedPart(MaterialPart):
             *super().assumed_inputs(),
             f"print profile {self.profile.name}: infill knockdown factors",
         ]
+
+
+@dataclass(frozen=True, kw_only=True)
+class PurchasedPart(Part):
+    """A part that is bought, not made: no STL. :mod:`cadder.hardware` subclasses it; a
+    project's own bought parts (a power supply, a controller board) can too, or use it with a
+    ``builder``."""
+
+    stl: bool = False
+
+
+def _mirrored_pose(pose: Matrix, normal: Sequence[float]) -> Matrix:
+    """The print pose of a mirror image: the original's print, mirrored through a vertical plane,
+    so it lies on the bed the same side up (through x = 0 if the mirror plane lies flat)."""
+    turned = np.asarray(pose, dtype=float)[:3, :3] @ np.asarray(normal, dtype=float)
+    bed_normal = turned if not math.isclose(math.hypot(turned[0], turned[1]), 0, abs_tol=1e-9) else (1, 0, 0)
+    bed_normal = (float(bed_normal[0]), float(bed_normal[1]), 0.0)
+    return compose(mirror_matrix(bed_normal), pose, mirror_matrix(normal))
 
 
 def plain(obj: object) -> object:

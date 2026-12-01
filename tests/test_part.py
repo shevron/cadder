@@ -1,16 +1,22 @@
 """Parts: classes, materials, profiles, FEM specs and regions."""
 
-import pytest
-from demo.project import BLOCK, LIBRARY
+import dataclasses
 
+import pytest
+from demo.project import BLOCK, LIBRARY, PLATE
+from pythonscad import cube
+
+from cadder.handles import Handle, face_handle, handle
 from cadder.part import (
     FemSpec,
     LoadCase,
     MaterialPart,
+    Part,
     PrintedPart,
     Support,
 )
 from cadder.regions import Box, Cylinder, select_faces
+from cadder.testing import bounding_box, handle_problems, volume
 
 
 def test_unknown_profile_and_material_are_reported():
@@ -25,7 +31,7 @@ def test_effective_properties_apply_the_knockdowns():
     part = PrintedPart(
         name="p",
         description="",
-        build=lambda: None,  # type: ignore[arg-type, return-value]
+        builder=lambda: None,  # type: ignore[arg-type, return-value]
         material=material,
         profile=profile,
         build_direction=(0, 0, 1),
@@ -52,7 +58,7 @@ def test_non_structural_part_cannot_have_a_fem_spec():
         MaterialPart(
             name="p",
             description="",
-            build=lambda: None,  # type: ignore[arg-type, return-value]
+            builder=lambda: None,  # type: ignore[arg-type, return-value]
             material=LIBRARY.material("petg"),
             structural=False,
             fem=spec,
@@ -80,3 +86,98 @@ def test_moment_load_is_a_plain_dataclass_in_json():
         for load in case["loads"]
     }
     assert kinds <= {"force", "moment", "acceleration"}
+
+
+# --- the part as a component: geometry, frames, handles, mirror image --------------------------
+
+
+def _wedge(**fields: object) -> PrintedPart:
+    """A part modeled standing up (its model frame), printed lying on its side."""
+    defaults: dict[str, object] = {
+        "name": "wedge",
+        "description": "a block standing up",
+        "builder": lambda: cube([10, 4, 30]),
+        "handles": {
+            "top": Handle(face_handle([5, 2, 30], (0, 0, 1)), "face"),
+            "holes": tuple(Handle(face_handle([x, 0, 15], (0, -1, 0)), "hole", 3) for x in (3, 7)),
+        },
+        "print_pose": handle([0, 0, 0], [0, 90, 0]),  # lying down: z → -x
+        "material": LIBRARY.material("petg"),
+        "profile": LIBRARY.profile(),
+        "build_direction": (1, 0, 0),
+        "frame": "installed",
+        "fem": FemSpec((LoadCase("a", "", (), "test"),), (Support("s", Box((0,) * 3, (1,) * 3), ""),)),
+    }
+    return PrintedPart(**(defaults | fields))  # type: ignore[arg-type]
+
+
+def test_solid_is_built_once():
+    calls = []
+    part = Part(name="p", description="", builder=lambda: calls.append(1) or cube(1))
+    assert part.solid() is part.solid()
+    assert calls == [1]
+
+
+def test_a_part_without_geometry_says_so():
+    with pytest.raises(NotImplementedError, match="no geometry"):
+        Part(name="p", description="").solid()
+
+
+def test_print_solid_applies_the_print_pose():
+    part = _wedge()
+    low, high = bounding_box(part.print_solid())
+    assert high[2] - low[2] == pytest.approx(10)  # lying down: the 10 mm side is the height
+    assert bounding_box(part.solid())[1][2] == pytest.approx(30)  # the model frame is unchanged
+
+
+def test_the_analysis_frame_picks_the_geometry():
+    assert bounding_box(_wedge().analysis_geometry())[1][2] == pytest.approx(30)
+    output = _wedge(frame="output", fem=None)
+    assert bounding_box(output.analysis_geometry())[1][2] - bounding_box(output.analysis_geometry())[0][2] == (
+        pytest.approx(10)
+    )
+
+
+def test_handles_by_name_and_group():
+    part = _wedge()
+    assert part.handle("top").kind == "face"
+    assert part.handle("holes", 1).origin == (7, 0, 15)
+    assert list(part.all_handles()) == ["top", "holes[0]", "holes[1]"]
+    with pytest.raises(KeyError, match="a group of 2"):
+        part.handle("holes")
+    with pytest.raises(KeyError, match="no handle 'nope'"):
+        part.handle("nope")
+
+
+def test_parts_compare_by_their_fields():
+    part = _wedge()
+    same = dataclasses.replace(part, handles={}, print_pose=None)
+    assert part == same  # geometry, handles and pose don't take part
+    assert part != dataclasses.replace(part, name="other")
+
+
+def test_mirrored_part_mirrors_geometry_handles_and_material_axis():
+    part = _wedge()
+    image = part.mirrored((1, 0, 0), name="wedge_mirror")
+    low, high = bounding_box(image.solid())
+    assert low[0] == pytest.approx(-10) and high[0] == pytest.approx(0)
+    assert image.handle("holes", 1).origin == pytest.approx((-7, 0, 15))
+    assert image.handle("top").z == pytest.approx((0, 0, 1))
+    assert image.fem is None and image.mirror_of == "wedge"
+    assert image.build_direction == pytest.approx((-1, 0, 0))
+    print_low, print_high = bounding_box(image.print_solid())
+    assert print_low[2] == pytest.approx(bounding_box(part.print_solid())[0][2])  # same side down
+    assert print_high[2] - print_low[2] == pytest.approx(10)
+    assert volume(image.print_solid()) == pytest.approx(volume(part.print_solid()))
+
+
+def test_mirror_through_a_flat_plane_keeps_the_print_on_the_bed():
+    part = _wedge(print_pose=None, frame="output", fem=None, build_direction=(0, 0, 1))
+    image = part.mirrored((0, 0, 1), name="flipped")  # upside down in the model frame
+    assert image.print_pose is None
+    assert image.build_direction == pytest.approx((0, 0, -1))
+
+
+@pytest.mark.parametrize("part", [BLOCK, PLATE], ids=lambda part: part.name)
+def test_fixture_part_handles_sit_on_their_faces(part):
+    assert part.handles and handle_problems(part) == []

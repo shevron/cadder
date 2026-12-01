@@ -9,5 +9,6 @@ Vec3 = tuple[float, float, float]
 Matrix = list[list[float]]
 
 #: The coordinate frame a part is analyzed in: its output frame (the STL; for a print, the print
-#: bed) or its installed frame (the assembly's, where loads are easiest to state).
+#: bed) or its installed frame (its model frame, where assemblies place it and loads are easiest
+#: to state).
 Frame = Literal["output", "installed"]

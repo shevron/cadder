@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from cadder.checks import DesignError
 from cadder.cli import make_app
-from cadder.part import MaterialPart, Part, PrintedPart
+from cadder.part import MaterialPart, Part
 from cadder.project import Project, find_spec, load_project
 
 FIXTURE = Path(__file__).parent / "fixture"
@@ -57,19 +57,6 @@ def test_plain_part_has_no_fem_data() -> None:
         "units": "mm, N, MPa, degrees, mm/s²; displacement and loads in the analysis frame",
         "fem_status": "no material or FEM data yet",
     }
-
-
-def test_installed_frame_needs_its_own_geometry() -> None:
-    with pytest.raises(ValueError, match="installed"):
-        PrintedPart(
-            name="x",
-            description="",
-            build=BLOCK.build,
-            frame="installed",
-            build_direction=(0, 0, 1),
-            profile=BLOCK.profile,
-            material=BLOCK.material,
-        )
 
 
 def test_cli_exports_parts_marked_for_stl(tmp_path: Path) -> None:

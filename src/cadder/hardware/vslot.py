@@ -1,17 +1,21 @@
 """20 mm series V-slot extrusion, POM V-wheels and eccentric spacers. Dimensions in mm.
 
 The extrusion profiles are 2D sketches drawn as SVG files next to this module
-(``vslot_2020.svg``, ``vslot_2040.svg``); :func:`vslot_profile` loads them and
-:func:`vslot_x` / :func:`vslot_y` extrude them to length.
+(``vslot_2020.svg``, ``vslot_2040.svg``); :func:`vslot_profile` loads them and :class:`VSlot`
+extrudes them to length.
 """
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pythonscad import cylinder, linear_extrude
 
+from cadder.component import HandleSet
 from cadder.geometry import load_sketch
+from cadder.handles import Handle, face_handle, handle
+from cadder.hardware.model import Hardware
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -95,47 +99,101 @@ def vslot_profile(n: tuple[int, int] = (1, 1)) -> Solid:
     return profile
 
 
-def vslot_x(length: float, size: tuple[int, int] = (1, 1)) -> Solid:
-    """Extrusion along +X. Origin: lower-front-left corner of the profile at x = 0.
+@dataclass(frozen=True)
+class VSlot(Hardware):
+    """V-slot extrusion along +X. Origin: lower-front-left corner of the profile at x = 0.
 
     ``size`` = (units deep along Y, units tall along Z); the upright 4020 X beam is
-    ``vslot_x(length, (1, 2))``.
+    ``VSlot(length, (1, 2))``. Handles: ``start``, ``end`` (the end faces, at the profile's
+    center).
     """
-    return linear_extrude(vslot_profile(size), height=length).rotate([90, 0, 90]).color("LightGray")
+
+    CATEGORY = "extrusion"
+
+    length: float
+    size: tuple[int, int] = (1, 1)
+
+    def designation(self) -> str:
+        """The profile by its sides, short side first, and the length."""
+        sides = sorted(n * int(VSLOT_SPEC.unit) for n in self.size)
+        return f"V-slot {sides[0]}{sides[1]} × {self.length:g}"
+
+    def build(self) -> Solid:
+        return linear_extrude(vslot_profile(self.size), height=self.length).rotate([90, 0, 90]).color("LightGray")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        center_y, center_z = self.size[0] * VSLOT_SPEC.unit / 2, self.size[1] * VSLOT_SPEC.unit / 2
+        return {
+            "start": Handle(face_handle([0, center_y, center_z], (-1, 0, 0), (0, 1, 0)), "vslot_end"),
+            "end": Handle(face_handle([self.length, center_y, center_z], (1, 0, 0), (0, 1, 0)), "vslot_end"),
+        }
 
 
-def vslot_y(length: float, size: tuple[int, int] = (1, 1)) -> Solid:
-    """Extrusion along +Y, same profile convention (units along X, units along Z)."""
-    return (
-        linear_extrude(vslot_profile(size), height=length)
-        .rotate([90, 0, 0])
-        .translate([0, length, 0])
-        .color("LightGray")
-    )
+@dataclass(frozen=True)
+class VWheel(Hardware):
+    """V-wheel, solid, on 625 bearings. Origin: wheel center; axis along Y (rides on X-direction
+    rails).
+
+    Handles: ``front`` (-Y), ``back`` (+Y): the bearings' faces.
+    """
+
+    CATEGORY = "linear motion"
+
+    def designation(self) -> str:
+        return "V-wheel, solid, 625 bearings"
+
+    def build(self) -> Solid:
+        inner_dia = VWHEEL_SPEC.outer_dia - 2 * VSLOT_SPEC.groove_depth
+        cone = cylinder(d1=VWHEEL_SPEC.outer_dia, d2=inner_dia, h=VWHEEL_SPEC.width / 2 - 0.5, fn=48)
+        body = cylinder(d=inner_dia, h=VWHEEL_SPEC.width, center=True, fn=48) | cone | cone.mirror([0, 0, 1])
+        bore = cylinder(d=VWHEEL_SPEC.bore, h=VWHEEL_SPEC.width + 2, center=True, fn=24)
+        return (body - bore).rotate([90, 0, 0]).color("#202020")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        half = VWHEEL_SPEC.width / 2
+        return {
+            "front": Handle(face_handle([0, -half, 0], (0, -1, 0)), "bearing_face", VWHEEL_SPEC.bore, symmetric=True),
+            "back": Handle(face_handle([0, half, 0], (0, 1, 0)), "bearing_face", VWHEEL_SPEC.bore, symmetric=True),
+        }
 
 
-def vwheel() -> Solid:
-    """V-wheel. Origin: wheel center; axis along Y (rides on X-direction rails)."""
-    inner_dia = VWHEEL_SPEC.outer_dia - 2 * VSLOT_SPEC.groove_depth
-    cone = cylinder(d1=VWHEEL_SPEC.outer_dia, d2=inner_dia, h=VWHEEL_SPEC.width / 2 - 0.5, fn=48)
-    body = cylinder(d=inner_dia, h=VWHEEL_SPEC.width, center=True, fn=48) | cone | cone.mirror([0, 0, 1])
-    bore = cylinder(d=VWHEEL_SPEC.bore, h=VWHEEL_SPEC.width + 2, center=True, fn=24)
-    return (body - bore).rotate([90, 0, 0]).color("#202020")
+#: The eccentric spacer is modeled along +Z, then turned so that it extends along +Y.
+_SPACER_TURN = handle([0, 0, 0], [-90, 0, 0])
 
 
-def eccentric_spacer(rot: float = 0) -> Solid:
+@dataclass(frozen=True)
+class EccentricSpacer(Hardware):
     """Eccentric spacer.
 
-    Origin: on the boss axis at the plate-side face of the hex; the boss points -Y
-    (into the plate), the hex and wheel-side boss extend +Y. ``rot`` is the
-    adjustment angle; the bore sits ``offset`` off the boss axis.
+    Origin: on the boss axis at the plate-side face of the hex; the boss points -Y (into the
+    plate), the hex and wheel-side boss extend +Y. ``rot`` is the adjustment angle; the bore
+    sits ``offset`` off the boss axis.
+
+    Handles: ``plate`` (the hex's plate-side face, on the boss axis; size: the boss), ``wheel``
+    (the wheel-side boss's end, on the bore axis).
     """
-    body = (
-        cylinder(d=ECCENTRIC_SPEC.boss_dia, h=ECCENTRIC_SPEC.boss_length, fn=32).translate(
-            [0, 0, -ECCENTRIC_SPEC.boss_length]
+
+    CATEGORY = "linear motion"
+
+    rot: float = 0
+
+    def designation(self) -> str:
+        return f"Eccentric spacer {ECCENTRIC_SPEC.length:g} mm, M{ECCENTRIC_SPEC.bore:g}"
+
+    def build(self) -> Solid:
+        spec = ECCENTRIC_SPEC
+        body = (
+            cylinder(d=spec.boss_dia, h=spec.boss_length, fn=32).translate([0, 0, -spec.boss_length])
+            | cylinder(d=spec.hex_across_corners, h=spec.length, fn=6)
+            | cylinder(d=spec.boss_dia, h=spec.stack, fn=32)
         )
-        | cylinder(d=ECCENTRIC_SPEC.hex_across_corners, h=ECCENTRIC_SPEC.length, fn=6)
-        | cylinder(d=ECCENTRIC_SPEC.boss_dia, h=ECCENTRIC_SPEC.stack, fn=32)
-    )
-    bore = cylinder(d=ECCENTRIC_SPEC.bore, h=20, fn=20).translate([ECCENTRIC_SPEC.offset, 0, -5]).rotate([0, 0, rot])
-    return (body - bore).rotate([-90, 0, 0]).color("Gold")
+        bore = cylinder(d=spec.bore, h=20, fn=20).translate([spec.offset, 0, -5]).rotate([0, 0, self.rot])
+        return (body - bore).rotate([-90, 0, 0]).color("Gold")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        spec = ECCENTRIC_SPEC
+        bore_x = spec.offset * math.cos(math.radians(self.rot))
+        bore_y = spec.offset * math.sin(math.radians(self.rot))
+        plate = Handle(face_handle([0, 0, 0], (0, 0, -1)), "eccentric_boss", spec.boss_dia, symmetric=True)
+        wheel = Handle(face_handle([bore_x, bore_y, spec.stack], (0, 0, 1)), "bearing_face", spec.bore, symmetric=True)
+        return {"plate": plate.transformed(_SPACER_TURN), "wheel": wheel.transformed(_SPACER_TURN)}

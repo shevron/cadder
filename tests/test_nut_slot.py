@@ -3,7 +3,7 @@
 import pytest
 from pythonscad import union
 
-from cadder.hardware import hex_nut, metric
+from cadder.hardware import HexNut, metric
 from cadder.printing import _ROTATIONS, Tolerances, nut_slot
 from cadder.testing import bounding_box, volume
 
@@ -26,7 +26,7 @@ def test_orientation(axis, entrance):
 
 def test_nut_fits_flat_first_and_cannot_turn():
     slot = nut_slot(3, 10, "y", "+z")
-    nut = hex_nut(3).rotate([90, 0, 0])  # bolt axis along y, corners along x
+    nut = HexNut(3).solid().rotate([90, 0, 0])  # bolt axis along y, corners along x
     nut_lo, nut_hi = bounding_box(nut)
     cy = (nut_lo[1] + nut_hi[1]) / 2
     nut = nut.translate([0, -cy, 0])

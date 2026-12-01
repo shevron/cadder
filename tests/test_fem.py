@@ -66,7 +66,7 @@ def beam_part(build_direction: tuple[float, float, float]) -> PrintedPart:
     return PrintedPart(
         name="beam",
         description="test beam",
-        build=lambda: cube([L, W, H]),
+        builder=lambda: cube([L, W, H]),
         build_direction=build_direction,
         profile=profile,
         material=LIBRARY.material(profile.material),

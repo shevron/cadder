@@ -7,6 +7,7 @@ from pythonscad import cube
 
 from cadder.assembly import Assembly
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
+from cadder.handles import Handle, face_handle
 from cadder.materials import MaterialLibrary
 from cadder.part import FemSpec, Force, LoadCase, MaterialPart, Part, PrintedPart, Support
 from cadder.project import Project
@@ -20,7 +21,11 @@ PROFILE = LIBRARY.profile()
 BLOCK = PrintedPart(
     name="block",
     description="A printed block, loaded as a cantilever",
-    build=lambda: cube([20, 10, 10]),
+    builder=lambda: cube([20, 10, 10]),
+    handles={
+        "bottom": Handle(face_handle([10, 5, 0], (0, 0, -1)), "face"),
+        "wall": Handle(face_handle([0, 5, 5], (-1, 0, 0), (0, 1, 0)), "face"),
+    },
     build_direction=(0, 0, 1),
     profile=PROFILE,
     material=LIBRARY.material(PROFILE.material),
@@ -40,13 +45,14 @@ BLOCK = PrintedPart(
 PLATE = MaterialPart(
     name="plate",
     description="A steel plate",
-    build=lambda: cube([40, 20, 2]),
+    builder=lambda: cube([40, 20, 2]),
+    handles={"top": Handle(face_handle([20, 10, 2], (0, 0, 1)), "face")},
     material=LIBRARY.material("steel"),
     structural=False,
     stl=False,
 )
 #: A part with no material yet
-TAG = Part(name="tag", description="A printed tag", build=lambda: cube([5, 5, 1]))
+TAG = Part(name="tag", description="A printed tag", builder=lambda: cube([5, 5, 1]))
 
 PARTS: dict[str, Part] = {p.name: p for p in (BLOCK, PLATE, TAG)}
 
@@ -54,16 +60,16 @@ ASSEMBLIES = {
     "stack": Assembly(
         name="stack",
         description="The block on the plate",
-        build=lambda: [PLATE.build(), BLOCK.build().translate([10, 5, 2])],
+        build=lambda: [PLATE.solid(), BLOCK.solid().translate([10, 5, 2])],
     )
 }
 
 
 def _components() -> list[Component]:
     return [
-        Component("plate", PLATE.build(), "base", (200, 200, 200)),
-        Component("block_0", BLOCK.build().translate([0, 5, 2]), "slider", (255, 140, 0)),
-        Component("block_1", BLOCK.build().translate([20, 5, 2]), "slider", (255, 140, 0)),
+        Component("plate", PLATE.solid(), "base", (200, 200, 200)),
+        Component("block_0", BLOCK.solid().translate([0, 5, 2]), "slider", (255, 140, 0)),
+        Component("block_1", BLOCK.solid().translate([20, 5, 2]), "slider", (255, 140, 0)),
     ]
 
 
@@ -82,7 +88,7 @@ SLIDE = FreeCadAssembly(
 
 
 def _checks() -> Iterator[tuple[bool, str]]:
-    yield PLATE.build is not None, "the plate exists"
+    yield PLATE.builder is not None, "the plate exists"
     yield BLOCK.fem is not None, "the block has an FEM spec"
 
 

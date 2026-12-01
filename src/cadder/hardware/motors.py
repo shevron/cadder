@@ -5,6 +5,10 @@ from typing import TYPE_CHECKING
 
 from pythonscad import cube, cylinder, hull, linear_extrude, square
 
+from cadder.component import HandleSet
+from cadder.handles import Handle, face_handle
+from cadder.hardware.model import DOWN, UP, Hardware, axial_handle
+
 if TYPE_CHECKING:
     from pythonscad import Solid
 
@@ -69,67 +73,138 @@ NEMA17_SPEC = Nema17Spec()
 FT90M_SPEC = ServoSpec()
 
 
-def nema17(length: float = NEMA17_SPEC.length) -> Solid:
-    """NEMA17. Origin: center of the mounting face (base of the boss); shaft +Z, body -Z."""
-    outline = square([NEMA17_SPEC.width - 2 * NEMA17_SPEC.chamfer] * 2, center=True).offset(
-        delta=NEMA17_SPEC.chamfer, chamfer=True
-    )
-    body = linear_extrude(outline, height=length).translate([0, 0, -length])
-    holes = [
-        cylinder(d=3, h=NEMA17_SPEC.hole_depth + 1, fn=12).translate(
-            [sx * NEMA17_SPEC.hole_pitch / 2, sy * NEMA17_SPEC.hole_pitch / 2, -NEMA17_SPEC.hole_depth]
-        )
-        for sx in (-1, 1)
-        for sy in (-1, 1)
-    ]
-    flat = cube([5, 10, 16]).translate(
-        [NEMA17_SPEC.shaft_dia / 2 - NEMA17_SPEC.shaft_flat, -5, NEMA17_SPEC.shaft_length - 15]
-    )
-    shaft = cylinder(d=NEMA17_SPEC.shaft_dia, h=NEMA17_SPEC.shaft_length, fn=24) - flat
-    boss = cylinder(d=NEMA17_SPEC.boss_dia, h=NEMA17_SPEC.boss_height, fn=48)
-    return (body - holes).color("#2a2a2a") | (boss | shaft).color("Silver")
+@dataclass(frozen=True)
+class Nema17(Hardware):
+    """NEMA17 stepper. Origin: center of the mounting face (base of the boss); shaft +Z, body
+    -Z.
 
-
-def servo_ft90m() -> Solid:
-    """Servo. Origin: center of the body's bottom face; shaft at the +X end, pointing +Z."""
-    length, width, height = FT90M_SPEC.body
-    body = cube([length, width, height]).translate([-length / 2, -width / 2, 0])
-    tab_holes = [
-        cylinder(d=FT90M_SPEC.hole_dia, h=FT90M_SPEC.tab_thickness + 2, fn=12).translate(
-            [sx * FT90M_SPEC.hole_pitch / 2, 0, FT90M_SPEC.tab_z - 1]
-        )
-        for sx in (-1, 1)
-    ]
-    tabs = (
-        cube([FT90M_SPEC.tab_length, width, FT90M_SPEC.tab_thickness]).translate(
-            [-FT90M_SPEC.tab_length / 2, -width / 2, FT90M_SPEC.tab_z]
-        )
-        - tab_holes
-    )
-    shaft_x = length / 2 - FT90M_SPEC.shaft_offset
-    gear_housing = cylinder(d=width, h=FT90M_SPEC.top_height, fn=32).translate([shaft_x, 0, height])
-    spline = cylinder(d=4.8, h=FT90M_SPEC.shaft_height, fn=16).translate([shaft_x, 0, height + FT90M_SPEC.top_height])
-    return (body | tabs | gear_housing).color("RoyalBlue") | spline.color("White")
-
-
-def servo_horn() -> Solid:
-    """FT90M single-sided horn. Origin: shaft axis in the plane of the arm's outer face (away
-    from the servo); arm toward +X, thickness along +Z (toward the servo), raised center
-    toward -Z. Fitted, the arm's inner face is ``horn_gap`` above the gear boss.
+    Handles: ``face`` (the mounting face; x along a side of the hole square), ``holes`` (4,
+    threaded M3), ``boss`` (the pilot boss's top, where the shaft leaves it), ``shaft_tip``.
     """
-    thickness = FT90M_SPEC.horn_thickness
-    hub = cylinder(d=FT90M_SPEC.horn_center_dia, h=thickness, fn=32)
-    arm = hull(
-        cylinder(d=FT90M_SPEC.horn_center_dia, h=thickness, fn=32),
-        cylinder(d=3.4, h=thickness, fn=24).translate([FT90M_SPEC.horn_length - 1.7, 0, 0]),
-    )
-    center = cylinder(d=FT90M_SPEC.horn_center_dia, h=FT90M_SPEC.horn_center_raise, fn=32).translate(
-        [0, 0, -FT90M_SPEC.horn_center_raise]
-    )
-    holes = [
-        cylinder(d=1.2, h=thickness + 2, fn=12).translate(
-            [FT90M_SPEC.horn_length - FT90M_SPEC.horn_last_hole - i * FT90M_SPEC.horn_hole_pitch, 0, -1]
+
+    CATEGORY = "motor"
+
+    length: float = NEMA17_SPEC.length  #: body length
+
+    def designation(self) -> str:
+        return f"NEMA17 stepper, {self.length:g} mm body"
+
+    def build(self) -> Solid:
+        spec = NEMA17_SPEC
+        outline = square([spec.width - 2 * spec.chamfer] * 2, center=True).offset(delta=spec.chamfer, chamfer=True)
+        body = linear_extrude(outline, height=self.length).translate([0, 0, -self.length])
+        holes = [
+            cylinder(d=3, h=spec.hole_depth + 1, fn=12).translate(
+                [sx * spec.hole_pitch / 2, sy * spec.hole_pitch / 2, -spec.hole_depth]
+            )
+            for sx in (-1, 1)
+            for sy in (-1, 1)
+        ]
+        flat = cube([5, 10, 16]).translate([spec.shaft_dia / 2 - spec.shaft_flat, -5, spec.shaft_length - 15])
+        shaft = cylinder(d=spec.shaft_dia, h=spec.shaft_length, fn=24) - flat
+        boss = cylinder(d=spec.boss_dia, h=spec.boss_height, fn=48)
+        return (body - holes).color("#2a2a2a") | (boss | shaft).color("Silver")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        spec = NEMA17_SPEC
+        half_pitch = spec.hole_pitch / 2
+        holes = tuple(
+            Handle(
+                face_handle([sx * half_pitch, sy * half_pitch, 0], UP),
+                "threaded_hole",
+                3,
+                True,
+                {"depth": spec.hole_depth},
+            )
+            for sx in (-1, 1)
+            for sy in (-1, 1)
         )
-        for i in range(FT90M_SPEC.horn_holes)
-    ]
-    return ((hub | arm | center) - holes).color("WhiteSmoke")
+        return {
+            "face": Handle(face_handle([0, 0, 0], UP), "nema17_face"),
+            "holes": holes,
+            "boss": axial_handle(spec.boss_height, UP, "shaft", spec.shaft_dia),
+            "shaft_tip": axial_handle(spec.shaft_length, UP, "shaft_end", spec.shaft_dia),
+        }
+
+
+@dataclass(frozen=True)
+class ServoFt90m(Hardware):
+    """FeeTech FT90M micro servo. Origin: center of the body's bottom face; shaft at the +X
+    end, pointing +Z.
+
+    Handles: ``bottom``, ``tabs`` (2, the mounting holes on the tabs' undersides), ``horn``
+    (where the fitted horn's arm sits: ``horn_gap`` above the gear boss, x along the body).
+    """
+
+    CATEGORY = "motor"
+
+    def designation(self) -> str:
+        return "FT90M micro servo"
+
+    def build(self) -> Solid:
+        spec = FT90M_SPEC
+        length, width, height = spec.body
+        body = cube([length, width, height]).translate([-length / 2, -width / 2, 0])
+        tab_holes = [
+            cylinder(d=spec.hole_dia, h=spec.tab_thickness + 2, fn=12).translate(
+                [sx * spec.hole_pitch / 2, 0, spec.tab_z - 1]
+            )
+            for sx in (-1, 1)
+        ]
+        tab_plate = cube([spec.tab_length, width, spec.tab_thickness])
+        tabs = tab_plate.translate([-spec.tab_length / 2, -width / 2, spec.tab_z]) - tab_holes
+        shaft_x = length / 2 - spec.shaft_offset
+        gear_housing = cylinder(d=width, h=spec.top_height, fn=32).translate([shaft_x, 0, height])
+        spline = cylinder(d=4.8, h=spec.shaft_height, fn=16).translate([shaft_x, 0, height + spec.top_height])
+        return (body | tabs | gear_housing).color("RoyalBlue") | spline.color("White")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        spec = FT90M_SPEC
+        length, _, height = spec.body
+        shaft_x = length / 2 - spec.shaft_offset
+        horn_z = height + spec.top_height + spec.horn_gap
+        return {
+            "bottom": Handle(face_handle([0, 0, 0], DOWN), "face"),
+            "tabs": tuple(
+                Handle(face_handle([sx * spec.hole_pitch / 2, 0, spec.tab_z], DOWN), "hole", symmetric=True)
+                for sx in (-1, 1)
+            ),
+            "horn": Handle(face_handle([shaft_x, 0, horn_z], UP), "servo_horn"),
+        }
+
+
+@dataclass(frozen=True)
+class ServoHorn(Hardware):
+    """FT90M single-sided horn. Origin: shaft axis in the plane of the arm's outer face (away
+    from the servo); arm toward +X, thickness along +Z (toward the servo), raised center toward
+    -Z. Fitted, the arm's inner face is ``horn_gap`` above the gear boss.
+
+    Handles: ``servo`` (the arm's inner face on the shaft axis; mates with the servo's ``horn``).
+    """
+
+    CATEGORY = "motor"
+
+    def designation(self) -> str:
+        return "FT90M single-sided horn"
+
+    def build(self) -> Solid:
+        spec = FT90M_SPEC
+        thickness = spec.horn_thickness
+        hub = cylinder(d=spec.horn_center_dia, h=thickness, fn=32)
+        arm = hull(
+            cylinder(d=spec.horn_center_dia, h=thickness, fn=32),
+            cylinder(d=3.4, h=thickness, fn=24).translate([spec.horn_length - 1.7, 0, 0]),
+        )
+        center = cylinder(d=spec.horn_center_dia, h=spec.horn_center_raise, fn=32).translate(
+            [0, 0, -spec.horn_center_raise]
+        )
+        holes = [
+            cylinder(d=1.2, h=thickness + 2, fn=12).translate(
+                [spec.horn_length - spec.horn_last_hole - i * spec.horn_hole_pitch, 0, -1]
+            )
+            for i in range(spec.horn_holes)
+        ]
+        return ((hub | arm | center) - holes).color("WhiteSmoke")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        return {"servo": Handle(face_handle([0, 0, FT90M_SPEC.horn_thickness], UP), "servo_horn")}

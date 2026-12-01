@@ -41,17 +41,23 @@ _DRIVER = textwrap.dedent(
         return getattr(item, "build", item)  # a Part / Assembly, or a bare build function
 
 
+    def part_builder(part):  # its print geometry, and where its code is (old revisions: build)
+        if hasattr(part, "print_solid"):
+            return part.print_solid, getattr(part, "builder", None) or type(part)
+        return part.build, part.build
+
+
     PARTS, ASSEMBLIES = {}, {}
     try:
         from pythonscad import export
         try:
             project = load(config["spec"])
-            PARTS = {n: p.build for n, p in project.parts().items() if p.stl}
+            PARTS = {n: part_builder(p) for n, p in project.parts().items() if p.stl}
             ASSEMBLIES = {n: a.build for n, a in project.assemblies().items()}
         except ImportError:  # a revision from before the project used cadder
             for parts_spec, assemblies_spec in config["legacy"]:
                 try:
-                    PARTS = {n: builder(v) for n, v in load(parts_spec).items()}
+                    PARTS = {n: (builder(v), builder(v)) for n, v in load(parts_spec).items()}
                 except ImportError:
                     continue
                 try:
@@ -63,11 +69,11 @@ _DRIVER = textwrap.dedent(
                 raise
     except Exception:
         result["error"] = traceback.format_exc()
-    for name, build in PARTS.items():
+    for name, (build, code) in PARTS.items():
         try:
             export(build(), str(out / (name + ".stl")))
             try:
-                src = str(Path(inspect.getsourcefile(build)).resolve().relative_to(root))
+                src = str(Path(inspect.getsourcefile(code)).resolve().relative_to(root))
             except Exception:
                 src = None
             result["parts"][name] = {"file": name + ".stl", "error": None, "source": src}

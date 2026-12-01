@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
+from cadder.component import Component
 from cadder.part import plain
 
 if TYPE_CHECKING:
@@ -18,11 +19,10 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Assembly:
-    """Parts and hardware models placed together; ``build`` returns colored solids."""
+class Assembly(Component):
+    """Parts placed together; ``build`` returns their colored solids, placed. The name is the
+    registry key and render name."""
 
-    name: str  #: registry key and render name
-    description: str
     build: Callable[[], list[Solid]]
 
 

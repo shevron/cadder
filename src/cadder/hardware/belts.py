@@ -10,6 +10,10 @@ from typing import TYPE_CHECKING
 
 from pythonscad import cube, cylinder
 
+from cadder.component import HandleSet
+from cadder.handles import Handle, face_handle
+from cadder.hardware.model import DOWN, UP, Hardware, axial_handle, end_faces
+
 if TYPE_CHECKING:
     from pythonscad import Solid
 
@@ -78,34 +82,81 @@ PULLEY_SPEC = PulleySpec()
 IDLER_SPEC = IdlerSpec()
 
 
-def gt2_pulley() -> Solid:
+@dataclass(frozen=True)
+class Gt2Pulley(Hardware):
     """20T pulley. Origin: center of the hub's bottom face (motor side); axis +Z.
 
-    The belt runs over z in ``[hub_length + 1, hub_length + 1 + belt width]``.
+    The belt runs over z in ``[hub_length + 1, hub_length + 1 + belt width]``. Handles:
+    ``bottom`` (the hub's face, onto a shaft), ``top``.
     """
-    body = (
-        cylinder(d=PULLEY_SPEC.hub_dia, h=PULLEY_SPEC.hub_length, fn=32)
-        | cylinder(d=PULLEY_SPEC.flange_dia, h=1, fn=32).translate([0, 0, PULLEY_SPEC.hub_length])
-        | cylinder(d=PULLEY_SPEC.outer_dia, h=PULLEY_SPEC.length - PULLEY_SPEC.hub_length, fn=40).translate(
-            [0, 0, PULLEY_SPEC.hub_length]
+
+    CATEGORY = "belt"
+
+    def designation(self) -> str:
+        return f"GT2 pulley {PULLEY_SPEC.teeth}T, {PULLEY_SPEC.bore:g} mm bore"
+
+    def build(self) -> Solid:
+        spec = PULLEY_SPEC
+        body = (
+            cylinder(d=spec.hub_dia, h=spec.hub_length, fn=32)
+            | cylinder(d=spec.flange_dia, h=1, fn=32).translate([0, 0, spec.hub_length])
+            | cylinder(d=spec.outer_dia, h=spec.length - spec.hub_length, fn=40).translate([0, 0, spec.hub_length])
+            | cylinder(d=spec.flange_dia, h=1, fn=32).translate([0, 0, spec.length - 1])
         )
-        | cylinder(d=PULLEY_SPEC.flange_dia, h=1, fn=32).translate([0, 0, PULLEY_SPEC.length - 1])
-    )
-    bore = cylinder(d=PULLEY_SPEC.bore, h=PULLEY_SPEC.length + 2, fn=20).translate([0, 0, -1])
-    return (body - bore).color("Gold")
+        bore = cylinder(d=spec.bore, h=spec.length + 2, fn=20).translate([0, 0, -1])
+        return (body - bore).color("Gold")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        return end_faces(PULLEY_SPEC.length, "bore", PULLEY_SPEC.bore)
 
 
-def gt2_idler() -> Solid:
-    """Toothed idler. Origin: center, axis Z, symmetric about z = 0."""
-    body = cylinder(d=IDLER_SPEC.pitch_dia - 0.5, h=IDLER_SPEC.width, center=True, fn=40)
-    for sz in (-1, 1):
-        body |= cylinder(d=IDLER_SPEC.flange_dia, h=1, center=True, fn=40).translate(
-            [0, 0, sz * (IDLER_SPEC.width / 2 - 0.5)]
-        )
-    bore = cylinder(d=IDLER_SPEC.bore, h=IDLER_SPEC.width + 2, center=True, fn=20)
-    return (body - bore).color("Gold")
+@dataclass(frozen=True)
+class Gt2Idler(Hardware):
+    """Toothed idler. Origin: center, axis Z, symmetric about z = 0. Handles: ``bottom``,
+    ``top`` (the flanges' faces)."""
+
+    CATEGORY = "belt"
+
+    def designation(self) -> str:
+        return f"GT2 idler {IDLER_SPEC.teeth}T, {IDLER_SPEC.bore:g} mm bore"
+
+    def build(self) -> Solid:
+        body = cylinder(d=IDLER_SPEC.pitch_dia - 0.5, h=IDLER_SPEC.width, center=True, fn=40)
+        for sz in (-1, 1):
+            body |= cylinder(d=IDLER_SPEC.flange_dia, h=1, center=True, fn=40).translate(
+                [0, 0, sz * (IDLER_SPEC.width / 2 - 0.5)]
+            )
+        bore = cylinder(d=IDLER_SPEC.bore, h=IDLER_SPEC.width + 2, center=True, fn=20)
+        return (body - bore).color("Gold")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        half = IDLER_SPEC.width / 2
+        return {
+            "bottom": axial_handle(-half, DOWN, "bearing_face", IDLER_SPEC.bore),
+            "top": axial_handle(half, UP, "bearing_face", IDLER_SPEC.bore),
+        }
 
 
-def gt2_belt(length: float) -> Solid:
-    """Straight belt run. Origin: start, running +X; width along Z, teeth at y = 0."""
-    return cube([length, GT2_SPEC.thickness, GT2_SPEC.width]).color("#111")
+@dataclass(frozen=True)
+class Gt2Belt(Hardware):
+    """Straight belt run. Origin: start, running +X; width along Z, teeth at y = 0.
+
+    Handles: ``start``, ``end`` (the cut ends, on the teeth at mid-width; x toward the back).
+    """
+
+    CATEGORY = "belt"
+
+    length: float
+
+    def designation(self) -> str:
+        return f"GT2 belt {GT2_SPEC.width:g} mm"
+
+    def build(self) -> Solid:
+        return cube([self.length, GT2_SPEC.thickness, GT2_SPEC.width]).color("#111")
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        mid = GT2_SPEC.width / 2
+        return {
+            "start": Handle(face_handle([0, 0, mid], (-1, 0, 0), (0, 1, 0)), "belt_end", GT2_SPEC.width),
+            "end": Handle(face_handle([self.length, 0, mid], (1, 0, 0), (0, 1, 0)), "belt_end", GT2_SPEC.width),
+        }

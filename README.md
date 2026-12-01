@@ -44,16 +44,17 @@ complete small example.
 
 | Module | What it gives a project |
 |---|---|
-| `cadder.part` | `Part` (name, description, geometry in output orientation; `stl` to export it) → `MaterialPart` (material, material axis, analysis frame and geometry, FEM spec: load cases, supports, displacement limits) → `PrintedPart` (print profile, build direction) |
-| `cadder.assembly` | `Assembly` (parts and hardware placed for a fit check and render), `AssemblyCheck` (FEM budget across parts: their deflections plus the play between them) |
+| `cadder.component` | `Component`: the base of parts and assemblies (name, description, `handles` as data, in its own frame; a group of handles is a tuple, `handle(name, i)`, `all_handles()`) |
+| `cadder.part` | `Part`: a component with geometry. `part.solid()` (built once by `build()`: a subclass overrides it, or the part gets a `builder`) is the model frame, where its handles are and assemblies place it; `print_pose` turns it onto the bed (`print_solid()`, the STL); `mirrored()`; `stl` to export it. Parts compare by their fields. → `PurchasedPart` (bought: no STL) and `MaterialPart` (material, material axis, analysis frame: `installed` = the model frame or `output`, FEM spec: load cases, supports, displacement limits) → `PrintedPart` (print profile, build direction) |
+| `cadder.assembly` | `Assembly` (a component: parts placed for a fit check and render), `AssemblyCheck` (FEM budget across parts: their deflections plus the play between them) |
 | `cadder.freecad` | `FreeCadAssembly` with `Component`s, rigid `Body`s and `Joint`s (Slider, Revolute, ...); exported with shared STLs for congruent components and built into an `.FCStd` by FreeCAD 1.x |
-| `cadder.handles` | Named 4×4 frames on solids (`set_handles`, `get_handle(s)`, `handle`, `frame_handle`, `shift_handle`, `place_in_frame`) so assemblies place parts with `.align(handle)` |
+| `cadder.handles` | `Handle`: a 4×4 frame and what connects to it (kind, size, symmetry; `compatible`, `transformed`). Convention: z is the contact face's outward normal. `mate_placement` / `mate` put two handles' faces together (offset, angle, or `aligned`). Frame helpers: `handle`, `frame_handle`, `face_handle`, `shift_handle`, `mirror_matrix`, `compose`, `invert`, `place_in_frame`. Handle matrices set on solids (`set_handles`, `get_handle(s)`; assemblies place parts with `.align(handle)`) remain until projects move their handles onto their parts |
 | `cadder.geometry` | Facet settings (`FN`, `CADDER_FN`), `box`, teardrop holes, the sketch loader `load_sketch` (SVG, and CPSK files solved with `params` overrides), small vector helpers |
 | `cadder.cpsk` | CPSK parametric sketches ([spec](docs/cpsk/spec-0.1.md)): everything in `cpsk_core`, plus `solve` (FreeCAD's PlaneGCS solver through `planegcs`; degrees of freedom, redundant and conflicting constraints as diagnostics; `strict`), `to_svg` (a profile for `load_sketch`) |
 | `cpsk_core` | The CPSK format without a solver, standard library only and Python ≥ 3.11 so FreeCAD's Python can use it: the lossless `Document` (parse, build, canonical `write`, canonical constraint placement `nest_constraints`), `load`/`loads`/`compile_document` (validation, nesting, formulas, variable overrides) into a `Sketch` |
 | `cpsk_freecad` | The FreeCAD addon's package (`freecad-addon/CPSK/`, runs in FreeCAD's Python; not in the wheel): `export_sketch` writes a Sketcher sketch as a `.cpsk` file, refusing unsupported features with a list; `import_sketch` creates a sketch and its VarSet from one; ids, names and metadata survive both round trips. The addon (`Init.py`, `importCPSK.py`) adds `.cpsk` to FreeCAD's File > Open, Import and Export; `make freecad-addon` installs it ([plan](docs/cpsk/freecad-plugin-plan.md)) |
 | `cadder.printing` | `Tolerances` for FDM prints (clearance holes, nut traps, fits) and `nut_slot`, a hex pocket for a nut pressed in sideways |
-| `cadder.hardware` | Vendor parts with dimensions and simple models: metric fasteners, bearings, GT2 belts/pulleys/idlers, NEMA17 and a micro servo, V-slot extrusions (SVG profiles) with wheels and eccentric spacers, smooth shafts, SK10, SCS10UU |
+| `cadder.hardware` | Vendor parts as `Hardware` classes (a `PurchasedPart` whose fields are its spec): `SocketHeadScrew(5, 42)`, `HexNut`, `Washer`, `CountersunkScrew`, `TNut`, `Spring`, `Bearing` (`B608`...), `Gt2Pulley`/`Gt2Idler`/`Gt2Belt`, `Nema17`, `ServoFt90m`/`ServoHorn`, `VSlot` (SVG profiles), `VWheel`, `EccentricSpacer`, `Shaft`, `Sk10`, `Scs10uu`; dimension tables as `*_SPEC`. The name says what to buy ("SHCS M5×42 (ISO 4762)"); `handles` are the standard ones (listed in each docstring) |
 | `cadder.materials` | `Material`, `PrintProfile` and `MaterialLibrary`, which reads a project's materials TOML and print profiles folder |
 | `cadder.regions` | `Box` / `Cylinder` regions that select faces and nodes for loads, supports and limits; `Placement` |
 | `cadder.checks` | `DesignError`, `run_design_checks` |
@@ -62,7 +63,7 @@ complete small example.
 | `cadder.diff` | The design diff between git revisions: per-revision snapshots, part and assembly comparison, a self-contained HTML report with a 3D viewer |
 | `cadder.render` | STL export and PythonSCAD renders (normal and all-sides inspection views) |
 | `cadder.photo` | Measuring parts from photos: a printed ChArUco target, rectification (camera pose, scale, perspective), sub-pixel edges and holes in mm, parallax correction, a photo quality check, a feature file drawn back onto the photo (`photo` extra) |
-| `cadder.testing` | Measurements on solids for a project's tests: volume, bounding box, shells, touching, connected groups |
+| `cadder.testing` | Measurements on solids for a project's tests: volume, bounding box, shells, touching, connected groups, points inside (`contains`), a part's handles that break the convention or left its geometry (`handle_problems(part)`) |
 | `cadder.cli` | The command line, and `make_app` / `run` for a project's own entry point |
 
 ## Command line
@@ -85,7 +86,7 @@ complete small example.
 Guides: [FEM checks](docs/fem.md), [design diff](docs/diff.md), [photos](docs/photo.md),
 [FreeCAD assemblies](docs/freecad.md), [CPSK sketch format](docs/cpsk/spec-0.1.md) (draft),
 [CPSK FreeCAD addon](freecad-addon/CPSK/README.md); background:
-[parametric sketch formats](docs/sketch-formats.md), [CPSK RFC](docs/rfc/parametric-sketch-format.md).
+[parametric sketch formats](docs/sketch-formats.md), [CPSK RFC](docs/rfc/parametric-sketch-format.md); plan: [assemblies by connected handles and cadder studio](docs/rfc/studio.md).
 
 A project adds its own commands through `Project.commands`, and can offer its own entry point
 (`python -m mypackage`) with `cadder.cli.run(PROJECT)`.
