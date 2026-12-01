@@ -2,20 +2,24 @@
 
 STL export uses the ``pythonscad`` Python module. PNG rendering needs the PythonSCAD
 application (``pythonscad`` on the PATH, ``$PYTHONSCAD`` or an explicit path): the pip module
-has no image export.
+has no image export. The geometry is built here, in this environment's Python, and handed to the
+application as an OpenSCAD CSG file: the signed application can't load native extensions from
+this environment (numpy, planegcs), so it can't run the project's code itself.
 """
 
+import contextlib
 import os
 import shutil
-import site
 import subprocess
 import tempfile
-import textwrap
 from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import cadder
 from cadder.project import Project
+
+if TYPE_CHECKING:
+    from pythonscad import Solid
 
 #: Image size and camera options passed to PythonSCAD for every render.
 RENDER_OPTIONS = (
@@ -93,25 +97,22 @@ def find_pythonscad(explicit: str | None = None) -> str:
     )
 
 
-def driver_paths(project: Project) -> tuple[list[str], list[str]]:
-    """Import paths for the render driver run by PythonSCAD's own Python.
+def csg_text(built: Solid | list[Solid], directory: Path) -> str:
+    """OpenSCAD CSG source of a built part (a solid) or assembly (a list of solids).
 
-    Returns the paths to put first (the project's source folders and the folder holding
-    ``cadder``, which is not always one of them) and the ones to put last (this environment's
-    site-packages, for the project's other dependencies; after PythonSCAD's own modules, so
-    its built-in ``pythonscad`` wins).
+    PythonSCAD writes the files of ``import()`` (sketches) relative to the working directory,
+    and OpenSCAD reads them relative to the CSG file, so the text is made in ``directory``,
+    the folder the CSG file goes in.
     """
-    cadder_root = str(Path(cadder.__file__).resolve().parent.parent)
-    first = [str(project.root / d) for d in project.source_dirs]
-    if cadder_root not in first:
-        first.append(cadder_root)
-    return first, site.getsitepackages()
+    solids = built if isinstance(built, list) else [built]
+    with contextlib.chdir(directory):
+        return "\n".join(str(solid) for solid in solids)
 
 
 def render_failed(returncode: int, path: Path, output: str) -> bool:
-    """Whether a PythonSCAD run failed. It exits 0 and writes an empty image when the
-    driver raises, so a Python traceback in its output also counts as a failure."""
-    return returncode != 0 or not path.exists() or "Traceback (most recent call last)" in output
+    """Whether a PythonSCAD run failed. It exits 0 and writes an image without the missing
+    piece when an ``import()`` file can't be read, so an ``ERROR:`` line also counts."""
+    return returncode != 0 or not path.exists() or "ERROR:" in output
 
 
 def render_pngs(
@@ -129,7 +130,7 @@ def render_pngs(
     all sides.
     """
     exe = find_pythonscad(binary)
-    targets = [*project.parts(), *project.assemblies()]
+    parts, assemblies = project.parts(), project.assemblies()
     out_dir = out_dir or project.path("renders")
     views: dict[str, tuple[float, float, float] | None]
     if inspect:
@@ -138,34 +139,18 @@ def render_pngs(
     else:
         views = {"": None}
     out_dir.mkdir(parents=True, exist_ok=True)
-    first, last = driver_paths(project)
     written = []
     with tempfile.TemporaryDirectory() as tmp:
-        for name in select(names, targets):
-            driver = Path(tmp) / f"{name}.py"
-            driver.write_text(
-                textwrap.dedent(
-                    f"""\
-                    import sys
-                    sys.path[0:0] = {first!r}
-                    sys.path.extend({last!r})
-                    from pythonscad import show
-                    from cadder.project import load_project
-                    project = load_project({project.spec!r})
-                    parts = project.parts()
-                    if {name!r} in parts:
-                        show(parts[{name!r}].print_solid())
-                    else:
-                        show(project.assemblies()[{name!r}].solids())
-                    """
-                )
-            )
+        for name in select(names, [*parts, *assemblies]):
+            csg = Path(tmp) / f"{name}.csg"
+            built = parts[name].print_solid() if name in parts else assemblies[name].solids()
+            csg.write_text(csg_text(built, csg.parent))
             for view, rotation in views.items():
                 path = out_dir / (f"{name}_{view}.png" if view else f"{name}.png")
-                cmd = [exe, "--trust-python", "-o", str(path), *RENDER_OPTIONS]
+                cmd = [exe, "-o", str(path), *RENDER_OPTIONS]
                 if rotation:
                     cmd.append(f"--camera=0,0,0,{','.join(f'{a:g}' for a in rotation)},500")
-                cmd.append(str(driver))
+                cmd.append(str(csg))
                 result = subprocess.run(cmd, capture_output=True, text=True, check=False)
                 if render_failed(result.returncode, path, result.stdout + result.stderr):
                     raise RuntimeError(f"Render of {name} {view} failed:\n{result.stdout}\n{result.stderr}")

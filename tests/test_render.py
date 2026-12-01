@@ -1,28 +1,36 @@
-"""PNG rendering: the driver's import paths and failure detection (no PythonSCAD needed)."""
+"""PNG rendering: the CSG handed to the PythonSCAD app and failure detection (no app needed)."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-from demo.project import PROJECT
+from pythonscad import color, cube, linear_extrude
 
-import cadder
-from cadder.render import driver_paths, render_failed
-
-
-def test_driver_paths_include_cadder_and_site_packages() -> None:
-    first, last = driver_paths(PROJECT)
-    cadder_root = str(Path(cadder.__file__).resolve().parent.parent)
-    assert cadder_root in first
-    assert first[0] == str(PROJECT.root / PROJECT.source_dirs[0])
-    assert last and all(p not in first for p in last)
+from cadder.geometry import load_sketch
+from cadder.hardware.vslot import SKETCH_DIR
+from cadder.render import csg_text, render_failed
 
 
-def test_a_traceback_counts_as_a_failed_render(tmp_path: Path) -> None:
+def test_csg_of_an_assembly_holds_every_solid() -> None:
+    text = csg_text([color(cube(1), "red"), color(cube(2), "blue")], Path.cwd())
+    assert text.count("cube(") == 2
+    assert not text.startswith("[")
+
+
+def test_csg_sketch_imports_resolve_from_the_csg_folder(tmp_path: Path) -> None:
+    profile = linear_extrude(load_sketch(SKETCH_DIR / "vslot_2020.svg"), height=10)
+    text = csg_text(profile, tmp_path)
+    files = re.findall(r'import\(file = "([^"]+)"', text)
+    assert files
+    assert all((tmp_path / f).resolve() == (SKETCH_DIR / "vslot_2020.svg").resolve() for f in files)
+
+
+def test_an_error_line_counts_as_a_failed_render(tmp_path: Path) -> None:
     image = tmp_path / "x.png"
     image.write_bytes(b"png")
-    assert not render_failed(0, image, "Total rendering time: 0:00:00.1")
-    assert render_failed(0, image, "Traceback (most recent call last):\n  ...\nImportError")
+    assert not render_failed(0, image, "WARNING: ...\nTotal rendering time: 0:00:00.1")
+    assert render_failed(0, image, "ERROR: Can't open file 'x.svg', import() at line 1")
     assert render_failed(1, image, "")
     assert render_failed(0, tmp_path / "missing.png", "")
 
