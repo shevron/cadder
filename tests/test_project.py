@@ -63,7 +63,14 @@ def test_cli_exports_parts_marked_for_stl(tmp_path: Path) -> None:
     runner = CliRunner()
     result = runner.invoke(make_app(PROJECT), ["stl", "--out", str(tmp_path)])
     assert result.exit_code == 0, result.output
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["block.stl", "tag.stl"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "block.stl",
+        "cover.stl",
+        "sled.stl",
+        "tab.stl",
+        "tab_right.stl",
+        "tag.stl",
+    ]
 
 
 def test_cli_lists_and_describes_parts() -> None:

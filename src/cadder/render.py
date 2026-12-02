@@ -156,7 +156,7 @@ def render_pngs(
                     if {name!r} in parts:
                         show(parts[{name!r}].print_solid())
                     else:
-                        show(project.assemblies()[{name!r}].build())
+                        show(project.assemblies()[{name!r}].solids())
                     """
                 )
             )

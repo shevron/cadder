@@ -1,21 +1,17 @@
 """The demo project: a block printed on a plate, an assembly and a FreeCAD assembly."""
 
 from collections.abc import Iterator
-from pathlib import Path
 
 from pythonscad import cube
 
 from cadder.assembly import Assembly
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
 from cadder.handles import Handle, face_handle
-from cadder.materials import MaterialLibrary
 from cadder.part import FemSpec, Force, LoadCase, MaterialPart, Part, PrintedPart, Support
 from cadder.project import Project
 from cadder.regions import Box
-
-HERE = Path(__file__).parent
-LIBRARY = MaterialLibrary(HERE / "materials.toml", HERE / "profiles")
-PROFILE = LIBRARY.profile()
+from demo import slide
+from demo.materials import HERE, LIBRARY, PROFILE
 
 #: The block: 20 × 10 × 10, fixed at x = 0, pushed down at x = 20
 BLOCK = PrintedPart(
@@ -54,14 +50,16 @@ PLATE = MaterialPart(
 #: A part with no material yet
 TAG = Part(name="tag", description="A printed tag", builder=lambda: cube([5, 5, 1]))
 
-PARTS: dict[str, Part] = {p.name: p for p in (BLOCK, PLATE, TAG)}
+PARTS: dict[str, Part] = {p.name: p for p in (BLOCK, PLATE, TAG)} | slide.PARTS
 
 ASSEMBLIES = {
     "stack": Assembly(
         name="stack",
         description="The block on the plate",
         build=lambda: [PLATE.solid(), BLOCK.solid().translate([10, 5, 2])],
-    )
+    ),
+    "sled": slide.SLED_ASSEMBLY,
+    "slide": slide.SLIDE_ASSEMBLY,
 }
 
 

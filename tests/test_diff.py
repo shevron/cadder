@@ -283,6 +283,7 @@ def test_snapshot_builds_the_project_of_a_revision(tmp_path: Path) -> None:
     config = BuildConfig("demo.project:PROJECT", ("src",))
     snapshot = take_snapshot(repo, "HEAD", tmp_path / "cache", config)
     assert snapshot.error is None, snapshot.error
-    assert sorted(snapshot.parts) == ["block", "tag"]  # the plate is not exported (stl=False)
+    # the plate and the rail are not exported (stl=False)
+    assert sorted(snapshot.parts) == ["block", "cover", "sled", "tab", "tab_right", "tag"]
     assert snapshot.parts["block"].source == "src/demo/project.py"
-    assert sorted(snapshot.assemblies) == ["stack"]
+    assert sorted(snapshot.assemblies) == ["sled", "slide", "stack"]

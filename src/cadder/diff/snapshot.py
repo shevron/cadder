@@ -53,7 +53,7 @@ _DRIVER = textwrap.dedent(
         try:
             project = load(config["spec"])
             PARTS = {n: part_builder(p) for n, p in project.parts().items() if p.stl}
-            ASSEMBLIES = {n: a.build for n, a in project.assemblies().items()}
+            ASSEMBLIES = {n: getattr(a, "solids", a.build) for n, a in project.assemblies().items()}
         except ImportError:  # a revision from before the project used cadder
             for parts_spec, assemblies_spec in config["legacy"]:
                 try:

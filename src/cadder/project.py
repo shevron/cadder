@@ -78,11 +78,27 @@ class Project:
         return self.root / self.verdicts_file
 
     def check_design(self) -> None:
-        """Run the design rules; raise :class:`cadder.checks.DesignError` on a failure."""
+        """Run the design rules and the assemblies' checks; raise
+        :class:`cadder.checks.DesignError` on a failure."""
         from cadder.checks import run_design_checks
 
-        if self.design_checks is not None:
-            run_design_checks(self.design_checks())
+        rules = list(self.design_checks()) if self.design_checks is not None else []
+        run_design_checks([*rules, *((False, problem) for problem in self.assembly_problems())])
+
+    def assembly_problems(self) -> list[str]:
+        """What the assemblies' checks find at their default parameters: handles of check
+        connections that don't line up, joints and parameters out of their limits, printed
+        instances that are not registered parts."""
+        from cadder.assembly import registration_problems
+
+        parts = self.parts()
+        problems = []
+        for name, assembly in self.assemblies().items():
+            if assembly.define is None:
+                continue
+            model = assembly.model()
+            problems += [f"assembly {name}: {p}" for p in (*model.problems(), *registration_problems(model, parts))]
+        return problems
 
     def material_parts(self) -> dict[str, MaterialPart]:
         """The parts with a material (the ones an FEM check can run on)."""

@@ -194,6 +194,14 @@ def invert(mat: Matrix) -> Matrix:
     return result
 
 
+def right_handed(mat: Matrix) -> Matrix:
+    """``mat`` with the same origin, x and z axes, and y = z × x (a left-handed frame's y turned
+    around; a right-handed frame is unchanged)."""
+    origin, x, _, z = frame_axes(mat)
+    y = np.cross(z, x).tolist()
+    return frame_handle(origin, x, y, z)
+
+
 def set_handles(solid: Solid, **handles: Matrix | list[Matrix]) -> Solid:
     """Attach named handle matrices to ``solid``; they follow it through transforms, mirroring
     and boolean operations (but not ``fillet``).
@@ -236,13 +244,16 @@ def mate_placement(
 ) -> Matrix:
     """The transform that moves a solid so that its handle ``own`` mates with ``target``.
 
+    Always a rigid motion: the handles are matched by origin, z and x only (a mirrored part's
+    left-handed handle mates without mirroring the part back).
+
     The faces go together (z axes opposite, x axes aligned), or with ``aligned`` the z axes point
     the same way. ``offset`` separates the faces along ``target``'s z axis (a gap; negative:
     overlap) and ``angle`` turns the solid about that axis (degrees).
     """
     flip = handle([0, 0, 0]) if aligned else FLIP
-    mated = compose(target, handle([0, 0, offset], [0, 0, angle]), flip)
-    return compose(mated, invert(own))
+    mated = compose(right_handed(target), handle([0, 0, offset], [0, 0, angle]), flip)
+    return compose(mated, invert(right_handed(own)))
 
 
 def mate(

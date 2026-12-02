@@ -1,7 +1,7 @@
 # RFC: assemblies by connected handles, and cadder studio (a web GUI for cadder projects)
 
-Status: **agreed; phases 1 and 2 done** (2026-12-01). Decisions are in §2; next step: phase 3,
-the assembly model and solver (§7).
+Status: **agreed; phases 1–3 done** (2026-12-01). Decisions are in §2; next step: phase 4,
+migrating plotzker (§7).
 
 ## 1. Goal
 
@@ -230,23 +230,31 @@ fields are the spec, whose `build()` makes the geometry from them, with the stan
 An assembly is a list of **instances** (parts and sub-assemblies) and **connections** between
 their handles:
 
-| Joint | Free motion (in handle A's frame) | Value |
+| Joint | Free motion (in the target handle's frame) | Value |
 |---|---|---|
-| `Fixed` | none | — (an offset along z and an angle about z may be given: a gap, a washer, a clocking) |
-| `Revolute` | rotation about z | angle |
-| `Slider` | translation along z (the handles are on the slide axis) | distance |
+| `Fixed` ✅ | none | — (an offset along z and an angle about z may be given: a gap, a washer, a clocking) |
+| `Revolute` ✅ | rotation about z | angle (degrees, right-handed) |
+| `Slider` ✅ | translation along −z: **into the target**, from a shaft's or rail's end face (whose z points out of it) along the shaft or rail; usually `aligned` | distance |
 | `Cylindrical` | both | angle, distance |
 | `Planar` | translation in x, y and rotation about z | x, y, angle |
 | `Ball` | rotation about the origin | three angles |
 
-Each moving joint has **limits** and a **current value**; a value can be bound to an assembly
-parameter (§4.7). The value is what the GUI's sliders change. A connection checks its handles'
-kinds and sizes (§4.2) when it is made.
+Each moving joint has **limits** and a **current value**. The definition gets the assembly's
+parameters (§4.7) and puts them into its joints (`Slider(position, limits=(0, 80))`); the value
+is what the GUI's sliders change. A connection checks its handles' kinds and sizes (§4.2) when
+it is made. Phase 3 implemented `Fixed`, `Revolute` and `Slider` (§8: add the others when an
+assembly needs them).
+
+Mating is always a rigid motion: handles are matched by origin, z and x, with y taken as z × x
+(`cadder.handles.right_handed`). A mirrored part's left-handed handle mates without the part
+being mirrored back.
 
 ### 4.6 Solving: a tree of joints, plus checks
 
-No general constraint solver (G7). One instance is grounded (placed at the assembly's frame);
-the connections that place instances must form a **tree** from it. Each instance's placement is
+No general constraint solver (G7). Grounded instances (`ground`, `place`) are placed in the
+assembly's frame; every other instance has exactly one placing connection, and these must form
+a **tree** from the grounded ones (an instance placed twice, one never placed, or a loop is an
+error that names the instances). Each instance's placement is
 then a product of matrices along its path:
 
 ```
@@ -255,12 +263,15 @@ placement(B) = placement(A) · H_A · J(value) · flip · H_B⁻¹
 
 where `H_A`, `H_B` are the handles, `J` is the joint's motion at its current value (with a
 connection's `offset` and `angle`), and `flip` turns z around (faces together; identity for an
-`aligned` connection). This is `cadder.handles.mate_placement`, done in phase 1. It is exact,
-fast (only handles are needed, no geometry) and easy to explain in an error message.
+`aligned` connection). This is `cadder.handles.mate_placement`. It is exact, fast (only handles are needed, no
+geometry) and easy to explain in an error message. A sub-assembly is solved in its own frame;
+its exposed handles are where its parent connects it.
 
 **Redundant connections are checks, not constraints.** A plate held by four screws is placed by
 one connection; the other three are declared `check=True`: cadder verifies that the handles
-already line up (origin within a tolerance, axes parallel) and reports the ones that don't.
+already line up (origins within 0.02 mm, axes and clocking within 0.1°; a check slider may be
+anywhere along its axis, a check revolute at any angle) and reports the ones that don't
+(`fixture: cover.holes_bottom[1] doesn't line up with sled.holes[1]: 2.00 mm off`).
 This turns today's implicit "the holes should line up" into an explicit check: hole patterns
 that don't match between two parts are found by `cadder check`, not at assembly.
 
@@ -270,12 +281,12 @@ solver; they still export to FreeCAD, whose solver handles them.
 ### 4.7 Assemblies, sub-assemblies and parameters
 
 ```python
-# sketch of the API, not final
+# the API as built in phase 3 (cadder/tests/fixture/src/demo/slide.py is a working example)
 CARRIAGE = Assembly(
     name="carriage",
     description="X carriage with wheels, eccentric spacers, axle bolts and belt clamps",
     parameters=(Parameter("ecc_rot", default=0, unit="deg", range=(0, 360)),),
-    build=_carriage,
+    define=_carriage,
 )
 
 
@@ -294,10 +305,13 @@ def _carriage(asm: AssemblyBuilder, ecc_rot: float) -> None:
     asm.expose("beam_rail", plate.handle("rail_axis"))
 ```
 
-- `asm.add(component)` returns an instance; `instance.handle(name)` refers to one of the
-  component's handles, wherever the instance ends up.
+- `asm.add(component, name=..., color=...)` returns an instance (named after the component
+  when no name is given: `shcs_m3_8_iso_4762`, then `..._1`); `instance.handle(name)` (or
+  `handle(name, i)`, `handles(group)`) refers to one of the component's handles, wherever the
+  instance ends up. `asm.ground(component, handle_name, at=matrix)` puts a handle (or the
+  origin) at fixed coordinates; `asm.place(component, at=matrix)` is the escape hatch (§4.9).
 - **Sub-assemblies are instances too**, connected by the handles they `expose`:
-  `asm.add(CARRIAGE, ecc_rot=0).connect("beam_rail", beam.handle("rail"), Slider(value=x))`.
+  `asm.add(CARRIAGE, ecc_rot=0).connect("beam_rail", beam.handle("rail"), Slider(x))`.
   The tree keeps them as nodes, so the GUI can open, isolate and download them.
 - **Parameters** (G4) are of two kinds, and the GUI treats them differently:
   - *joint values* (gantry and carriage position, pen up/down, a wheel's turn, `ecc_rot`
@@ -306,10 +320,10 @@ def _carriage(asm: AssemblyBuilder, ecc_rot: float) -> None:
   - *build options* (a beam stub's length, which tool head): the assembly is built again
     (seconds); meshes of unchanged parts come from the cache (parts compare by their fields,
     §4.1).
-- **Patterns:** a handle group (`axle_top`) connects element by element; helpers such as
-  `fasten(screw, through=[hole handles], nut=trap)` add a screw (and nut, washers) through a
-  stack and **check the screw length** (the `SocketHeadScrew`'s length) against the clamped
-  thickness plus thread engagement.
+- **Patterns:** a handle group (`axle_top`) connects element by element. *Not built yet* (phase
+  4, when plotzker's screws need it): helpers such as `fasten(screw, through=[hole handles],
+  nut=trap)` that add a screw (and nut, washers) through a stack and **check the screw length**
+  (the `SocketHeadScrew`'s length) against the clamped thickness plus thread engagement.
 - Unique names among siblings; a node's **path** (`machine/gantry/carriage/wheel_top_0`) is its
   identity everywhere: GUI URLs, the diff, tests, FreeCAD component names.
 
@@ -347,7 +361,8 @@ it (G18):
 
 Components, handles, instances, connections, joints and parameters are frozen dataclasses with
 a plain-data form (`to_dict` / `from_dict`), like `Part.to_dict` today. A hardware part
-serializes as its class and fields. The GUI and the diff need this now. A future rule-based
+serializes as its class and fields. Phase 3 has `to_dict` (`AssemblyModel.to_dict`: the tree,
+placements, connections, exposed handles, problems); `from_dict` waits for the editor. The GUI and the diff need this now. A future rule-based
 assembly editor (§9) needs it to read and write assemblies without running or rewriting Python.
 
 ### 4.11 What is derived from the model
@@ -357,7 +372,7 @@ assembly editor (§9) needs it to read and write assemblies without running or r
 | PythonSCAD solids (renders, `cadder.testing` fit checks, diff snapshots) | Each instance's part solid × its placement, with its color (§4.8) |
 | FreeCAD assembly (`.FCStd`) | Parts → components (one per distinct part); instances → their links; handles → JCS; connections → FreeCAD joints of the same kind and limits; rigid groups → bodies. Replaces most of `plotzker/freecad_assembly.py` and could replace `cadder.freecad.model`'s hand-written components and joints |
 | Bill of materials | Instances counted by part (equal parts are one line) and by subtree |
-| Checks (`cadder check`) | Kind compatibility, redundant connections line up, screw lengths, joint values within limits, every printed instance is a registered part (mirrors to their `mirror_of` twin) |
+| Checks (`cadder check`, and before every export) | Kind compatibility (when connecting), redundant connections line up, joint values and parameters within limits, every printed instance is the registered part of its name (phase 3); screw lengths (with `fasten`, phase 4) |
 | Motion sweeps (later) | Interference at the joints' limits (the gantry at both ends of its travel) |
 | Other formats (later) | glTF with node names (the GUI could load it directly), URDF |
 
@@ -494,10 +509,9 @@ cadder/src/cadder/
   part.py              # Part (solid(), build(), print_pose, mirrored), PurchasedPart, MaterialPart, PrintedPart
   handles.py           # Handle, kind compatibility, mate_placement; frame helpers (solid-attribute helpers until plotzker is migrated)
   assembly/            # was assembly.py
-    model.py           # Assembly, Instance, Connection, joints, Parameter, AssemblyBuilder
-    solve.py           # placements along the joint tree; redundant-connection checks
-    derive.py          # placed solids, BOM, checks
-    fasten.py          # screw/nut/washer stacks and screw-length checks
+    model.py           # Assembly, Parameter, joints, Connection, Instance, AssemblyModel (placed solids, BOM, walk, to_dict)
+    builder.py         # AssemblyBuilder (define), solving along the joint tree, check connections, registration_problems
+    fasten.py          # screw/nut/washer stacks and screw-length checks (phase 4)
     checks.py          # AssemblyCheck (FEM budgets across parts; unchanged)
   freecad/             # + from_assembly(): FreeCadAssembly from the model
   hardware/*.py        # PurchasedPart classes with standard handles
@@ -517,7 +531,7 @@ cadder's README and docs updated.
 |---|---|---|
 | 1 ✅ | **Handles with kinds** (`Handle`, kind compatibility, `mate_placement`, the convention) and standard handles on all `cadder.hardware` models, checked by `handle_problems`. Its storage on solids (metadata attributes, `identify`, `hardware_info`) is replaced in phase 2 | Tests check every hardware model's handles against the convention, and a screw mated to a plate's hole sits flush |
 | 2 ✅ | **Object model**: `Component`, `Part` with handles as data, `solid()` / `build()` on every part, `print_pose`, `mirrored`; `PurchasedPart` and the hardware classes (§4.4) replacing the hardware functions; `handle_problems(part)`; plotzker moved over mechanically (`build` → `builder`, `analysis` → `print_pose` on 13 parts, about 80 hardware calls → classes). Fixture project parts get handles | Tests run `handle_problems` on every hardware class and fixture part; hardware parts compare by fields; plotzker's design diff shows no change and FEM verdicts are still valid (or re-checked) |
-| 3 | **Assembly model and solver**: instances, connections, joints, parameters, sub-assemblies, tree solving, redundant-connection checks, placed solids/BOM derivation, legacy list assemblies still accepted. Fixture project gets a nested assembly with a sliding joint, screws, a hole pattern and a mirrored pair | Tests cover placement math, flips, joint values and limits, a misaligned hole reported, BOM counts |
+| 3 ✅ | **Assembly model and solver**: instances, connections, joints, parameters, sub-assemblies, tree solving, redundant-connection checks, placed solids/BOM derivation, legacy list assemblies still accepted. Fixture project gets a nested assembly with a sliding joint, screws, a hole pattern and a mirrored pair | Tests cover placement math, flips, joint values and limits, a misaligned hole reported, BOM counts |
 | 4 | **Migrate plotzker**: parts' handles onto their `Part`s, then assemblies module by module (carriage → gantry → y_drive → pen_holder → psu_mount → baseboard/loom → skeleton/machine), `place()` where handles don't exist yet; solid-attribute handles removed | Renders and plotzker tests unchanged; hole-alignment checks pass (or real misalignments fixed with the user) |
 | 5 | **Studio, read-only**: server, worker, scene API, reload notice, Vite app with tree, 3D view, picking, info panel, handles and connections, parameter sliders | `cadder studio` browses the fixture project and plotzker; the gantry slides with its slider |
 | 6 | **Downloads**: part STL, assembly plates, `cadder plates` | `carriage` and `machine` plates fit the bed with the right quantities |

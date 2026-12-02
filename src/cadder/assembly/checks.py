@@ -1,29 +1,10 @@
-"""Assemblies: parts placed or checked together.
+"""Assembly checks: parts checked together on the sum of their FEM deflections and the play
+between them (each part's own check holds its neighbours rigid)."""
 
-* :class:`Assembly`: parts and hardware placed for a fit check, a render and the design diff.
-* :class:`AssemblyCheck`: parts checked together on the sum of their FEM deflections and the
-  play between them (each part's own check holds its neighbours rigid).
-
-FreeCAD assemblies with rigid bodies and joints are :mod:`cadder.freecad`.
-"""
-
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import ClassVar
 
-from cadder.component import Component
 from cadder.part import plain
-
-if TYPE_CHECKING:
-    from pythonscad import Solid
-
-
-@dataclass(frozen=True, kw_only=True)
-class Assembly(Component):
-    """Parts placed together; ``build`` returns their colored solids, placed. The name is the
-    registry key and render name."""
-
-    build: Callable[[], list[Solid]]
 
 
 @dataclass(frozen=True)

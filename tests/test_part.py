@@ -3,6 +3,7 @@
 import dataclasses
 
 import pytest
+from demo import slide
 from demo.project import BLOCK, LIBRARY, PLATE
 from pythonscad import cube
 
@@ -178,6 +179,6 @@ def test_mirror_through_a_flat_plane_keeps_the_print_on_the_bed():
     assert image.build_direction == pytest.approx((0, 0, -1))
 
 
-@pytest.mark.parametrize("part", [BLOCK, PLATE], ids=lambda part: part.name)
+@pytest.mark.parametrize("part", [BLOCK, PLATE, *slide.PARTS.values()], ids=lambda part: part.name)
 def test_fixture_part_handles_sit_on_their_faces(part):
     assert part.handles and handle_problems(part) == []

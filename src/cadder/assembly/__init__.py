@@ -1,0 +1,46 @@
+"""Assemblies: parts placed or checked together.
+
+* :class:`Assembly`: parts and sub-assemblies placed by connecting their handles
+  (:mod:`cadder.assembly.model`, :mod:`cadder.assembly.builder`), for fit checks, renders, the
+  design diff and the bill of materials.
+* :class:`AssemblyCheck`: parts checked together on the sum of their FEM deflections and the
+  play between them (:mod:`cadder.assembly.checks`).
+
+FreeCAD assemblies with rigid bodies and joints are :mod:`cadder.freecad`.
+"""
+
+from cadder.assembly.builder import AssemblyBuilder, InstanceRef, registration_problems
+from cadder.assembly.checks import AssemblyCheck, AssemblyLimit, AssemblyTerm
+from cadder.assembly.model import (
+    Assembly,
+    AssemblyModel,
+    Connection,
+    Fixed,
+    HandleRef,
+    Instance,
+    Joint,
+    Parameter,
+    PlacedPart,
+    Revolute,
+    Slider,
+)
+
+__all__ = [
+    "Assembly",
+    "AssemblyBuilder",
+    "AssemblyCheck",
+    "AssemblyLimit",
+    "AssemblyModel",
+    "AssemblyTerm",
+    "Connection",
+    "Fixed",
+    "HandleRef",
+    "Instance",
+    "InstanceRef",
+    "Joint",
+    "Parameter",
+    "PlacedPart",
+    "Revolute",
+    "Slider",
+    "registration_problems",
+]
