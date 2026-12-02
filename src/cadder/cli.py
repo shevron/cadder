@@ -135,21 +135,20 @@ def diff(
     out: Path,
 ) -> None:
     """Show the parts added, removed or changed between two git revisions."""
-    from cadder.diff.assembly import compare_assemblies, format_assemblies
-    from cadder.diff.compare import compare_snapshots, format_report, to_json
+    from cadder.diff.assembly import format_assemblies
+    from cadder.diff.compare import format_report, to_json
     from cadder.diff.report import write_report
-    from cadder.diff.snapshot import BuildConfig, take_snapshot
-    from cadder.diff.source import SourceLayout, collect, format_source
+    from cadder.diff.run import run_diff
+    from cadder.diff.source import format_source
 
-    config = BuildConfig(project.spec, project.source_dirs, project.legacy_specs)
-    before = take_snapshot(project.root, rev_a, out / "snapshots", config)
-    after = take_snapshot(project.root, rev_b, out / "snapshots", config)
-    changes = compare_snapshots(before, after)
-    volumes = {c.name: (c.after or c.before).volume for c in changes if c.after or c.before}  # type: ignore[union-attr]
-    assemblies = compare_assemblies(before, after, volumes)
-    changed = [c.name for c in changes if c.status.value not in ("unchanged", "error")]
-    layout = SourceLayout(project.source_dirs, project.params_file, project.verdicts_file)
-    info = collect(project.root, before, after, changed, layout)
+    result = run_diff(project, rev_a, rev_b, out)
+    before, after, changes, assemblies, info = (
+        result.before,
+        result.after,
+        result.parts,
+        result.assemblies,
+        result.source,
+    )
     if as_json:
         typer.echo(to_json(before, after, changes, assemblies))
     else:
@@ -160,7 +159,11 @@ def diff(
             typer.echo()
             typer.echo(text)
     if html:
-        report = write_report(before, after, changes, out / "reports", assemblies, info)
+        try:
+            report = write_report(before, after, changes, out / "reports", assemblies, info)
+        except FileNotFoundError as exc:
+            typer.echo(f"\nno HTML report: {exc}", err=True)
+            return
         typer.echo(f"\nreport: {report}", err=as_json)
         if serve_port is not None:
             serve(report.parent, serve_port)

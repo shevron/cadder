@@ -179,3 +179,18 @@ def format_source(info: dict[str, Any]) -> str:
         lines.append("FEM:")
         lines += [f"  {n:<28} {note}" for n, note in notes]
     return "\n".join(lines)
+
+
+def revisions(repo: Path, count: int = 30) -> list[dict[str, str]]:
+    """What can be compared: ``WORKTREE``, ``HEAD``, the branches and the last ``count``
+    commits, each ``{"name": what to pass, "label": what to show}``."""
+    found = [
+        {"name": WORKTREE, "label": "working tree (uncommitted changes)"},
+        {"name": "HEAD", "label": "HEAD: " + _git(repo, "log", "-1", "--format=%h %s").strip()},
+    ]
+    branches = _git(repo, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+    found += [{"name": name, "label": f"branch {name}"} for name in branches.split()]
+    for line in _git(repo, "log", f"-{count}", "--format=%H%x09%h %s").splitlines():
+        commit, label = line.split("\t", 1)
+        found.append({"name": commit, "label": label})
+    return found

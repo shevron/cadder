@@ -12,10 +12,15 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 | ``GET /api/assembly/{name}/plates.zip?...`` | those plates' STLs and ``parts.txt`` (a download) |
 | ``GET /api/status`` | the worker's generation and whether the sources changed since it started |
 | ``POST /api/reload`` | starts a new worker with the current sources |
+| ``GET /api/revisions`` | what the Changes tab can compare: the working tree, HEAD, branches, commits |
+| ``POST /api/diff?a=HEAD&b=WORKTREE`` | starts a design diff (:mod:`cadder.studio.diffjob`) |
+| ``GET /api/diff`` | its state (running, done, error) and step |
+| ``GET /api/diff/data`` | its result (:func:`cadder.diff.report.report_data`: parts, assemblies, meshes) |
 """
 
 import asyncio
 import contextlib
+import importlib.util
 import json
 import threading
 from collections.abc import AsyncIterator
@@ -23,10 +28,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from cadder.diff import source
+from cadder.diff.snapshot import WORKTREE
 from cadder.layout import parse_bed
+from cadder.studio.diffjob import DiffJob
 from cadder.studio.worker import NotFoundError, Worker, WorkerError, source_folders, sources_hash
 
 #: The built front end (``make studio``; not committed)
@@ -39,6 +47,7 @@ class _State:
     def __init__(self, worker: Worker, folders: list[Path]) -> None:
         self.worker = worker
         self.folders = folders
+        self.diff: DiffJob | None = None  #: the Changes tab's latest diff
         self.loaded = sources_hash(folders)  #: the sources the worker loads
         self.changed = False  #: the sources changed since the worker started
 
@@ -64,6 +73,8 @@ def create_app(
             if watcher is not None:
                 watcher.cancel()
             state.worker.close()
+            if state.diff is not None:
+                state.diff.stop()
 
     app = FastAPI(title="cadder studio", lifespan=lifespan)
     app.state.studio = state
@@ -109,6 +120,32 @@ def create_app(
     def stl(part_id: str) -> Response:
         filename, data = ask("stl", part_id)
         return _download(data, filename, "model/stl")
+
+    @app.get("/api/revisions")
+    def revisions() -> Any:
+        try:
+            return {"revisions": source.revisions(root)}
+        except RuntimeError as error:
+            raise HTTPException(400, f"no git history to compare: {error}") from None
+
+    @app.post("/api/diff")
+    def start_diff(a: str = "HEAD", b: str = WORKTREE) -> Any:
+        if importlib.util.find_spec("manifold3d") is None:
+            raise HTTPException(400, "the design diff needs the diff extra (manifold3d)")
+        if state.diff is not None:
+            state.diff.stop()
+        state.diff = DiffJob(spec, a, b, root / "build" / "diff")
+        return state.diff.status()
+
+    @app.get("/api/diff")
+    def diff_status() -> Any:
+        return state.diff.status() if state.diff else {"state": "none"}
+
+    @app.get("/api/diff/data")
+    def diff_data() -> Response:
+        if state.diff is None or state.diff.state != "done":
+            raise HTTPException(409, "no finished diff")
+        return FileResponse(state.diff.result_file, media_type="application/json")
 
     @app.get("/api/status")
     def status() -> dict[str, object]:

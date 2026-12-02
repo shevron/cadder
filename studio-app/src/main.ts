@@ -12,19 +12,22 @@ import "@awesome.me/webawesome/dist/components/split-panel/split-panel.js";
 import "@awesome.me/webawesome/dist/components/tree/tree.js";
 import "@awesome.me/webawesome/dist/components/tree-item/tree-item.js";
 import "./style.css";
+import "./changes";
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import type { PartInfo } from "./api";
+import { DiffStore } from "./diff";
 import { renderInfo } from "./info";
 import { parentPath, Store } from "./store";
-import { renderTree, type TreeState } from "./tree";
+import { type Badges, renderTree, type TreeState } from "./tree";
 import { type Axis, Viewer } from "./viewer";
 
 class CadderStudio extends LitElement {
   private store = new Store();
+  private diff = new DiffStore();
   private viewer: Viewer | null = null;
   private tree: TreeState = { query: "", expanded: new Set() };
-  private tab: "browse" | "settings" = "browse";
+  private tab: "browse" | "changes" | "settings" = "browse";
   private partInfo: PartInfo | null = null;
   private progress: [number, number] = [0, 0];
   private isolate = false;
@@ -41,6 +44,7 @@ class CadderStudio extends LitElement {
     super.connectedCallback();
     this.store.addEventListener("change", () => this.storeChanged());
     this.store.addEventListener("reloaded", () => this.viewer?.clearCache());
+    this.diff.addEventListener("change", () => this.requestUpdate());
     void this.store.start();
   }
 
@@ -151,11 +155,12 @@ class CadderStudio extends LitElement {
         <span class="brand">cadder studio</span>
         <span class="project">${store.project?.name ?? ""}</span>
         <nav>
-          ${(["browse", "settings"] as const).map(
+          ${(["browse", "changes", "settings"] as const).map(
             (tab) => html`<button class=${this.tab === tab ? "active" : ""} @click=${() => {
               this.tab = tab;
+              if (tab === "changes") void this.diff.start();
               this.requestUpdate();
-            }}>${tab === "browse" ? "Browse" : "Settings"}</button>`,
+            }}>${{ browse: "Browse", changes: "Changes", settings: "Settings" }[tab]}</button>`,
           )}
         </nav>
         <span class="state">
@@ -166,7 +171,7 @@ class CadderStudio extends LitElement {
             : nothing}
         </span>
       </header>
-      <wa-split-panel class="main" position-in-pixels="300" primary="start">
+      <wa-split-panel class="main" position-in-pixels="300" primary="start" ?hidden=${this.tab === "changes"}>
         <aside slot="start" class="left">
           <wa-input
             size="s"
@@ -183,7 +188,7 @@ class CadderStudio extends LitElement {
             @wa-expand=${(e: Event) => this.treeExpanded(e, true)}
             @wa-collapse=${(e: Event) => this.treeExpanded(e, false)}
           >
-            ${renderTree(store, this.tree)}
+            ${renderTree(store, this.tree, this.badges())}
           </div>
         </aside>
         <wa-split-panel slot="end" class="inner" position="72" primary="end">
@@ -201,8 +206,26 @@ class CadderStudio extends LitElement {
           <aside slot="end" class="right">${renderInfo(store, this.partInfo)}</aside>
         </wa-split-panel>
       </wa-split-panel>
+      <cadder-changes class="main" .store=${this.diff} ?hidden=${this.tab !== "changes"}></cadder-changes>
       ${this.tab === "settings" ? this.renderSettings() : nothing}
     `;
+  }
+
+  /** The Changes tab's diff, marked in the tree: changed parts, assemblies and nodes. */
+  private badges(): Badges | undefined {
+    const diff = this.diff;
+    if (!diff.data) return undefined;
+    const view = this.store.view;
+    const nodes: Map<string, string> = view.type === "assembly" ? diff.instanceStatus(view.name) : new Map();
+    const inside = new Set<string>();
+    for (const path of nodes.keys()) {
+      for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) inside.add(path.slice(0, at));
+    }
+    return {
+      part: (name) => diff.partStatus(name),
+      assembly: (name) => diff.assemblyStatus(name),
+      node: (path) => nodes.get(path) ?? (inside.has(path) ? "inside" : null),
+    };
   }
 
   private renderToolbar(): TemplateResult {

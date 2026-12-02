@@ -25,7 +25,7 @@ _DRIVER = textwrap.dedent(
         if (root / folder).is_dir():
             sys.path.insert(0, str(root / folder))
     out.mkdir(parents=True, exist_ok=True)
-    result = {"parts": {}, "error": None, "version": 2}
+    result = {"parts": {}, "error": None, "version": 3}
 
 
     def load(spec):
@@ -41,6 +41,21 @@ _DRIVER = textwrap.dedent(
         return getattr(item, "build", item)  # a Part / Assembly, or a bare build function
 
 
+    def assembly_items(assembly):
+        # a function giving the assembly's items: (node path, part name, placed solid); the
+        # path and name are None for revisions whose assemblies have no model
+        if hasattr(assembly, "model"):
+            def items():
+                for placed in assembly.model().walk():
+                    solid = placed.part.solid()
+                    if placed.placement != [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]:
+                        solid = solid.align(placed.placement)
+                    yield placed.path, placed.part.name, solid
+            return items
+        build = assembly.solids if hasattr(assembly, "solids") else assembly.build  # older ones: build
+        return lambda: ((None, None, solid) for solid in build())
+
+
     def part_builder(part):  # its print geometry, and where its code is (old revisions: build)
         if hasattr(part, "print_solid"):
             return part.print_solid, getattr(part, "builder", None) or type(part)
@@ -53,8 +68,7 @@ _DRIVER = textwrap.dedent(
         try:
             project = load(config["spec"])
             PARTS = {n: part_builder(p) for n, p in project.parts().items() if p.stl}
-            # old revisions' assemblies may only have `build`
-            ASSEMBLIES = {n: a.solids if hasattr(a, "solids") else a.build for n, a in project.assemblies().items()}
+            ASSEMBLIES = {n: assembly_items(a) for n, a in project.assemblies().items()}
         except ImportError:  # a revision from before the project used cadder
             for parts_spec, assemblies_spec in config["legacy"]:
                 try:
@@ -62,7 +76,7 @@ _DRIVER = textwrap.dedent(
                 except ImportError:
                     continue
                 try:
-                    ASSEMBLIES = {n: builder(v) for n, v in load(assemblies_spec).items()}
+                    ASSEMBLIES = {n: assembly_items(v) for n, v in load(assemblies_spec).items()}
                 except Exception:
                     ASSEMBLIES = {}
                 break
@@ -87,13 +101,18 @@ _DRIVER = textwrap.dedent(
         ASSEMBLIES = {}
     for name, build in ASSEMBLIES.items():
         try:
-            arrays = {}
-            for i, item in enumerate(build()):
+            arrays, keys, paths, parts = {}, [], [], []
+            for i, (path, part, item) in enumerate(build()):
                 verts, faces = item.mesh()
                 # faces may be polygons: fan-triangulate them
                 tri = [(f[0], f[k], f[k + 1]) for f in faces for k in range(1, len(f) - 1)]
                 if tri:
                     arrays["i%d" % i] = np.asarray(verts, dtype=np.float32)[np.asarray(tri)]
+                    keys.append("i%d" % i)
+                    paths.append(path or "")
+                    parts.append(part or "")
+            if any(paths):  # each item's node path and part name (assemblies with a model)
+                arrays.update(keys=np.asarray(keys), paths=np.asarray(paths), parts=np.asarray(parts))
             np.savez(out / ("asm_" + name + ".npz"), **arrays)
             result["assemblies"][name] = {"file": "asm_" + name + ".npz", "error": None}
         except Exception:
@@ -190,7 +209,7 @@ def take_snapshot(repo: Path, rev: str, cache_dir: Path, config: BuildConfig) ->
         snap = _build(repo, out, config)
     else:
         out = cache_dir / commit
-        if (out / "parts.json").exists() and json.loads((out / "parts.json").read_text()).get("version", 1) >= 2:
+        if (out / "parts.json").exists() and json.loads((out / "parts.json").read_text()).get("version", 1) >= 3:
             snap = _read_manifest(out)
         else:
             with tempfile.TemporaryDirectory() as tmp:

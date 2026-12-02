@@ -1,9 +1,9 @@
-"""Write the self-contained HTML report of a design diff.
+"""The data of a design diff, and its self-contained HTML report.
 
-One ``index.html`` with the meshes embedded (base64 float32 triangles), so it opens from disk,
-works offline and can be sent as one file. The viewer (``viewer/viewer.html``) is plain WebGL2
-with no libraries: three.js would have to be downloaded and vendored, and the viewer's needs
-(translucent overlays, a swipe split, orbit camera) are small.
+:func:`report_data` is what cadder studio's Changes tab shows. The report is the same view
+built into one file (``studio-app/report.html``, built by ``make studio`` into
+``cadder/studio/static/report.html``) with the data embedded, meshes and all (deflated base64
+float32 triangles): one ``index.html`` that opens from disk, works offline and can be sent.
 """
 
 import base64
@@ -20,8 +20,8 @@ from cadder.diff.compare import PartChange, Status
 from cadder.diff.snapshot import Snapshot
 from cadder.diff.stlio import Triangles, read_stl
 
-VIEWER = Path(__file__).parent / "viewer" / "viewer.html"
-_PLACEHOLDER = "/*__DIFF_DATA__*/null"
+TEMPLATE = Path(__file__).parents[1] / "studio" / "static" / "report.html"
+_PLACEHOLDER = ">__CADDER_DIFF_DATA__<"
 
 
 class MeshTable:
@@ -57,6 +57,7 @@ def _instance_data(i: InstanceChange, table: MeshTable) -> dict[str, Any]:
     ref = i.after or i.before
     entry: dict[str, Any] = {
         "label": i.label,
+        "path": i.path,
         "printed": i.printed,
         "status": i.status.value,
         "shift": i.shift,
@@ -161,14 +162,22 @@ def write_report(
     out_dir: Path,
     assemblies: list[AssemblyChange] | None = None,
     source: dict[str, Any] | None = None,
+    template: Path = TEMPLATE,
 ) -> Path:
-    """Write ``<out_dir>/<a>..<b>/index.html``; returns its path."""
+    """Write ``<out_dir>/<a>..<b>/index.html``; returns its path. Raises
+    :class:`FileNotFoundError` if the report's page is not built (``make studio``)."""
+    if not template.exists():
+        raise FileNotFoundError(f"the report's page is not built ({template}): run `make studio` (needs Node.js)")
+    page = template.read_text()
+    if _PLACEHOLDER not in page:
+        raise ValueError(f"{template} has no place for the data ({_PLACEHOLDER})")
     folder = out_dir / f"{_safe(before.label)}..{_safe(after.label)}"
     folder.mkdir(parents=True, exist_ok=True)
+    # in a <script type="application/json">: only "</" could end it early; "<\/" is the same JSON
     data = json.dumps(report_data(before, after, changes, assemblies, source), separators=(",", ":")).replace(
         "</", "<\\/"
     )
-    html = VIEWER.read_text().replace(_PLACEHOLDER, data)
+    html = page.replace(_PLACEHOLDER, f">{data}<", 1)
     path = folder / "index.html"
     path.write_text(html)
     return path

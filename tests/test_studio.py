@@ -117,3 +117,44 @@ def test_plates_and_downloads(client):
     assert client.get("/api/assembly/slide/plates", params={"bed": "100"}).status_code == 400
     assert client.get("/api/assembly/slide/plates", params={"gap": -1}).status_code == 400
     assert client.get("/api/assembly/slide/plates", params={"height": 0}).status_code == 400
+
+
+def test_diff_between_revisions(tmp_path, monkeypatch):
+    """The Changes tab's diff: a cover hole moved in the working tree, matched by node path."""
+    import shutil
+    import subprocess
+    import time
+
+    pytest.importorskip("manifold3d")
+    repo = tmp_path / "repo"
+    shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("__pycache__", "build"))
+    run = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*run, "init", "-q"], check=True)
+    subprocess.run([*run, "add", "."], check=True)
+    subprocess.run([*run, "commit", "-qm", "demo"], check=True)
+    slide = repo / "src/demo/slide.py"
+    slide.write_text(slide.read_text().replace("HOLE_X = (5, 15)", "HOLE_X = (5, 14)"))
+    monkeypatch.syspath_prepend(str(repo / "src"))  # the subprocesses import this copy
+
+    app = create_app("demo.project:PROJECT", repo, static_dir=None, watch=False)
+    with TestClient(app) as studio:
+        assert studio.get("/api/diff").json() == {"state": "none"}
+        names = [r["name"] for r in studio.get("/api/revisions").json()["revisions"]]
+        assert names[:2] == ["WORKTREE", "HEAD"]
+        assert studio.get("/api/diff/data").status_code == 409
+        assert studio.post("/api/diff", params={"a": "HEAD", "b": "WORKTREE"}).json()["state"] == "running"
+        deadline = time.monotonic() + 300
+        while (status := studio.get("/api/diff").json())["state"] == "running":
+            assert time.monotonic() < deadline, status
+            time.sleep(0.5)
+        assert status["state"] == "done", status["error"]
+        data = studio.get("/api/diff/data").json()
+    parts = {p["name"]: p for p in data["parts"]}
+    assert parts["cover"]["status"] == "changed"
+    assert parts["block"]["status"] == "unchanged"
+    slide_diff = next(a for a in data["assemblies"] if a["name"] == "slide")
+    changed = [i for i in slide_diff["instances"] if i["status"] != "unchanged"]
+    assert changed
+    assert all(i["path"] for i in slide_diff["instances"])
+    assert any("cover" in i["path"] and i["status"] == "modified" for i in changed), changed
+    assert data["meshes"][changed[0]["meshB"]]

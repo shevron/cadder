@@ -4,13 +4,27 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { NodeData } from "./api";
 import { type Store } from "./store";
 
+/** Statuses to mark items with (the Changes tab's diff); null: unmarked. */
+export interface Badges {
+  part(name: string): string | null;
+  assembly(name: string): string | null;
+  node(path: string): string | null; // in the assembly shown; "inside": a change below it
+}
+
+function badge(status: string | null): TemplateResult | typeof nothing {
+  if (!status) return nothing;
+  if (status === "inside") return html`<span class="badge-dot" title="changes inside"></span>`;
+  const kind = status === "moved" || status === "modified" ? "changed" : status;
+  return html`<span class="badge ${kind}">${status}</span>`;
+}
+
 export interface TreeState {
   query: string;
   expanded: Set<string>; // node paths the user expanded ("" is the assembly itself)
 }
 
 /** The tree items for the project. */
-export function renderTree(store: Store, state: TreeState): TemplateResult {
+export function renderTree(store: Store, state: TreeState, badges?: Badges): TemplateResult {
   const project = store.project;
   if (!project) return html``;
   const view = store.view;
@@ -30,8 +44,8 @@ export function renderTree(store: Store, state: TreeState): TemplateResult {
               .expanded=${active}
               title=${assembly.description}
             >
-              <span class="node assembly">${assembly.name}</span>
-              ${root ? (root.children ?? []).map((child) => renderNode(child, store, state, query)) : nothing}
+              <span class="node assembly">${assembly.name}</span>${badge(badges?.assembly(assembly.name) ?? null)}
+              ${root ? (root.children ?? []).map((child) => renderNode(child, store, state, query, badges)) : nothing}
             </wa-tree-item>
           `;
         })}
@@ -47,7 +61,7 @@ export function renderTree(store: Store, state: TreeState): TemplateResult {
                 .selected=${view.type === "part" && view.id === part.id}
                 title=${part.description}
               >
-                <span class="node part ${part.kind}">${part.name}</span>
+                <span class="node part ${part.kind}">${part.name}</span>${badge(badges?.part(part.name) ?? null)}
               </wa-tree-item>
             `,
           )}
@@ -62,7 +76,13 @@ function matches(node: NodeData, query: string): boolean {
   return (node.children ?? []).some((child) => matches(child, query));
 }
 
-function renderNode(node: NodeData, store: Store, state: TreeState, query: string): TemplateResult | typeof nothing {
+function renderNode(
+  node: NodeData,
+  store: Store,
+  state: TreeState,
+  query: string,
+  badges?: Badges,
+): TemplateResult | typeof nothing {
   if (!matches(node, query)) return nothing;
   const selection = store.selection;
   const onPath = selection.startsWith(node.path + "/");
@@ -76,8 +96,8 @@ function renderNode(node: NodeData, store: Store, state: TreeState, query: strin
       .expanded=${expanded}
       class=${highlighted ? "highlighted" : ""}
     >
-      <span class="node ${node.kind}">${label}</span>
-      ${node.kind === "assembly" ? (node.children ?? []).map((child) => renderNode(child, store, state, query)) : nothing}
+      <span class="node ${node.kind}">${label}</span>${badge(badges?.node(node.path) ?? null)}
+      ${node.kind === "assembly" ? (node.children ?? []).map((child) => renderNode(child, store, state, query, badges)) : nothing}
     </wa-tree-item>
   `;
 }

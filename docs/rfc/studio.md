@@ -1,7 +1,7 @@
 # RFC: assemblies by connected handles, and cadder studio (a web GUI for cadder projects)
 
-Status: **agreed; phases 1–6 done** (2026-12-02). Decisions are in §2; next step: phase 7,
-the diff tab (§7).
+Status: **agreed; phases 1–7 done** (2026-12-02). Decisions are in §2; next step: phase 8,
+FreeCAD from the model (§7).
 
 ## 1. Goal
 
@@ -564,6 +564,21 @@ and `.../plates.zip`.
   built with `vite-plugin-singlefile` and the diff data embedded. The hand-written
   `diff/viewer/viewer.html` is retired.
 
+**As built (phase 7):** `cadder.diff.run.run_diff` runs a whole diff for both `cadder diff` and
+the studio. The studio runs it in a subprocess of its own (`cadder.studio.diffjob`):
+`GET /api/revisions`, `POST /api/diff?a=&b=` (starts it, replacing any running one),
+`GET /api/diff` (state and step, polled), `GET /api/diff/data` (`report_data`, meshes included).
+Assembly snapshots store each item's node path and part (from `Assembly.model().walk()`), and
+instances match by path when every item has one; a path's shape counts as moved only if it is
+the old shape shifted (or turned), so a hole moved inside a part is a modification. The page's
+`<cadder-changes>` element (`changes.ts`, its 3D view `diffviewer.ts`) is the Changes tab and,
+built alone from `report.html` with `vite-plugin-singlefile`, the report: `write_report` puts the
+data in its `<script type="application/json" id="cadder-diff">`. The 3D view draws each mode in
+passes (three.js layers) with the depth cleared between them; translucent meshes get a depth
+pre-pass so only their nearest surface shows. The Browse tree marks changed parts, assemblies
+and nodes of the shown assembly once a diff is loaded. Not carried over from the old viewer:
+the list's thumbnails and the dark theme.
+
 ## 6. Module layout (cadder)
 
 ```
@@ -598,7 +613,7 @@ cadder's README and docs updated.
 | 4 ✅ | **Migrate plotzker**: parts' handles onto their `Part`s, then assemblies module by module (carriage → gantry → y_drive → pen_holder → psu_mount → baseboard/loom → skeleton/machine), `place()` where handles don't exist yet; solid-attribute handles removed | Renders and plotzker tests unchanged; hole-alignment checks pass (or real misalignments fixed with the user) |
 | 5 ✅ | **Studio, read-only**: server, worker, scene API, reload notice, Vite app with tree, 3D view, picking, info panel, handles and connections, parameter sliders | `cadder studio` browses the fixture project and plotzker; the gantry slides with its slider |
 | 6 ✅ | **Downloads**: part STL, assembly plates, `cadder plates` | `carriage` and `machine` plates fit the bed with the right quantities |
-| 7 | **Diff tab** and single-file report from the same app; diff matches by node path | `cadder diff --open` and the Changes tab show the same results; old viewer removed |
+| 7 ✅ | **Diff tab** and single-file report from the same app; diff matches by node path | `cadder diff --open` and the Changes tab show the same results; old viewer removed |
 | 8 | **FreeCAD from the model** | `plotzker/freecad_assembly.py` reduced to what the model can't express; the `.FCStd` builds and moves as before |
 
 Phase 5 can start against phase 3's fixture project while phase 4 is in progress.

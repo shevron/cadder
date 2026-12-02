@@ -1,7 +1,10 @@
 """Compare the assemblies of two revisions: which instances were added, removed, moved or changed.
 
-Assembly items are anonymous solids in assembly coordinates, so instances are matched by
-geometry (this also works for old revisions, which have no names):
+When both revisions built the assembly from its model, each item has a node path
+(``carriage/wheel_top_0``) and instances match by path: the same path with the same triangles
+is unchanged, with the same shape elsewhere moved, else modified; a path in one revision only
+is added or removed. Otherwise (older revisions: anonymous solids in assembly coordinates)
+instances are matched by geometry:
 
 1. **Same place, same shape** (identical triangle set): unchanged.
 2. **Same shape, other place** (equal volume and surface area, which rigid motion preserves):
@@ -9,7 +12,8 @@ geometry (this also works for old revisions, which have no names):
 3. **Leftovers close to each other with a similar volume**: modified (the part changed shape).
 4. What remains is added or removed.
 
-Instances are labelled with the printable part of the same volume when there is one.
+Geometry-matched instances are labelled with the printable part of the same volume when
+there is one.
 """
 
 import enum
@@ -20,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from cadder.diff.snapshot import Snapshot
-from cadder.diff.stlio import Triangles, shape_hash, surface_area
+from cadder.diff.stlio import Triangles, same_surface, shape_hash, surface_area
 
 #: Volumes and areas count as equal within this relative difference.
 REL_TOL = 1e-4
@@ -30,6 +34,8 @@ MAX_VOLUME_RATIO = 2.0
 MIN_MODIFIED_DISTANCE_MM = 20.0
 #: Shifts below this (mm) are not reported as a move.
 SHIFT_EPS_MM = 1e-3
+#: An instance matched by path moved if its surface is the old one shifted, within this (mm).
+MOVE_TOL_MM = 1e-2
 
 
 class InstanceStatus(enum.Enum):
@@ -53,6 +59,8 @@ class Item:
     centroid: tuple[float, float, float]  #: bounding-box center, mm
     size: tuple[float, float, float]  #: bounding-box extents, mm
     hash: str
+    path: str | None = None  #: its node path (an assembly with a model)
+    part: str | None = None  #: its part's name (an assembly with a model)
 
     def distance_to(self, other: Item) -> float:
         """Between the bounding-box centers, mm."""
@@ -82,6 +90,7 @@ class InstanceChange:
     after: Item | None = None
     shift: tuple[float, float, float] | None = None  #: movement of the center, mm
     rotated: bool = False  #: moved and the bounding box changed (turned, not just shifted)
+    path: str | None = None  #: its node path, when matched by path
 
 
 @dataclass
@@ -102,7 +111,12 @@ def load_items(path: Path) -> list[Item]:
     """Read the items of an assembly snapshot (``.npz``), in their original order."""
     items = []
     with np.load(path) as data:
-        for key in sorted(data.files, key=lambda k: int(k[1:])):
+        names: dict[str, tuple[str, str]] = {}
+        if "keys" in data.files:
+            names = {
+                str(k): (str(p), str(n)) for k, p, n in zip(data["keys"], data["paths"], data["parts"], strict=True)
+            }
+        for key in sorted((k for k in data.files if k[0] == "i" and k[1:].isdigit()), key=lambda k: int(k[1:])):
             tris = data[key].astype(np.float64)
             a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
             volume = abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0)
@@ -118,6 +132,8 @@ def load_items(path: Path) -> list[Item]:
                     centroid=(float(centre[0]), float(centre[1]), float(centre[2])),
                     size=(float(high[0] - low[0]), float(high[1] - low[1]), float(high[2] - low[2])),
                     hash=shape_hash(tris),
+                    path=names[key][0] if key in names else None,
+                    part=names[key][1] if key in names else None,
                 )
             )
     return items
@@ -179,6 +195,35 @@ def match_items(a_items: list[Item], b_items: list[Item]) -> list[tuple[Instance
     return pairs
 
 
+def match_by_path(a_items: list[Item], b_items: list[Item]) -> list[tuple[InstanceStatus, Item | None, Item | None]]:
+    """Pair the items of two revisions by node path (both have every item's path)."""
+    by_path = {item.path: item for item in b_items}
+    pairs: list[tuple[InstanceStatus, Item | None, Item | None]] = []
+    for a in a_items:
+        b = by_path.pop(a.path, None)
+        if b is None:
+            pairs.append((InstanceStatus.REMOVED, a, None))
+        elif a.hash == b.hash:
+            pairs.append((InstanceStatus.UNCHANGED, a, b))
+        elif _close(a.volume, b.volume) and _close(a.area, b.area) and _moved(a, b):
+            pairs.append((InstanceStatus.MOVED, a, b))
+        else:
+            pairs.append((InstanceStatus.MODIFIED, a, b))
+    pairs += [(InstanceStatus.ADDED, None, b) for b in by_path.values()]
+    return pairs
+
+
+def _moved(a: Item, b: Item) -> bool:
+    """``b`` is ``a`` moved: shifted, or (its box elsewhere, the same size along other axes)
+    turned. A hole that moved inside a part keeps the volume and area, not the shape."""
+    shift = np.subtract(b.centroid, a.centroid)
+    if same_surface(a.tris + shift, b.tris, MOVE_TOL_MM):
+        return True
+    return float(np.linalg.norm(shift)) > MOVE_TOL_MM and bool(
+        np.allclose(sorted(a.size), sorted(b.size), atol=MOVE_TOL_MM)
+    )
+
+
 def _take(
     candidates: list[tuple[float, int, int, Item, Item]],
     status: InstanceStatus,
@@ -220,16 +265,22 @@ def compare_assembly(name: str, before: Path | None, after: Path | None, labels:
     change = AssemblyChange(name)
     a_items = load_items(before) if before else []
     b_items = load_items(after) if after else []
-    for status, item_before, item_after in match_items(a_items, b_items):
+    by_path = all(item.path for item in a_items + b_items)
+    printable = {name for joined in labels.values() for name in joined.split("/")}
+    for status, item_before, item_after in (match_by_path if by_path else match_items)(a_items, b_items):
         ref = item_after or item_before
         assert ref is not None
-        label, printed = ref.label(labels)
+        if by_path:
+            label, printed = f"{ref.path} ({ref.part})", ref.part in printable
+        else:
+            label, printed = ref.label(labels)
         shift = None
         rotated = False
         if status is not InstanceStatus.UNCHANGED and item_before and item_after:
             shift = item_before.shift_to(item_after)
             rotated = status is InstanceStatus.MOVED and not np.allclose(item_before.size, item_after.size, atol=1e-2)
-        change.instances.append(InstanceChange(status, label, printed, item_before, item_after, shift, rotated))
+        path = ref.path if by_path else None
+        change.instances.append(InstanceChange(status, label, printed, item_before, item_after, shift, rotated, path))
     change.instances.sort(key=lambda i: (i.before or i.after).index if (i.before or i.after) else 0)  # type: ignore[union-attr]
     if before is None:
         change.status = "added"
@@ -307,6 +358,7 @@ def to_dict(changes: list[AssemblyChange]) -> list[dict[str, object]]:
                 "instances": [
                     {
                         "label": i.label,
+                        "path": i.path,
                         "printed": i.printed,
                         "status": i.status.value,
                         "shift": i.shift,

@@ -133,10 +133,12 @@ def test_report_embeds_changed_meshes_only(tmp_path: Path) -> None:
     before = snap("A", same=same, tall=same)
     after = snap("B", same=same, tall=tall)
     changes = compare_snapshots(before, after)
-    path = write_report(before, after, changes, tmp_path / "out")
+    template = tmp_path / "report.html"  # the built page's shape (studio-app/report.html)
+    template.write_text('<script type="application/json" id="cadder-diff">__CADDER_DIFF_DATA__</script>')
+    path = write_report(before, after, changes, tmp_path / "out", template=template)
     html = path.read_text()
-    assert "__DIFF_DATA__" not in html
-    match = re.search(r"const DATA = (\{.*?\});\n", html)
+    assert "__CADDER_DIFF_DATA__" not in html
+    match = re.search(r'id="cadder-diff">(.*)</script>', html)
     assert match
     data = json.loads(match.group(1))
     parts = {p["name"]: p for p in data["parts"]}
@@ -144,6 +146,15 @@ def test_report_embeds_changed_meshes_only(tmp_path: Path) -> None:
     raw = zlib.decompress(base64.b64decode(data["meshes"][parts["tall"]["meshB"]]))
     assert len(raw) == 12 * 9 * 4  # 12 triangles, float32
     assert parts["tall"]["volume_delta"] == pytest.approx(1)
+
+
+def test_report_needs_the_built_page(tmp_path: Path) -> None:
+    from cadder.diff.report import write_report
+
+    same = write_ascii(tmp_path / "same.stl", box(1, 1, 1))
+    before, after = snap("A", same=same), snap("B", same=same)
+    with pytest.raises(FileNotFoundError, match="make studio"):
+        write_report(before, after, compare_snapshots(before, after), tmp_path, template=tmp_path / "missing.html")
 
 
 def test_solid_diff_of_boxes() -> None:
@@ -215,6 +226,32 @@ def test_identical_assemblies_are_unchanged(tmp_path: Path) -> None:
     assert change.status == "unchanged"
 
 
+def test_assembly_instances_matched_by_path(tmp_path: Path) -> None:
+    """With node paths (assembly models), two equal parts that swap places moved; geometry
+    matching would call them unchanged."""
+    from cadder.diff.assembly import InstanceStatus, compare_assembly
+
+    def asm(name: str, items: dict[str, np.ndarray]) -> Path:
+        path = tmp_path / f"{name}.npz"
+        keys = [f"i{k}" for k in range(len(items))]
+        arrays = {key: tris.astype(np.float32) for key, tris in zip(keys, items.values(), strict=True)}
+        parts = [path.rsplit("/", 1)[-1].rstrip("0123456789_") for path in items]
+        np.savez(path, keys=np.array(keys), paths=np.array(list(items)), parts=np.array(parts), **arrays)
+        return path
+
+    before = asm("a", {"left/pad": box(1, 1, 1), "right/pad": box(1, 1, 1, at=10), "old": box(2, 2, 2, at=-20)})
+    after = asm("b", {"left/pad": box(1, 1, 1, at=10), "right/pad": box(1, 1, 1), "new": box(3, 3, 3, at=30)})
+    change = compare_assembly("asm", before, after, {1.0: "pad"})
+    by_path = {i.path: i for i in change.instances}
+    assert by_path["left/pad"].status is InstanceStatus.MOVED
+    assert by_path["left/pad"].shift == pytest.approx((10, 0, 0))
+    assert by_path["left/pad"].label == "left/pad (pad)"
+    assert by_path["left/pad"].printed
+    assert by_path["old"].status is InstanceStatus.REMOVED
+    assert by_path["new"].status is InstanceStatus.ADDED
+    assert not by_path["new"].printed
+
+
 def _commit(git: list[str], message: str) -> str:
     """Commit everything and return the new revision."""
     subprocess.run([*git, "add", "."], check=True)
@@ -268,6 +305,19 @@ def test_source_info_against_worktree(tmp_path: Path) -> None:
     files = changed_files(repo, second, WORKTREE)
     assert [f.path for f in files] == ["src/demo/params.py"]
     assert changed_files(repo, WORKTREE, WORKTREE) == []
+
+
+def test_revisions_lists_what_can_be_compared(tmp_path: Path) -> None:
+    from cadder.diff.snapshot import WORKTREE
+    from cadder.diff.source import revisions
+
+    repo, first, second = _git_repo(tmp_path)
+    found = revisions(repo)
+    names = [r["name"] for r in found]
+    assert names[:2] == [WORKTREE, "HEAD"]
+    assert second[:7] in found[1]["label"]
+    assert {first, second} <= set(names)
+    assert any(r["label"].startswith("branch ") for r in found)
 
 
 def test_snapshot_builds_the_project_of_a_revision(tmp_path: Path) -> None:
