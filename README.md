@@ -77,6 +77,7 @@ complete small example.
 | `check` | Design checks and the project's key numbers |
 | `stl [NAMES]` | Export parts (those with `stl` set) to `stl/` |
 | `render [NAMES] [--inspect]` | PNGs of parts and assemblies (needs the PythonSCAD app) |
+| `csg NAME [--out FILE]` | A part or assembly as OpenSCAD CSG, for showing it in the PythonSCAD app (a project's preview script) |
 | `part [--list] [NAME] [--json] [--stl PATH]` | A part's material, profile and FEM specification |
 | `fem NAMES... [--viz]` | FEM check of parts and assembly checks; results in `fem/results/`, verdicts in `fem/verdicts.toml` |
 | `fem-status` | FEM state of every part; stale verdicts flagged |

@@ -5,8 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from demo.project import PROJECT
 from pythonscad import color, cube, linear_extrude
+from typer.testing import CliRunner
 
+from cadder.cli import make_app
 from cadder.geometry import load_sketch
 from cadder.hardware.vslot import SKETCH_DIR
 from cadder.render import csg_text, render_failed
@@ -24,6 +27,18 @@ def test_csg_sketch_imports_resolve_from_the_csg_folder(tmp_path: Path) -> None:
     files = re.findall(r'import\(file = "([^"]+)"', text)
     assert files
     assert all((tmp_path / f).resolve() == (SKETCH_DIR / "vslot_2020.svg").resolve() for f in files)
+
+
+def test_cli_writes_a_part_or_assembly_as_csg(tmp_path: Path) -> None:
+    runner = CliRunner()
+    printed = runner.invoke(make_app(PROJECT), ["csg", "stack"])
+    assert printed.exit_code == 0, printed.output
+    assert printed.output.count("cube(") == 2  # the block and the plate
+    out = tmp_path / "block.csg"
+    written = runner.invoke(make_app(PROJECT), ["csg", "block", "--out", str(out)])
+    assert written.exit_code == 0, written.output
+    assert "cube(" in out.read_text()
+    assert runner.invoke(make_app(PROJECT), ["csg", "nope"]).exit_code != 0
 
 
 def test_an_error_line_counts_as_a_failed_render(tmp_path: Path) -> None:

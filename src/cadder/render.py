@@ -109,6 +109,13 @@ def csg_text(built: Solid | list[Solid], directory: Path) -> str:
         return "\n".join(str(solid) for solid in solids)
 
 
+def target_csg(project: Project, name: str, directory: Path) -> str:
+    """CSG source of a part (in its output orientation) or assembly; ``import()`` paths are
+    relative to ``directory`` (:func:`csg_text`)."""
+    parts = project.parts()
+    return csg_text(parts[name].print_solid() if name in parts else project.assemblies()[name].solids(), directory)
+
+
 def render_failed(returncode: int, path: Path, output: str) -> bool:
     """Whether a PythonSCAD run failed. It exits 0 and writes an image without the missing
     piece when an ``import()`` file can't be read, so an ``ERROR:`` line also counts."""
@@ -130,7 +137,6 @@ def render_pngs(
     all sides.
     """
     exe = find_pythonscad(binary)
-    parts, assemblies = project.parts(), project.assemblies()
     out_dir = out_dir or project.path("renders")
     views: dict[str, tuple[float, float, float] | None]
     if inspect:
@@ -141,10 +147,9 @@ def render_pngs(
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
     with tempfile.TemporaryDirectory() as tmp:
-        for name in select(names, [*parts, *assemblies]):
+        for name in select(names, [*project.parts(), *project.assemblies()]):
             csg = Path(tmp) / f"{name}.csg"
-            built = parts[name].print_solid() if name in parts else assemblies[name].solids()
-            csg.write_text(csg_text(built, csg.parent))
+            csg.write_text(target_csg(project, name, csg.parent))
             for view, rotation in views.items():
                 path = out_dir / (f"{name}_{view}.png" if view else f"{name}.png")
                 cmd = [exe, "-o", str(path), *RENDER_OPTIONS]

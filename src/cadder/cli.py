@@ -7,6 +7,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder stl [NAMES]           # parts → stl/
     cadder render [NAMES]        # parts + assemblies → renders/*.png (PythonSCAD app)
     cadder render --inspect      # all views → renders/inspect/<name>_<view>.png
+    cadder csg NAME              # a part or assembly as OpenSCAD CSG (the PythonSCAD preview)
     cadder part --list           # parts with profile, material and FEM state
     cadder part NAME [--json]    # a part's print/FEM properties (--json: for an FEM reviewer)
     cadder fem-status            # FEM state of every part, stale verdicts flagged
@@ -30,7 +31,7 @@ import typer
 
 from cadder.checks import DesignError
 from cadder.project import Project, find_spec, load_project
-from cadder.render import export_stls, render_pngs, shown
+from cadder.render import export_stls, render_pngs, select, shown, target_csg
 
 
 def reports_errors[**P](command: Callable[P, None]) -> Callable[P, None]:
@@ -204,6 +205,23 @@ def _render_command(
     render_pngs(project, names, out, pythonscad, inspect, log=typer.echo)
 
 
+def _csg_command(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="Part or assembly name.")],
+    out: Annotated[Path | None, typer.Option(help="Write to this file (default: standard output).")] = None,
+) -> None:
+    """Print a part or assembly as OpenSCAD CSG, for the PythonSCAD app (``preview.py``).
+
+    ``import()`` paths are relative to the output file's folder, or to the current folder.
+    """
+    project: Project = ctx.obj
+    select([name], [*project.parts(), *project.assemblies()])
+    if out is None:
+        typer.echo(target_csg(project, name, Path.cwd()))
+    else:
+        out.write_text(target_csg(project, name, out.resolve().parent))
+
+
 def _part_command(
     ctx: typer.Context,
     name: Annotated[str | None, typer.Argument(help="Part name.")] = None,
@@ -363,7 +381,6 @@ def _freecad_command(
     """Build the project's FreeCAD assemblies (needs FreeCAD 1.x for the build step)."""
     project: Project = ctx.obj
     from cadder.freecad.export import build_assembly, export_assembly
-    from cadder.render import select
 
     assemblies = project.freecad_assemblies()
     folder = out or project.path("freecad")
@@ -388,6 +405,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("check", _check_command),
     ("stl", _stl_command),
     ("render", _render_command),
+    ("csg", _csg_command),
     ("part", _part_command),
     ("fem", _fem_command),
     ("fem-status", _fem_status_command),
