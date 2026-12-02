@@ -274,7 +274,7 @@ class CadderStudio extends LitElement {
 
   private renderSettings(): TemplateResult {
     const store = this.store;
-    const bed = store.settings.bedMm ?? store.project?.settings.bed_mm ?? [220, 220];
+    const bed = store.bed();
     const setBed = (index: 0 | 1, value: string) => {
       const next: [number, number] = [...bed];
       next[index] = Number(value);
@@ -291,6 +291,22 @@ class CadderStudio extends LitElement {
         </div>
         <p class="muted">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
         <wa-button size="s" @click=${() => store.updateSettings({ bedMm: null })}>Use the project's default</wa-button>
+        <h3>Largest print height</h3>
+        <div class="bed">
+          <wa-input size="s" type="number" label="mm (empty: not checked)" .value=${store.height() === null ? "" : String(store.height())} @change=${(e: Event) => {
+            const text = (e.target as HTMLInputElement).value;
+            if (text === "" || Number(text) > 0) store.updateSettings({ heightMm: text === "" ? null : Number(text) });
+          }}></wa-input>
+        </div>
+        <p class="muted">The project's default: ${store.project?.settings.height_mm ?? "not set"}${store.project?.settings.height_mm ? " mm" : ""}.</p>
+        <wa-button size="s" @click=${() => store.updateSettings({ heightMm: null })}>Use the project's default</wa-button>
+        <h3>Gap between parts</h3>
+        <div class="bed">
+          <wa-input size="s" type="number" label="mm" .value=${String(store.settings.gapMm)} @change=${(e: Event) => {
+            const gap = Number((e.target as HTMLInputElement).value);
+            if (gap >= 0) store.updateSettings({ gapMm: gap });
+          }}></wa-input>
+        </div>
         <wa-button size="s" variant="brand" @click=${() => {
           this.tab = "browse";
           this.requestUpdate();

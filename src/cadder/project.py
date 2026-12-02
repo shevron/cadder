@@ -55,14 +55,17 @@ class Project:
     params_file: str | None = None
     #: FEM verdicts file, relative to ``root``
     verdicts_file: str = "fem/verdicts.toml"
-    #: the printer's bed (x, y in mm): cadder studio's default for laying out plates
+    #: the printer's bed (x, y in mm): the default for laying out print plates
     print_bed_mm: tuple[float, float] = (220, 220)
+    #: the printer's largest print height (mm; None: not checked): taller parts fit no plate
+    print_height_mm: float | None = None
     #: ``("module:PARTS", "module:ASSEMBLIES")`` registries tried, in order, when the design
     #: diff builds a revision from before this project used cadder (dicts of build functions)
     legacy_specs: tuple[tuple[str, str], ...] = ()
     outputs: Mapping[str, str] = field(
         default_factory=lambda: {
             "stl": "stl",
+            "plates": "plates",
             "renders": "renders",
             "fem": "fem/results",
             "freecad": "freecad",
@@ -71,7 +74,7 @@ class Project:
     )
 
     def path(self, output: str) -> Path:
-        """Folder of an output kind: ``stl``, ``renders``, ``fem``, ``freecad`` or ``build``."""
+        """Folder of an output kind: ``stl``, ``plates``, ``renders``, ``fem``, ``freecad`` or ``build``."""
         return self.root / self.outputs[output]
 
     @property

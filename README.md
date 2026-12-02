@@ -63,7 +63,8 @@ complete small example.
 | `cadder.diff` | The design diff between git revisions: per-revision snapshots, part and assembly comparison, a self-contained HTML report with a 3D viewer |
 | `cadder.render` | STL export and PythonSCAD renders (normal and all-sides inspection views) |
 | `cadder.photo` | Measuring parts from photos: a printed ChArUco target, rectification (camera pose, scale, perspective), sub-pixel edges and holes in mm, parallax correction, a photo quality check, a feature file drawn back onto the photo (`photo` extra) |
-| `cadder.studio` | `cadder studio`, the project in a browser (the `studio` extra: FastAPI, uvicorn, watchfiles): assemblies and parts in 3D, picking, handles and connections, parameter sliders, an information panel; a worker subprocess builds and meshes the project and restarts on **Reload** when the sources change. The page's sources are in `studio-app/` (Vite, TypeScript, Lit, Web Awesome, three.js); `make studio` builds them into `studio/static/` (not committed) ([RFC §5](docs/rfc/studio.md)) |
+| `cadder.studio` | `cadder studio`, the project in a browser (the `studio` extra: FastAPI, uvicorn, watchfiles): assemblies and parts in 3D, picking, handles and connections, parameter sliders, an information panel, STL and print-plate downloads; a worker subprocess builds and meshes the project and restarts on **Reload** when the sources change. The page's sources are in `studio-app/` (Vite, TypeScript, Lit, Web Awesome, three.js); `make studio` builds them into `studio/static/` (not committed) ([RFC §5](docs/rfc/studio.md)) |
+| `cadder.layout` | Print plates: `printed_parts(model)` (an assembly's parts with `stl` set, counted), `pack(parts, bed, gap, height)` lays them out on as few beds as it finds (footprints from the print geometry, turned 90° where that packs better; `rectpack`; parts printed differently, `print_setup`, on plates of their own) into a `Layout` (plates, parts too big for the printer, `parts_list()`), `plate_mesh`, `stl_bytes` (binary STL, separate bodies), `plates_zip`, `write_plates` |
 | `cadder.testing` | Measurements on solids for a project's tests: volume, bounding box, shells, touching, connected groups, points inside (`contains`), a part's handles that break the convention or left its geometry (`handle_problems(part)`) |
 | `cadder.cli` | The command line, and `make_app` / `run` for a project's own entry point |
 
@@ -79,6 +80,7 @@ complete small example.
 | `part [--list] [NAME] [--json] [--stl PATH]` | A part's material, profile and FEM specification |
 | `fem NAMES... [--viz]` | FEM check of parts and assembly checks; results in `fem/results/`, verdicts in `fem/verdicts.toml` |
 | `fem-status` | FEM state of every part; stale verdicts flagged |
+| `plates ASSEMBLY [--bed 220x220] [--height 200] [--gap 5] [--out DIR]` | Lay out an assembly's printed parts on print beds, a plate per material and print profile: `plates/<assembly>/plate_N.stl` and `parts.txt` (defaults: `Project.print_bed_mm`, `print_height_mm`); exit code 1 if a part doesn't fit the printer |
 | `studio [--port 8766] [--no-open]` | Browse the project's assemblies and parts at http://127.0.0.1:8766/ (needs the `studio` extra and `make studio` once) |
 | `diff [A [B]]` | What changed between two git revisions (default `HEAD` → working tree) |
 | `freecad [NAMES] [--export-only]` | Build the project's FreeCAD assemblies into `freecad/<name>.FCStd` |

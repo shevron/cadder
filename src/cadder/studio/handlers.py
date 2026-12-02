@@ -4,9 +4,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from cadder import layout
+from cadder.assembly.model import Assembly
 from cadder.project import load_project
 from cadder.studio import scene
 from cadder.studio.worker import NotFoundError, source_folders, sources_hash
+
+#: what plates are laid out for: the bed (x, y), the largest print height (None: any) and the gap
+Printer = tuple[tuple[float, float], float | None, float]
 
 
 class Handlers:
@@ -29,12 +34,33 @@ class Handlers:
         return scene.project_summary(self.project, self.ids)
 
     def _assembly(self, name: str, values: Mapping[str, float]) -> dict[str, object]:
+        assembly, known = self._find_assembly(name, values)
+        return scene.assembly_scene(assembly, known, self.ids)
+
+    def _plates(self, name: str, values: Mapping[str, float], printer: Printer) -> dict[str, object]:
+        return layout.layout_dict(self._layout(name, values, printer), self.ids.id)
+
+    def _plates_zip(self, name: str, values: Mapping[str, float], printer: Printer) -> bytes:
+        return layout.plates_zip(self._layout(name, values, printer))
+
+    def _stl(self, part_id: str) -> tuple[str, bytes]:
+        """The part's print geometry as STL, and its file name."""
+        part = self._find(part_id)
+        return f"{part.name}.stl", layout.stl_bytes(layout.print_mesh(part), part.name)
+
+    def _layout(self, name: str, values: Mapping[str, float], printer: Printer) -> layout.Layout:
+        assembly, known = self._find_assembly(name, values)
+        bed, height, gap = printer
+        return layout.pack(layout.printed_parts(assembly.model(**known)), bed, gap, height)
+
+    def _find_assembly(self, name: str, values: Mapping[str, float]) -> tuple[Assembly, dict[str, float]]:
+        """The assembly, and those of ``values`` that are its parameters."""
         assemblies = self.project.assemblies()
         if name not in assemblies:
             raise NotFoundError(f"no assembly {name!r}")
         assembly = assemblies[name]
         known = {p.name for p in assembly.parameters}
-        return scene.assembly_scene(assembly, {k: float(v) for k, v in values.items() if k in known}, self.ids)
+        return assembly, {k: float(v) for k, v in values.items() if k in known}
 
     def _part(self, part_id: str) -> dict[str, object]:
         return scene.part_info(self._find(part_id), self.ids, self.project)

@@ -97,3 +97,23 @@ def test_part_ids_are_per_distinct_part():
     assert {name: ids.id(part) for name, part in project.parts().items()} == first
     part = next(iter(project.parts().values()))
     assert scene.fingerprint(part) == scene.fingerprint(part)
+
+
+def test_plates_and_downloads(client):
+    data = client.get("/api/assembly/slide/plates", params={"bed": "100x100", "gap": 3, "height": 50}).json()
+    assert data["bed"] == [100, 100] and data["gap"] == 3 and data["height"] == 50
+    (plate,) = data["plates"]
+    assert plate["setup"] == "petg, default"
+    assert sorted(p["name"] for p in plate["parts"]) == ["cover", "sled", "tab", "tab_right"]
+    too_tall = client.get("/api/assembly/slide/plates", params={"height": 5}).json()["too_big"]
+    assert {p["name"] for p in too_tall} == {"sled", "tab", "tab_right"}
+    response = client.get("/api/assembly/slide/plates.zip", params={"bed": "100x100"})
+    assert response.headers["content-disposition"] == 'attachment; filename="slide-plates.zip"'
+    assert response.content[:2] == b"PK"
+    block = next(p for p in client.get("/api/project").json()["parts"] if p["name"] == "block")
+    response = client.get(f"/api/part/{block['id']}/stl")
+    assert response.headers["content-disposition"] == 'attachment; filename="block.stl"'
+    assert len(response.content) == 84 + 50 * struct.unpack("<I", response.content[80:84])[0]
+    assert client.get("/api/assembly/slide/plates", params={"bed": "100"}).status_code == 400
+    assert client.get("/api/assembly/slide/plates", params={"gap": -1}).status_code == 400
+    assert client.get("/api/assembly/slide/plates", params={"height": 0}).status_code == 400

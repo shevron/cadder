@@ -3,12 +3,23 @@
 // (#/assembly/machine/gantry/end_left?gantry_position=0.3, #/part/x-carriage); the settings in
 // localStorage.
 
-import { api, ApiError, type NodeData, type PartInfo, type ProjectData, type SceneData } from "./api";
+import {
+  api,
+  ApiError,
+  type NodeData,
+  type PartInfo,
+  type PlatesData,
+  type PlatesQuery,
+  type ProjectData,
+  type SceneData,
+} from "./api";
 
 export type View = { type: "assembly"; name: string } | { type: "part"; id: string } | { type: "none" };
 
 export interface Settings {
   bedMm: [number, number] | null; // null: the project's default
+  heightMm: number | null; // the largest print height (null: the project's default)
+  gapMm: number; // between parts on a print plate
   showHandles: boolean;
   showConnections: boolean;
   edges: boolean;
@@ -16,7 +27,7 @@ export interface Settings {
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = { bedMm: null, showHandles: true, showConnections: true, edges: false, ghost: false };
+const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false };
 
 export class Store extends EventTarget {
   project: ProjectData | null = null;
@@ -31,6 +42,8 @@ export class Store extends EventTarget {
   sourcesChanged = false;
   generation = 0;
   settings: Settings = loadSettings();
+  /** The print plates of the shown assembly (laid out on request), for the query they were made with. */
+  plates: { query: string; data: PlatesData | null; error: string | null } | null = null;
   private requestId = 0;
   private inFlight = false;
   private dirty = false;
@@ -101,6 +114,44 @@ export class Store extends EventTarget {
     return null;
   }
 
+  /** The bed size in use: the settings' or the project's. */
+  bed(): [number, number] {
+    return this.settings.bedMm ?? this.project?.settings.bed_mm ?? [220, 220];
+  }
+
+  /** The largest print height in use: the settings' or the project's (null: not checked). */
+  height(): number | null {
+    return this.settings.heightMm ?? this.project?.settings.height_mm ?? null;
+  }
+
+  /** What the shown assembly's plates are made with (null: no assembly shown). */
+  platesQuery(): PlatesQuery | null {
+    if (this.view.type !== "assembly") return null;
+    return { name: this.view.name, values: this.values, bed: this.bed(), height: this.height(), gap: this.settings.gapMm };
+  }
+
+  /** The plates, if they were laid out for what is shown now. */
+  currentPlates(): Store["plates"] {
+    const query = this.platesQuery();
+    return query && this.plates?.query === JSON.stringify(query) ? this.plates : null;
+  }
+
+  /** Lay out the shown assembly's printed parts on print beds. */
+  async loadPlates(): Promise<void> {
+    const query = this.platesQuery();
+    if (!query) return;
+    const key = JSON.stringify(query);
+    this.plates = { query: key, data: null, error: null };
+    this.changed();
+    try {
+      const data = await api.plates(query);
+      if (this.plates?.query === key) this.plates = { query: key, data, error: null };
+    } catch (error) {
+      if (this.plates?.query === key) this.plates = { query: key, data: null, error: String((error as Error).message ?? error) };
+    }
+    this.changed();
+  }
+
   async partInfo(id: string): Promise<PartInfo> {
     const known = this.parts.get(id);
     if (known) return known;
@@ -121,6 +172,7 @@ export class Store extends EventTarget {
 
   private async refresh(): Promise<void> {
     this.parts.clear();
+    this.plates = null;
     this.dispatchEvent(new Event("reloaded"));
     try {
       this.project = await api.project();

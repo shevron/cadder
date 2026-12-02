@@ -14,6 +14,7 @@ dependencies = [
     "numpy>=2",
     "planegcs>=0.9.6",  # FreeCAD's sketch solver (CPSK); macOS builds it from source: brew install eigen boost
     "pythonscad>=1.1",
+    "rectpack>=0.2.2",
     "reportlab>=5.1.2",
     "svglib>=2.4.0",
     "typer>=0.29.2",
@@ -82,5 +83,5 @@ ignore_errors = true
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["manifold3d", "FreeCAD", "Part", "Sketcher", "pillow_heif", "reportlab.*", "svglib.*"]  # no type stubs (FreeCAD's: the CPSK addon)
+module = ["manifold3d", "FreeCAD", "Part", "Sketcher", "pillow_heif", "rectpack", "reportlab.*", "svglib.*"]  # no type stubs (FreeCAD's: the CPSK addon)
 ignore_missing_imports = true

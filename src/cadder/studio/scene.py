@@ -72,7 +72,7 @@ def project_summary(project: Project, ids: PartIds) -> dict[str, object]:
             }
             for name, assembly in assemblies.items()
         ],
-        "settings": {"bed_mm": list(project.print_bed_mm)},
+        "settings": {"bed_mm": list(project.print_bed_mm), "height_mm": project.print_height_mm},
     }
 
 

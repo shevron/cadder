@@ -1,7 +1,7 @@
 # RFC: assemblies by connected handles, and cadder studio (a web GUI for cadder projects)
 
-Status: **agreed; phases 1–5 done** (2026-12-02). Decisions are in §2; next step: phase 6,
-downloads (§7).
+Status: **agreed; phases 1–6 done** (2026-12-02). Decisions are in §2; next step: phase 7,
+the diff tab (§7).
 
 ## 1. Goal
 
@@ -539,6 +539,20 @@ One panel for every part; what it shows follows the part's class (its `to_dict()
   parts list. The same code is the CLI command `cadder plates ASSEMBLY [--bed 220x220]
   [--gap 5] [--out DIR]`, which a project can call from its Makefile. 3MF with plates later.
 
+**As built (phase 6):** a part's footprint is the bounding rectangle of its print geometry;
+`pack` tries a few of rectpack's algorithms and orders (MaxRects, Guillotine, Skyline; by
+area, perimeter, longer or shorter side) and keeps the first with the fewest plates (the
+plotter's 30 printed parts: two 220 × 220 beds, where rectpack's default needs three). Parts
+printed differently (`print_setup`: material and print profile) are packed on plates of their
+own. Parts may touch the bed's edges; a part that fits no bed, or is taller than
+`Project.print_height_mm`, is listed and left out (`cadder plates` then exits with 1). A plate's STL is the parts' meshes side by side (one body each), written
+by cadder, not PythonSCAD. `cadder plates` writes into `plates/<assembly>/` (replacing older
+plates there). The studio lays out the shown assembly's plates on request (with its parameter
+values, and the bed and gap from the settings), draws them from above (hovering a part
+highlights it in 3D) and links the zip; a part's panel links its STL. Endpoints:
+`GET /api/part/{id}/stl`, `GET /api/assembly/{name}/plates?values=&bed=220x220&height=200&gap=5` (JSON)
+and `.../plates.zip`.
+
 ### 5.5 The diff in the same app
 
 - **Changes** tab: choose revisions A and B (recent commits, branches, `WORKTREE`); the diff
@@ -583,7 +597,7 @@ cadder's README and docs updated.
 | 3 ✅ | **Assembly model and solver**: instances, connections, joints, parameters, sub-assemblies, tree solving, redundant-connection checks, placed solids/BOM derivation, legacy list assemblies still accepted. Fixture project gets a nested assembly with a sliding joint, screws, a hole pattern and a mirrored pair | Tests cover placement math, flips, joint values and limits, a misaligned hole reported, BOM counts |
 | 4 ✅ | **Migrate plotzker**: parts' handles onto their `Part`s, then assemblies module by module (carriage → gantry → y_drive → pen_holder → psu_mount → baseboard/loom → skeleton/machine), `place()` where handles don't exist yet; solid-attribute handles removed | Renders and plotzker tests unchanged; hole-alignment checks pass (or real misalignments fixed with the user) |
 | 5 ✅ | **Studio, read-only**: server, worker, scene API, reload notice, Vite app with tree, 3D view, picking, info panel, handles and connections, parameter sliders | `cadder studio` browses the fixture project and plotzker; the gantry slides with its slider |
-| 6 | **Downloads**: part STL, assembly plates, `cadder plates` | `carriage` and `machine` plates fit the bed with the right quantities |
+| 6 ✅ | **Downloads**: part STL, assembly plates, `cadder plates` | `carriage` and `machine` plates fit the bed with the right quantities |
 | 7 | **Diff tab** and single-file report from the same app; diff matches by node path | `cadder diff --open` and the Changes tab show the same results; old viewer removed |
 | 8 | **FreeCAD from the model** | `plotzker/freecad_assembly.py` reduced to what the model can't express; the `.FCStd` builds and moves as before |
 

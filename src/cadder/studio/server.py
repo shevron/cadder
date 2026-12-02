@@ -7,6 +7,9 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 | ``GET /api/assembly/{name}?values={json}`` | the tree, placements, connections, BOM, problems |
 | ``GET /api/part/{id}`` | the part's information (handles, size, mass, FEM state, source) |
 | ``GET /api/part/{id}/mesh`` | its mesh in its model frame (binary, :func:`scene.mesh_bytes`) |
+| ``GET /api/part/{id}/stl`` | its STL as printed (a download) |
+| ``GET /api/assembly/{name}/plates?values=&bed=220x220&height=200&gap=5`` | its printed parts laid out on beds |
+| ``GET /api/assembly/{name}/plates.zip?...`` | those plates' STLs and ``parts.txt`` (a download) |
 | ``GET /api/status`` | the worker's generation and whether the sources changed since it started |
 | ``POST /api/reload`` | starts a new worker with the current sources |
 """
@@ -23,6 +26,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from cadder.layout import parse_bed
 from cadder.studio.worker import NotFoundError, Worker, WorkerError, source_folders, sources_hash
 
 #: The built front end (``make studio``; not committed)
@@ -78,13 +82,20 @@ def create_app(
 
     @app.get("/api/assembly/{name}")
     def assembly(name: str, values: str = Query("{}", description="parameter values as a JSON object")) -> Any:
-        try:
-            parsed = json.loads(values)
-        except json.JSONDecodeError:
-            raise HTTPException(400, "values must be a JSON object") from None
-        if not isinstance(parsed, dict):
-            raise HTTPException(400, "values must be a JSON object")
-        return ask("assembly", name, parsed)
+        return ask("assembly", name, _values(values))
+
+    @app.get("/api/assembly/{name}/plates")
+    def plates(
+        name: str, values: str = "{}", bed: str = "220x220", height: float | None = None, gap: float = 5
+    ) -> Any:
+        return ask("plates", name, _values(values), _printer(bed, height, gap))
+
+    @app.get("/api/assembly/{name}/plates.zip")
+    def plates_zip(
+        name: str, values: str = "{}", bed: str = "220x220", height: float | None = None, gap: float = 5
+    ) -> Response:
+        data = ask("plates_zip", name, _values(values), _printer(bed, height, gap))
+        return _download(data, f"{name}-plates.zip", "application/zip")
 
     @app.get("/api/part/{part_id}")
     def part(part_id: str) -> Any:
@@ -93,6 +104,11 @@ def create_app(
     @app.get("/api/part/{part_id}/mesh")
     def mesh(part_id: str) -> Response:
         return Response(ask("mesh", part_id), media_type="application/octet-stream")
+
+    @app.get("/api/part/{part_id}/stl")
+    def stl(part_id: str) -> Response:
+        filename, data = ask("stl", part_id)
+        return _download(data, filename, "model/stl")
 
     @app.get("/api/status")
     def status() -> dict[str, object]:
@@ -112,6 +128,35 @@ def create_app(
     if static_dir is not None and (static_dir / "index.html").is_file():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
     return app
+
+
+def _values(text: str) -> dict[str, Any]:
+    """The ``values`` query: parameter values as a JSON object."""
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        raise HTTPException(400, "values must be a JSON object") from None
+    if not isinstance(parsed, dict):
+        raise HTTPException(400, "values must be a JSON object")
+    return parsed
+
+
+def _printer(bed: str, height: float | None, gap: float) -> tuple[tuple[float, float], float | None, float]:
+    """The ``bed``, ``height`` and ``gap`` queries, checked."""
+    try:
+        size = parse_bed(bed)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    if min(size) <= 0 or (height is not None and height <= 0):
+        raise HTTPException(400, f"bed {bed!r}, height {height}: sizes must be larger than 0")
+    if gap < 0:
+        raise HTTPException(400, "the gap can't be negative")
+    return size, height, gap
+
+
+def _download(data: bytes, filename: str, media_type: str) -> Response:
+    """A file the browser saves as ``filename``."""
+    return Response(data, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 async def _watch(state: _State) -> None:

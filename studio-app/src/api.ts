@@ -24,7 +24,7 @@ export interface ProjectData {
   name: string;
   parts: (PartLabel & { id: string })[];
   assemblies: { name: string; description: string; parameters: ParameterData[] }[];
-  settings: { bed_mm: [number, number] };
+  settings: { bed_mm: [number, number]; height_mm: number | null };
 }
 
 export interface NodeData {
@@ -96,6 +96,34 @@ export interface PartInfo extends PartLabel {
   build_direction?: number[];
 }
 
+/** A part on a print plate: its footprint's corner at x, y on the bed (mm), turned 90° or not. */
+export interface PlacedData {
+  part: string; // the part's id
+  name: string;
+  x: number;
+  y: number;
+  size: [number, number];
+  turned: boolean;
+}
+
+/** An assembly's printed parts laid out on print beds (cadder.layout). */
+export interface PlatesData {
+  bed: [number, number];
+  height: number | null; // the largest print height (null: not checked)
+  gap: number;
+  plates: { setup: string; parts: PlacedData[] }[]; // setup: material and print profile
+  too_big: { part: string; name: string; size: [number, number, number] }[];
+}
+
+/** What the plates are made with: the assembly, its parameter values, the bed and the gap. */
+export interface PlatesQuery {
+  name: string;
+  values: Record<string, number>;
+  bed: [number, number];
+  height: number | null;
+  gap: number;
+}
+
 export interface StatusData {
   generation: number;
   changed: boolean;
@@ -135,9 +163,24 @@ export const api = {
     json<SceneData>(`api/assembly/${encodeURIComponent(name)}?values=${encodeURIComponent(JSON.stringify(values))}`),
   part: (id: string) => json<PartInfo>(`api/part/${encodeURIComponent(id)}`),
   mesh: async (id: string) => decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
+  plates: (query: PlatesQuery) => json<PlatesData>(platesUrl(query, "plates")),
   status: () => json<StatusData>("api/status"),
   reload: () => json<StatusData>("api/reload", { method: "POST" }),
 };
+
+/** Where to download a part's STL (as printed). */
+export const stlUrl = (id: string) => `api/part/${encodeURIComponent(id)}/stl`;
+
+/** The plates' JSON ("plates") or their zip ("plates.zip"). */
+export function platesUrl(query: PlatesQuery, file: "plates" | "plates.zip"): string {
+  const search = new URLSearchParams({
+    values: JSON.stringify(query.values),
+    bed: query.bed.join("x"),
+    gap: String(query.gap),
+  });
+  if (query.height !== null) search.set("height", String(query.height));
+  return `api/assembly/${encodeURIComponent(query.name)}/${file}?${search}`;
+}
 
 /** A part's mesh: vertices, triangles, a color palette (r < 0: uncolored) and each triangle's color. */
 export interface MeshData {

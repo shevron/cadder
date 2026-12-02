@@ -316,3 +316,36 @@ wa-split-panel {
   gap: 12px;
   max-width: 320px;
 }
+
+.right .actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.plate {
+  margin: 10px 0 14px;
+}
+.plate svg {
+  width: 100%;
+  max-width: 320px;
+  display: block;
+}
+.plate .bed {
+  fill: #f3f4f6;
+  stroke: #9aa1ad;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.plate .footprint {
+  fill: #f2b56b;
+  stroke: #b8651a;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.plate .footprint:hover {
+  fill: #fff3c4;
+}
+.plate figcaption {
+  font-size: 12px;
+  margin-top: 4px;
+}

@@ -30,7 +30,7 @@ import typer
 
 from cadder.checks import DesignError
 from cadder.project import Project, find_spec, load_project
-from cadder.render import export_stls, render_pngs
+from cadder.render import export_stls, render_pngs, shown
 
 
 def reports_errors[**P](command: Callable[P, None]) -> Callable[P, None]:
@@ -40,6 +40,8 @@ def reports_errors[**P](command: Callable[P, None]) -> Callable[P, None]:
     def run(*args: P.args, **kwargs: P.kwargs) -> None:
         try:
             command(*args, **kwargs)
+        except typer.Exit:  # a command's own exit code (Exit is a RuntimeError)
+            raise
         except (DesignError, FileNotFoundError, RuntimeError, ValueError) as exc:
             typer.secho(str(exc), fg=typer.colors.RED, err=True)
             raise typer.Exit(1) from exc
@@ -308,6 +310,33 @@ def _diff_command(
     )
 
 
+def _plates_command(
+    ctx: typer.Context,
+    assembly: Annotated[str, typer.Argument(help="The assembly whose printed parts to lay out.")],
+    bed: Annotated[str | None, typer.Option(help="Bed size WIDTHxDEPTH in mm (default: the project's).")] = None,
+    height: Annotated[float | None, typer.Option(help="Largest print height in mm (default: the project's).")] = None,
+    gap: Annotated[float, typer.Option(help="Space between parts (mm).")] = 5,
+    out: OutDir = None,
+) -> None:
+    """Lay out an assembly's printed parts on print beds: one STL per plate and parts.txt."""
+    from cadder.layout import pack, parse_bed, printed_parts, write_plates
+
+    project: Project = ctx.obj
+    assemblies = project.assemblies()
+    if assembly not in assemblies:
+        raise typer.BadParameter(f"no assembly {assembly!r}; there are: {', '.join(sorted(assemblies))}")
+    try:
+        size = parse_bed(bed) if bed else project.print_bed_mm
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from None
+    layout = pack(printed_parts(assemblies[assembly].model()), size, gap, height or project.print_height_mm)
+    for path in write_plates(layout, out or project.path("plates") / assembly):
+        typer.echo(f"wrote {shown(project, path)}")
+    typer.echo(layout.parts_list(), nl=False)
+    if layout.too_big:
+        raise typer.Exit(1)
+
+
 def _studio_command(
     ctx: typer.Context,
     port: Annotated[int, typer.Option(help="Port on 127.0.0.1.")] = 8766,
@@ -361,6 +390,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("fem-status", _fem_status_command),
     ("fem-setup", _fem_setup_command),
     ("diff", _diff_command),
+    ("plates", _plates_command),
     ("studio", _studio_command),
     ("freecad", _freecad_command),
     ("all", _all_command),

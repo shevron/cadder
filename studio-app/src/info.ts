@@ -1,7 +1,8 @@
 // The right panel: what the selection is (RFC §5.3).
 
 import { html, nothing, type TemplateResult } from "lit";
-import type { ConnectionData, NodeData, PartInfo, PartLabel, SceneData } from "./api";
+import { stlUrl, type ConnectionData, type NodeData, type PartInfo, type PartLabel, type SceneData } from "./api";
+import { renderPlates } from "./plates";
 import { walk, type Store } from "./store";
 
 const mm = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(1) : value.toFixed(2)).replace(/\.?0+$/, "");
@@ -57,6 +58,7 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData): Templat
         </tr>`,
       )}
     </table>
+    ${node.path === "" && store.view.type === "assembly" ? renderPlates(store) : nothing}
   `;
 }
 
@@ -101,9 +103,12 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
           `
         : html`<tr><td colspan="2"><wa-spinner></wa-spinner></td></tr>`}
     </table>
-    ${store.view.type === "assembly"
-      ? html`<wa-button size="s" @click=${() => store.show({ type: "part", id: node.part! })}>Show on its own</wa-button>`
-      : nothing}
+    <p class="actions">
+      ${store.view.type === "assembly"
+        ? html`<wa-button size="s" @click=${() => store.show({ type: "part", id: node.part! })}>Show on its own</wa-button>`
+        : nothing}
+      <a href=${stlUrl(node.part!)} download title="Its geometry as printed (print pose)">Download STL</a>
+    </p>
     ${connections.length ? renderConnections(node, connections) : nothing}
     ${part && part.handles.length
       ? html`<h3>Handles</h3>
