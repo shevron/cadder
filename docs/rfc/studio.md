@@ -1,7 +1,7 @@
 # RFC: assemblies by connected handles, and cadder studio (a web GUI for cadder projects)
 
-Status: **agreed; phases 1–3 done** (2026-12-01). Decisions are in §2; next step: phase 4,
-migrating plotzker (§7).
+Status: **agreed; phases 1–5 done** (2026-12-02). Decisions are in §2; next step: phase 6,
+downloads (§7).
 
 ## 1. Goal
 
@@ -442,6 +442,30 @@ build worker subprocess (imports the project, builds assemblies, solves placemen
 A part is meshed once and drawn as many times as it has instances (the machine has dozens of
 identical screws and wheels).
 
+**As built (phase 5):**
+
+- `GET /api/assembly/{name}?values={"gantry_position": 0.3}` (a JSON object) builds the
+  assembly with those parameter values; a slider sends a new request (the page coalesces a
+  drag into the latest value), so there is no separate `solve` endpoint yet. The scene has the
+  nodes with world placements, the connections with both handles' frames, the BOM, the
+  problems and a label (name, class, kind, description, fields) per part.
+- Part ids are slugs of the part's name (`x-carriage`), with `-2`, `-3`… for different parts of
+  the same name (a pressed endstop board, a belt of another length); the BOM shows the fields
+  that tell them apart.
+- Meshes are binary `CDM1`: counts, float32 positions, uint32 indices, an RGBA palette and a
+  palette index per triangle (PythonSCAD's colors; a part without its own colors is drawn in
+  its kind's color: printed, purchased, made, other). Cached under
+  `build/studio/meshes/<sources hash>/`.
+- Reload: `GET /api/status` (worker generation, `changed`) is polled every 2 s rather than
+  pushed; `changed` compares the sources' hash with the one the worker loaded, so a save just
+  before a reload isn't reported again. `POST /api/reload` restarts the worker.
+- `server.py` (routes, watching), `worker.py` (the subprocess and its pipe), `handlers.py` (the
+  requests, run in the worker), `scene.py` (JSON and mesh encoding).
+- The page: tree (assemblies expanded into their nodes, parts, search), three.js view (click
+  picks the deepest node, again or alt-click its parent; fit, sections, edges, ghost,
+  isolate; the selection's handle triads and connection markers), information panel,
+  parameter sliders; view and selection in the URL hash, settings in `localStorage`.
+
 ### 5.2 Front-end stack (G3, G6)
 
 The app is mostly a 3D viewer whose scene comes from data (the tree and placements), plus a few
@@ -542,7 +566,7 @@ cadder/src/cadder/
   hardware/*.py        # PurchasedPart classes with standard handles
   layout.py            # print-bed packing (studio and `cadder plates`)
   studio/
-    server.py, worker.py, scene.py   # FastAPI app, build subprocess, tree/mesh encoding
+    server.py, worker.py, handlers.py, scene.py   # FastAPI app, build subprocess, its requests, tree/mesh encoding
     static/            # built front end (git-ignored, G12)
 cadder/studio-app/     # front-end sources (Vite, TypeScript, Lit, Web Awesome, three.js)
 ```
@@ -557,8 +581,8 @@ cadder's README and docs updated.
 | 1 ✅ | **Handles with kinds** (`Handle`, kind compatibility, `mate_placement`, the convention) and standard handles on all `cadder.hardware` models, checked by `handle_problems`. Its storage on solids (metadata attributes, `identify`, `hardware_info`) is replaced in phase 2 | Tests check every hardware model's handles against the convention, and a screw mated to a plate's hole sits flush |
 | 2 ✅ | **Object model**: `Component`, `Part` with handles as data, `solid()` / `build()` on every part, `print_pose`, `mirrored`; `PurchasedPart` and the hardware classes (§4.4) replacing the hardware functions; `handle_problems(part)`; plotzker moved over mechanically (`build` → `builder`, `analysis` → `print_pose` on 13 parts, about 80 hardware calls → classes). Fixture project parts get handles | Tests run `handle_problems` on every hardware class and fixture part; hardware parts compare by fields; plotzker's design diff shows no change and FEM verdicts are still valid (or re-checked) |
 | 3 ✅ | **Assembly model and solver**: instances, connections, joints, parameters, sub-assemblies, tree solving, redundant-connection checks, placed solids/BOM derivation, legacy list assemblies still accepted. Fixture project gets a nested assembly with a sliding joint, screws, a hole pattern and a mirrored pair | Tests cover placement math, flips, joint values and limits, a misaligned hole reported, BOM counts |
-| 4 | **Migrate plotzker**: parts' handles onto their `Part`s, then assemblies module by module (carriage → gantry → y_drive → pen_holder → psu_mount → baseboard/loom → skeleton/machine), `place()` where handles don't exist yet; solid-attribute handles removed | Renders and plotzker tests unchanged; hole-alignment checks pass (or real misalignments fixed with the user) |
-| 5 | **Studio, read-only**: server, worker, scene API, reload notice, Vite app with tree, 3D view, picking, info panel, handles and connections, parameter sliders | `cadder studio` browses the fixture project and plotzker; the gantry slides with its slider |
+| 4 ✅ | **Migrate plotzker**: parts' handles onto their `Part`s, then assemblies module by module (carriage → gantry → y_drive → pen_holder → psu_mount → baseboard/loom → skeleton/machine), `place()` where handles don't exist yet; solid-attribute handles removed | Renders and plotzker tests unchanged; hole-alignment checks pass (or real misalignments fixed with the user) |
+| 5 ✅ | **Studio, read-only**: server, worker, scene API, reload notice, Vite app with tree, 3D view, picking, info panel, handles and connections, parameter sliders | `cadder studio` browses the fixture project and plotzker; the gantry slides with its slider |
 | 6 | **Downloads**: part STL, assembly plates, `cadder plates` | `carriage` and `machine` plates fit the bed with the right quantities |
 | 7 | **Diff tab** and single-file report from the same app; diff matches by node path | `cadder diff --open` and the Changes tab show the same results; old viewer removed |
 | 8 | **FreeCAD from the model** | `plotzker/freecad_assembly.py` reduced to what the model can't express; the `.FCStd` builds and moves as before |

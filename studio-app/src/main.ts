@@ -1,0 +1,318 @@
+// cadder studio: browse a cadder project's assemblies and parts in 3D (RFC docs/rfc/studio.md §5).
+
+// the theme without Web Awesome's native element styles (the toolbar's buttons are plain)
+import "@awesome.me/webawesome/dist/styles/layers.css";
+import "@awesome.me/webawesome/dist/styles/themes/default.css";
+import "@awesome.me/webawesome/dist/components/button/button.js";
+import "@awesome.me/webawesome/dist/components/callout/callout.js";
+import "@awesome.me/webawesome/dist/components/input/input.js";
+import "@awesome.me/webawesome/dist/components/slider/slider.js";
+import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
+import "@awesome.me/webawesome/dist/components/split-panel/split-panel.js";
+import "@awesome.me/webawesome/dist/components/tree/tree.js";
+import "@awesome.me/webawesome/dist/components/tree-item/tree-item.js";
+import "./style.css";
+
+import { html, LitElement, nothing, type TemplateResult } from "lit";
+import type { PartInfo } from "./api";
+import { renderInfo } from "./info";
+import { parentPath, Store } from "./store";
+import { renderTree, type TreeState } from "./tree";
+import { type Axis, Viewer } from "./viewer";
+
+class CadderStudio extends LitElement {
+  private store = new Store();
+  private viewer: Viewer | null = null;
+  private tree: TreeState = { query: "", expanded: new Set() };
+  private tab: "browse" | "settings" = "browse";
+  private partInfo: PartInfo | null = null;
+  private progress: [number, number] = [0, 0];
+  private isolate = false;
+  private section: { axis: Axis; position: number; range: [number, number] } | null = null;
+  private shownScene: unknown = null;
+  private shownView = "";
+
+  // light DOM: the page's styles (Web Awesome's theme, style.css) apply
+  createRenderRoot(): HTMLElement {
+    return this;
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.store.addEventListener("change", () => this.storeChanged());
+    this.store.addEventListener("reloaded", () => this.viewer?.clearCache());
+    void this.store.start();
+  }
+
+  firstUpdated(): void {
+    const host = this.querySelector<HTMLElement>("#view")!;
+    this.viewer = new Viewer(host);
+    this.viewer.setHandleSource(async (id) => (await this.store.partInfo(id)).handles);
+    this.viewer.onPick = (pick) => this.picked(pick?.path ?? null, pick?.climb ?? false);
+    this.viewer.onProgress = (loaded, total) => {
+      this.progress = [loaded, total];
+      this.requestUpdate();
+    };
+    this.applyOptions();
+    this.storeChanged();
+  }
+
+  private storeChanged(): void {
+    const store = this.store;
+    const viewer = this.viewer;
+    if (viewer) {
+      if (store.scene !== this.shownScene) {
+        const view = JSON.stringify(store.view);
+        viewer.setScene(store.scene, view !== this.shownView);
+        this.shownScene = store.scene;
+        this.shownView = view;
+      }
+      viewer.setSelection(store.selection, store.highlight);
+    }
+    const node = store.selectedNode();
+    const id = node?.kind === "part" ? node.part! : null;
+    if (id !== this.partInfo?.id) {
+      this.partInfo = null;
+      if (id) {
+        void store.partInfo(id).then((info) => {
+          if (store.selectedNode()?.part === info.id) {
+            this.partInfo = info;
+            this.requestUpdate();
+          }
+        });
+      }
+    }
+    this.requestUpdate();
+  }
+
+  /** A click in 3D: the deepest node; again (or alt-click) climbs to its parent. */
+  private picked(path: string | null, climb: boolean): void {
+    const store = this.store;
+    if (path === null) {
+      store.select("");
+      return;
+    }
+    const current = store.selection;
+    const inside = current !== "" && (path === current || path.startsWith(current + "/"));
+    store.select(climb || inside ? parentPath(inside ? current : path) : path);
+  }
+
+  private applyOptions(): void {
+    const settings = this.store.settings;
+    this.viewer?.setOptions({
+      showHandles: settings.showHandles,
+      showConnections: settings.showConnections,
+      edges: settings.edges,
+      ghost: settings.ghost,
+      isolate: this.isolate,
+      section: this.section && { axis: this.section.axis, position: this.section.position },
+    });
+  }
+
+  private toggle(setting: "showHandles" | "showConnections" | "edges" | "ghost"): void {
+    this.store.updateSettings({ [setting]: !this.store.settings[setting] });
+    this.applyOptions();
+  }
+
+  private setSection(axis: Axis | null): void {
+    if (axis === null || this.section?.axis === axis) this.section = null;
+    else {
+      const box = this.viewer!.bounds();
+      const range: [number, number] = [box.min[axis], box.max[axis]];
+      this.section = { axis, range, position: (range[0] + range[1]) / 2 };
+    }
+    this.applyOptions();
+    this.requestUpdate();
+  }
+
+  private treeSelected(event: Event): void {
+    const item = (event as CustomEvent<{ selection: HTMLElement[] }>).detail.selection[0];
+    if (!item) return;
+    const store = this.store;
+    const { assembly, path, part } = item.dataset;
+    if (assembly !== undefined) {
+      if (store.view.type === "assembly" && store.view.name === assembly) store.select("");
+      else store.show({ type: "assembly", name: assembly });
+    } else if (path !== undefined) store.select(path);
+    else if (part !== undefined) store.show({ type: "part", id: part });
+  }
+
+  private treeExpanded(event: Event, open: boolean): void {
+    const path = (event.target as HTMLElement).dataset?.path;
+    if (path === undefined) return;
+    if (open) this.tree.expanded.add(path);
+    else this.tree.expanded.delete(path);
+  }
+
+  render(): TemplateResult {
+    const store = this.store;
+    return html`
+      <header class="top">
+        <span class="brand">cadder studio</span>
+        <span class="project">${store.project?.name ?? ""}</span>
+        <nav>
+          ${(["browse", "settings"] as const).map(
+            (tab) => html`<button class=${this.tab === tab ? "active" : ""} @click=${() => {
+              this.tab = tab;
+              this.requestUpdate();
+            }}>${tab === "browse" ? "Browse" : "Settings"}</button>`,
+          )}
+        </nav>
+        <span class="state">
+          ${store.loading ? html`<wa-spinner></wa-spinner> building…` : nothing}
+          ${store.sourcesChanged
+            ? html`<span class="changed">Sources changed</span>
+                <wa-button size="s" variant="brand" @click=${() => void store.reload()}>Reload</wa-button>`
+            : nothing}
+        </span>
+      </header>
+      <wa-split-panel class="main" position-in-pixels="300" primary="start">
+        <aside slot="start" class="left">
+          <wa-input
+            size="s"
+            placeholder="Search"
+            with-clear
+            @input=${(e: Event) => {
+              this.tree.query = (e.target as HTMLInputElement).value ?? "";
+              this.requestUpdate();
+            }}
+          ></wa-input>
+          <div
+            class="tree-scroll"
+            @wa-selection-change=${(e: Event) => this.treeSelected(e)}
+            @wa-expand=${(e: Event) => this.treeExpanded(e, true)}
+            @wa-collapse=${(e: Event) => this.treeExpanded(e, false)}
+          >
+            ${renderTree(store, this.tree)}
+          </div>
+        </aside>
+        <wa-split-panel slot="end" class="inner" position="72" primary="end">
+          <section slot="start" class="center">
+            ${this.renderToolbar()}
+            <div class="stage">
+              <div id="view" class="view"></div>
+              ${this.progress[0] < this.progress[1]
+                ? html`<div class="progress">meshes ${this.progress[0]} / ${this.progress[1]}</div>`
+                : nothing}
+              ${store.error ? renderError(store.error) : nothing}
+            </div>
+            ${this.renderParameters()}
+          </section>
+          <aside slot="end" class="right">${renderInfo(store, this.partInfo)}</aside>
+        </wa-split-panel>
+      </wa-split-panel>
+      ${this.tab === "settings" ? this.renderSettings() : nothing}
+    `;
+  }
+
+  private renderToolbar(): TemplateResult {
+    const settings = this.store.settings;
+    const toggle = (label: string, on: boolean, action: () => void, title: string) =>
+      html`<button class=${on ? "on" : ""} title=${title} @click=${action}>${label}</button>`;
+    return html`
+      <div class="toolbar">
+        <button title="Fit the selection (or everything) in view" @click=${() => this.viewer?.fit()}>Fit</button>
+        <span class="sep"></span>
+        ${(["x", "y", "z"] as const).map((axis) =>
+          toggle(`Section ${axis.toUpperCase()}`, this.section?.axis === axis, () => this.setSection(axis), `Cut along ${axis}`),
+        )}
+        ${this.section
+          ? html`<wa-slider
+              class="section"
+              size="s"
+              .min=${this.section.range[0]}
+              .max=${this.section.range[1]}
+              .step=${(this.section.range[1] - this.section.range[0]) / 400}
+              .value=${this.section.position}
+              @input=${(e: Event) => {
+                this.section!.position = Number((e.target as HTMLInputElement).value);
+                this.applyOptions();
+              }}
+            ></wa-slider>`
+          : nothing}
+        <span class="sep"></span>
+        ${toggle("Handles", settings.showHandles, () => this.toggle("showHandles"), "The selected part's handles (z: face normal)")}
+        ${toggle("Connections", settings.showConnections, () => this.toggle("showConnections"), "The selection's connections")}
+        ${toggle("Edges", settings.edges, () => this.toggle("edges"), "Draw edges")}
+        ${toggle("Ghost", settings.ghost, () => this.toggle("ghost"), "Fade everything but the selection")}
+        ${toggle("Isolate", this.isolate, () => {
+          this.isolate = !this.isolate;
+          this.applyOptions();
+          this.requestUpdate();
+        }, "Show only the selection")}
+        <span class="hint">click: select · again or alt-click: parent · empty space: whole assembly</span>
+      </div>
+    `;
+  }
+
+  private renderParameters(): TemplateResult | typeof nothing {
+    const scene = this.store.scene;
+    if (!scene || !scene.parameters.length || this.store.view.type !== "assembly") return nothing;
+    return html`
+      <div class="parameters">
+        ${scene.parameters.map((p) => {
+          const value = this.store.values[p.name] ?? p.value ?? p.default;
+          const [low, high] = p.range ?? [p.default - 100, p.default + 100];
+          return html`
+            <label title=${p.description}>
+              <span class="name">${p.name}</span>
+              <wa-slider
+                size="s"
+                .min=${low}
+                .max=${high}
+                .step=${(high - low) / 200}
+                .value=${value}
+                @input=${(e: Event) => this.store.setValue(p.name, Number((e.target as HTMLInputElement).value))}
+              ></wa-slider>
+              <span class="value">${Number(value.toPrecision(4))} ${p.unit}</span>
+            </label>
+          `;
+        })}
+      </div>
+    `;
+  }
+
+  private renderSettings(): TemplateResult {
+    const store = this.store;
+    const bed = store.settings.bedMm ?? store.project?.settings.bed_mm ?? [220, 220];
+    const setBed = (index: 0 | 1, value: string) => {
+      const next: [number, number] = [...bed];
+      next[index] = Number(value);
+      if (next.every((v) => v > 0)) store.updateSettings({ bedMm: next });
+    };
+    return html`
+      <div class="settings">
+        <h2>Settings</h2>
+        <p class="muted">Kept in this browser.</p>
+        <h3>Print bed</h3>
+        <div class="bed">
+          <wa-input size="s" type="number" label="x (mm)" .value=${String(bed[0])} @change=${(e: Event) => setBed(0, (e.target as HTMLInputElement).value)}></wa-input>
+          <wa-input size="s" type="number" label="y (mm)" .value=${String(bed[1])} @change=${(e: Event) => setBed(1, (e.target as HTMLInputElement).value)}></wa-input>
+        </div>
+        <p class="muted">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
+        <wa-button size="s" @click=${() => store.updateSettings({ bedMm: null })}>Use the project's default</wa-button>
+        <wa-button size="s" variant="brand" @click=${() => {
+          this.tab = "browse";
+          this.requestUpdate();
+        }}>Done</wa-button>
+      </div>
+    `;
+  }
+}
+
+/** An error: what failed and the exception up front, the traceback folded away. */
+function renderError(error: string): TemplateResult {
+  const lines = error.trimEnd().split("\n");
+  const at = lines.findIndex((line) => line.startsWith("Traceback"));
+  if (at < 0) return html`<div class="error"><strong>Error</strong><pre>${error}</pre></div>`;
+  const what = lines.slice(0, at).join("\n").replace(/:$/, "");
+  return html`
+    <div class="error">
+      <strong>${what || "Error"}</strong>
+      <pre>${lines[lines.length - 1]}</pre>
+      <details><summary>Traceback</summary><pre>${lines.slice(at).join("\n")}</pre></details>
+    </div>
+  `;
+}
+
+customElements.define("cadder-studio", CadderStudio);

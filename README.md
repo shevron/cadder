@@ -63,6 +63,7 @@ complete small example.
 | `cadder.diff` | The design diff between git revisions: per-revision snapshots, part and assembly comparison, a self-contained HTML report with a 3D viewer |
 | `cadder.render` | STL export and PythonSCAD renders (normal and all-sides inspection views) |
 | `cadder.photo` | Measuring parts from photos: a printed ChArUco target, rectification (camera pose, scale, perspective), sub-pixel edges and holes in mm, parallax correction, a photo quality check, a feature file drawn back onto the photo (`photo` extra) |
+| `cadder.studio` | `cadder studio`, the project in a browser (the `studio` extra: FastAPI, uvicorn, watchfiles): assemblies and parts in 3D, picking, handles and connections, parameter sliders, an information panel; a worker subprocess builds and meshes the project and restarts on **Reload** when the sources change. The page's sources are in `studio-app/` (Vite, TypeScript, Lit, Web Awesome, three.js); `make studio` builds them into `studio/static/` (not committed) ([RFC §5](docs/rfc/studio.md)) |
 | `cadder.testing` | Measurements on solids for a project's tests: volume, bounding box, shells, touching, connected groups, points inside (`contains`), a part's handles that break the convention or left its geometry (`handle_problems(part)`) |
 | `cadder.cli` | The command line, and `make_app` / `run` for a project's own entry point |
 
@@ -78,6 +79,7 @@ complete small example.
 | `part [--list] [NAME] [--json] [--stl PATH]` | A part's material, profile and FEM specification |
 | `fem NAMES... [--viz]` | FEM check of parts and assembly checks; results in `fem/results/`, verdicts in `fem/verdicts.toml` |
 | `fem-status` | FEM state of every part; stale verdicts flagged |
+| `studio [--port 8766] [--no-open]` | Browse the project's assemblies and parts at http://127.0.0.1:8766/ (needs the `studio` extra and `make studio` once) |
 | `diff [A [B]]` | What changed between two git revisions (default `HEAD` → working tree) |
 | `freecad [NAMES] [--export-only]` | Build the project's FreeCAD assemblies into `freecad/<name>.FCStd` |
 | `all` | `check`, `stl`, the project's extra outputs (`Project.all_steps`), `render` |
@@ -100,15 +102,18 @@ default: `/Applications/FreeCAD.app/Contents/Resources/bin`); `PYTHONSCAD` to th
 ## Development
 
 ```bash
-uv sync --extra dev --extra diff --extra fem --extra photo   # from the workspace root, or here
+uv sync --extra dev --extra diff --extra fem --extra photo --extra studio   # from the workspace root, or here
 uv run python -m pytest              # cadder's tests (tests/, on the fixture project)
 uv run mypy && uv run ruff check .   # strict types and lint; `plotzker` imports are banned (TID251)
 make test-cpsk-core                  # (workspace root) cpsk_core's tests on FreeCAD's Python 3.11
 make freecad-addon                   # (workspace root) link the CPSK addon into FreeCAD's Mod folder
+make studio                          # (workspace root) build the studio's page (needs Node.js)
+cd studio-app && npm run dev         # the page with hot reload, its API proxied to a running `cadder studio`
 ```
 
 The `diff` extra (numpy, manifold3d) is needed for the design diff, the `photo` extra (OpenCV,
-Pillow, pillow-heif) for `cadder photo`. `planegcs` (the CPSK
+Pillow, pillow-heif) for `cadder photo`, the `studio` extra (FastAPI, uvicorn, watchfiles) for
+`cadder studio`. `planegcs` (the CPSK
 solver) has no macOS wheels; it builds from source with Eigen and Boost (`brew install eigen boost`). Conventions (code style,
 typing, testing) are those of the plotzker repository's
 [`CODING_STANDARDS.md`](../CODING_STANDARDS.md) for now; they move here with cadder.

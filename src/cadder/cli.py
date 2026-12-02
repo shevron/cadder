@@ -308,6 +308,20 @@ def _diff_command(
     )
 
 
+def _studio_command(
+    ctx: typer.Context,
+    port: Annotated[int, typer.Option(help="Port on 127.0.0.1.")] = 8766,
+    open_browser: Annotated[bool, typer.Option("--open/--no-open", help="Open it in the browser.")] = True,
+) -> None:
+    """Browse the project's assemblies and parts in 3D (cadder studio; needs the studio extra)."""
+    project: Project = ctx.obj
+    try:
+        from cadder.studio.server import run as run_studio
+    except ImportError as error:
+        raise typer.BadParameter(f"cadder studio needs the studio extra ({error.name} is missing)") from None
+    run_studio(project.spec, project.root, project.source_dirs, port, open_browser)
+
+
 def _freecad_command(
     ctx: typer.Context,
     names: Annotated[list[str] | None, typer.Argument(help="FreeCAD assembly names (default: all).")] = None,
@@ -347,6 +361,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("fem-status", _fem_status_command),
     ("fem-setup", _fem_setup_command),
     ("diff", _diff_command),
+    ("studio", _studio_command),
     ("freecad", _freecad_command),
     ("all", _all_command),
 )

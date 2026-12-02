@@ -1,0 +1,149 @@
+"""cadder studio's web server: a FastAPI app on 127.0.0.1 that serves the built front end and
+the project's data from the build worker (:mod:`cadder.studio.worker`).
+
+| Endpoint | Returns |
+|---|---|
+| ``GET /api/project`` | name, parts, assemblies (with parameters), settings defaults |
+| ``GET /api/assembly/{name}?values={json}`` | the tree, placements, connections, BOM, problems |
+| ``GET /api/part/{id}`` | the part's information (handles, size, mass, FEM state, source) |
+| ``GET /api/part/{id}/mesh`` | its mesh in its model frame (binary, :func:`scene.mesh_bytes`) |
+| ``GET /api/status`` | the worker's generation and whether the sources changed since it started |
+| ``POST /api/reload`` | starts a new worker with the current sources |
+"""
+
+import asyncio
+import contextlib
+import json
+import threading
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from cadder.studio.worker import NotFoundError, Worker, WorkerError, source_folders, sources_hash
+
+#: The built front end (``make studio``; not committed)
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+class _State:
+    """What the app keeps between requests."""
+
+    def __init__(self, worker: Worker, folders: list[Path]) -> None:
+        self.worker = worker
+        self.folders = folders
+        self.loaded = sources_hash(folders)  #: the sources the worker loads
+        self.changed = False  #: the sources changed since the worker started
+
+
+def create_app(
+    spec: str,
+    root: Path,
+    source_dirs: tuple[str, ...] = ("src",),
+    *,
+    static_dir: Path | None = STATIC_DIR,
+    watch: bool = True,
+) -> FastAPI:
+    """The studio app for the project ``spec`` (at ``root``). ``watch``: notice source changes
+    (the page then offers a reload)."""
+    state = _State(Worker(spec, root / "build" / "studio" / "meshes"), source_folders(root, source_dirs))
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        watcher = asyncio.create_task(_watch(state)) if watch else None
+        try:
+            yield
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+            state.worker.close()
+
+    app = FastAPI(title="cadder studio", lifespan=lifespan)
+    app.state.studio = state
+
+    def ask(operation: str, *args: Any) -> Any:
+        try:
+            return state.worker.call(operation, *args)
+        except NotFoundError as error:
+            raise HTTPException(404, str(error.args[0])) from None
+        except WorkerError as error:
+            raise HTTPException(500, str(error)) from None
+
+    @app.get("/api/project")
+    def project() -> Any:
+        return ask("project")
+
+    @app.get("/api/assembly/{name}")
+    def assembly(name: str, values: str = Query("{}", description="parameter values as a JSON object")) -> Any:
+        try:
+            parsed = json.loads(values)
+        except json.JSONDecodeError:
+            raise HTTPException(400, "values must be a JSON object") from None
+        if not isinstance(parsed, dict):
+            raise HTTPException(400, "values must be a JSON object")
+        return ask("assembly", name, parsed)
+
+    @app.get("/api/part/{part_id}")
+    def part(part_id: str) -> Any:
+        return ask("part", part_id)
+
+    @app.get("/api/part/{part_id}/mesh")
+    def mesh(part_id: str) -> Response:
+        return Response(ask("mesh", part_id), media_type="application/octet-stream")
+
+    @app.get("/api/status")
+    def status() -> dict[str, object]:
+        return {"generation": state.worker.generation, "changed": state.changed}
+
+    @app.post("/api/reload")
+    def reload() -> dict[str, object]:
+        state.loaded = sources_hash(state.folders)
+        state.worker.restart()
+        state.changed = False
+        return status()
+
+    @app.exception_handler(HTTPException)
+    async def _error(request: Any, error: HTTPException) -> JSONResponse:
+        return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+
+    if static_dir is not None and (static_dir / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+    return app
+
+
+async def _watch(state: _State) -> None:
+    """Flag a source change (the page polls ``/api/status``)."""
+    from watchfiles import awatch
+
+    from cadder.studio.worker import SOURCE_SUFFIXES
+
+    folders = [str(folder) for folder in state.folders if folder.is_dir()]
+
+    def relevant(_: object, path: str) -> bool:
+        return path.endswith(SOURCE_SUFFIXES) and "__pycache__" not in path
+
+    # the hash, not the event: an event for a change the worker already loaded (one saved just
+    # before a reload, reported after watchfiles' debounce) is no change
+    async for _ in awatch(*folders, watch_filter=relevant):
+        state.changed = await asyncio.to_thread(sources_hash, state.folders) != state.loaded
+
+
+def run(spec: str, root: Path, source_dirs: tuple[str, ...], port: int, open_browser: bool) -> None:
+    """Serve the studio on 127.0.0.1:``port`` until interrupted."""
+    import webbrowser
+
+    import uvicorn
+
+    if not (STATIC_DIR / "index.html").is_file():
+        raise SystemExit("cadder studio's front end isn't built: run `make studio` (needs Node.js)")
+    app = create_app(spec, root, source_dirs)
+    url = f"http://127.0.0.1:{port}/"
+    if open_browser:
+        timer = threading.Timer(1.0, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
+    print(f"cadder studio for {spec} at {url} (Ctrl-C to stop)")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

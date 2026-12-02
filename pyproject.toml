@@ -27,7 +27,18 @@ diff = ["manifold3d>=3.0"]
 # cadder.fem: the mesher, the picture renderer and the installer of CalculiX (``cadder fem-setup``)
 fem = ["gmsh>=4.15", "py-rattler>=0.29", "vtk>=9.7"]
 photo = ["opencv-python-headless>=4.10", "pillow>=11", "pillow-heif>=0.20"]  # cadder.photo
-dev = ["mypy>=1.10", "pytest>=8", "ruff>=0.6"]
+dev = [
+    "httpx2>=2.17",  # FastAPI's test client
+    "mypy>=1.10",
+    "pytest>=8",
+    "ruff>=0.6",
+]
+# cadder studio (``cadder studio``): the web app's server, and the watcher of the sources
+studio = [
+    "fastapi>=0.165.0",
+    "uvicorn>=0.55.0",
+    "watchfiles>=1.3.0",
+]
 
 [project.scripts]
 cadder = "cadder.cli:main"

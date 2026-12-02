@@ -55,6 +55,8 @@ class Project:
     params_file: str | None = None
     #: FEM verdicts file, relative to ``root``
     verdicts_file: str = "fem/verdicts.toml"
+    #: the printer's bed (x, y in mm): cadder studio's default for laying out plates
+    print_bed_mm: tuple[float, float] = (220, 220)
     #: ``("module:PARTS", "module:ASSEMBLIES")`` registries tried, in order, when the design
     #: diff builds a revision from before this project used cadder (dicts of build functions)
     legacy_specs: tuple[tuple[str, str], ...] = ()

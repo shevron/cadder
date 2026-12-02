@@ -1,0 +1,267 @@
+// The app's state: what is shown (an assembly with its parameter values, or a part), the
+// selection, the server's data, and the settings. The view and selection live in the URL's hash
+// (#/assembly/machine/gantry/end_left?gantry_position=0.3, #/part/x-carriage); the settings in
+// localStorage.
+
+import { api, ApiError, type NodeData, type PartInfo, type ProjectData, type SceneData } from "./api";
+
+export type View = { type: "assembly"; name: string } | { type: "part"; id: string } | { type: "none" };
+
+export interface Settings {
+  bedMm: [number, number] | null; // null: the project's default
+  showHandles: boolean;
+  showConnections: boolean;
+  edges: boolean;
+  ghost: boolean; // the rest of the scene faded while something is selected
+}
+
+const SETTINGS_KEY = "cadder-studio-settings";
+const DEFAULT_SETTINGS: Settings = { bedMm: null, showHandles: true, showConnections: true, edges: false, ghost: false };
+
+export class Store extends EventTarget {
+  project: ProjectData | null = null;
+  view: View = { type: "none" };
+  values: Record<string, number> = {};
+  scene: SceneData | null = null;
+  selection = ""; // a node path ("" is the root)
+  highlight: Set<string> = new Set(); // nodes picked from the BOM
+  parts = new Map<string, PartInfo>();
+  error: string | null = null;
+  loading = false;
+  sourcesChanged = false;
+  generation = 0;
+  settings: Settings = loadSettings();
+  private requestId = 0;
+  private inFlight = false;
+  private dirty = false;
+
+  /** Notify the views. */
+  changed(): void {
+    this.dispatchEvent(new Event("change"));
+  }
+
+  async start(): Promise<void> {
+    window.addEventListener("hashchange", () => void this.fromHash());
+    this.loading = true; // the worker may still be loading the project
+    this.changed();
+    try {
+      this.project = await api.project();
+      this.generation = (await api.status()).generation;
+    } catch (error) {
+      this.fail(error);
+      return;
+    }
+    await this.fromHash();
+    if (this.view.type === "none" && this.project.assemblies.length) {
+      this.show({ type: "assembly", name: this.project.assemblies[0].name });
+    }
+    window.setInterval(() => void this.poll(), 2000);
+  }
+
+  /** Show an assembly (with its defaults) or a part. */
+  show(view: View, values: Record<string, number> = {}, selection = ""): void {
+    this.writeHash(view, values, selection);
+  }
+
+  select(path: string): void {
+    this.highlight = new Set();
+    if (this.view.type === "assembly") this.writeHash(this.view, this.values, path);
+    else {
+      this.selection = path;
+      this.changed();
+    }
+  }
+
+  highlightPart(partId: string | null): void {
+    this.highlight = new Set();
+    if (partId && this.scene) {
+      for (const node of walk(this.scene.root)) if (node.part === partId) this.highlight.add(node.path);
+    }
+    this.changed();
+  }
+
+  setValue(name: string, value: number): void {
+    if (this.view.type !== "assembly") return;
+    this.values = { ...this.values, [name]: value };
+    this.writeHash(this.view, this.values, this.selection, true);
+    if (this.inFlight) this.dirty = true; // a drag: build the latest value when this one is done
+    else void this.loadScene();
+  }
+
+  updateSettings(changes: Partial<Settings>): void {
+    this.settings = { ...this.settings, ...changes };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    this.changed();
+  }
+
+  /** The selected node of the current scene. */
+  selectedNode(): NodeData | null {
+    if (!this.scene) return null;
+    for (const node of walk(this.scene.root)) if (node.path === this.selection) return node;
+    return null;
+  }
+
+  async partInfo(id: string): Promise<PartInfo> {
+    const known = this.parts.get(id);
+    if (known) return known;
+    const info = await api.part(id);
+    this.parts.set(id, info);
+    return info;
+  }
+
+  async reload(): Promise<void> {
+    try {
+      this.generation = (await api.reload()).generation;
+      this.sourcesChanged = false;
+      await this.refresh();
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  private async refresh(): Promise<void> {
+    this.parts.clear();
+    this.dispatchEvent(new Event("reloaded"));
+    try {
+      this.project = await api.project();
+    } catch (error) {
+      this.fail(error);
+      return;
+    }
+    await this.loadScene();
+  }
+
+  private async poll(): Promise<void> {
+    try {
+      const status = await api.status();
+      if (status.generation !== this.generation) {
+        this.generation = status.generation;
+        await this.refresh();
+      }
+      if (status.changed !== this.sourcesChanged) {
+        this.sourcesChanged = status.changed;
+        this.changed();
+      }
+    } catch {
+      // the server is gone or busy: try again later
+    }
+  }
+
+  private writeHash(view: View, values: Record<string, number>, selection: string, replace = false): void {
+    let hash = "#/";
+    if (view.type === "assembly") {
+      hash += `assembly/${encodeURIComponent(view.name)}`;
+      if (selection) hash += "/" + selection.split("/").map(encodeURIComponent).join("/");
+      const query = new URLSearchParams(Object.entries(values).map(([k, v]) => [k, String(v)])).toString();
+      if (query) hash += `?${query}`;
+    } else if (view.type === "part") hash += `part/${encodeURIComponent(view.id)}`;
+    if (hash === window.location.hash) return;
+    if (replace) {
+      history.replaceState(null, "", hash);
+      this.selection = selection;
+      this.changed();
+    } else window.location.hash = hash;
+  }
+
+  private async fromHash(): Promise<void> {
+    const [route, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
+    const [type, name, ...rest] = route.split("/").map(decodeURIComponent);
+    let view: View = { type: "none" };
+    if (type === "assembly" && name) view = { type: "assembly", name };
+    else if (type === "part" && name) view = { type: "part", id: name };
+    const values: Record<string, number> = {};
+    for (const [k, v] of new URLSearchParams(query)) if (Number.isFinite(Number(v))) values[k] = Number(v);
+    const sameView = JSON.stringify(view) === JSON.stringify(this.view);
+    const sameValues = JSON.stringify(values) === JSON.stringify(this.values);
+    this.view = view;
+    this.values = values;
+    this.selection = rest.join("/");
+    this.highlight = new Set();
+    if (!sameView) this.scene = null;
+    this.changed();
+    if (!sameView || !sameValues) await this.loadScene();
+  }
+
+  /** Fetch the current view's scene (the latest request wins). */
+  async loadScene(): Promise<void> {
+    const id = ++this.requestId;
+    const view = this.view;
+    this.inFlight = true;
+    this.loading = true;
+    this.changed();
+    try {
+      let scene: SceneData | null = null;
+      if (view.type === "assembly") scene = await api.assembly(view.name, this.values);
+      else if (view.type === "part") scene = partScene(await this.partInfo(view.id));
+      if (id !== this.requestId) return;
+      this.scene = scene;
+      this.error = null;
+    } catch (error) {
+      if (id !== this.requestId) return;
+      this.fail(error);
+    } finally {
+      if (id === this.requestId) {
+        this.inFlight = false;
+        this.loading = false;
+        this.changed();
+        if (this.dirty) {
+          this.dirty = false;
+          void this.loadScene();
+        }
+      }
+    }
+  }
+
+  private fail(error: unknown): void {
+    this.error = error instanceof ApiError || error instanceof Error ? error.message : String(error);
+    this.loading = false;
+    this.changed();
+  }
+}
+
+/** A part shown on its own: a scene of one node at the origin. */
+function partScene(info: PartInfo): SceneData {
+  const identity = [
+    [1, 0, 0, 0],
+    [0, 1, 0, 0],
+    [0, 0, 1, 0],
+    [0, 0, 0, 1],
+  ];
+  return {
+    name: info.name,
+    description: info.description,
+    parameters: [],
+    root: {
+      name: info.name,
+      path: "",
+      kind: "part",
+      component: info.name,
+      class: info.class,
+      placement: identity,
+      part: info.id,
+    },
+    connections: [],
+    bom: [],
+    problems: [],
+    parts: { [info.id]: info },
+  };
+}
+
+export function* walk(node: NodeData): Generator<NodeData> {
+  yield node;
+  for (const child of node.children ?? []) yield* walk(child);
+}
+
+/** The parent path of a node ("" for the root's children). */
+export function parentPath(path: string): string {
+  const at = path.lastIndexOf("/");
+  return at < 0 ? "" : path.slice(0, at);
+}
+
+function loadSettings(): Settings {
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "cadder-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "cadder studio's front end: browse a cadder project's assemblies and parts in 3D",
+  "license": "LGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@awesome.me/webawesome": "^3.15.0",
+    "lit": "^3.3.3",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

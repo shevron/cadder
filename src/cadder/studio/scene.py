@@ -1,0 +1,327 @@
+"""What cadder studio shows, as JSON-ready data and binary meshes: the project's parts and
+assemblies, an assembly's tree with its placements and connections, a part's information.
+
+Plain functions over the object model (no web server here): the build worker calls them in its
+own process (:mod:`cadder.studio.worker`).
+"""
+
+import dataclasses
+import hashlib
+import inspect
+import itertools
+import json
+import math
+import re
+import struct
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from cadder.assembly import Assembly, AssemblyModel, Instance
+from cadder.handles import Handle, compose
+from cadder.part import MaterialPart, Part, PrintedPart, PurchasedPart, plain
+
+if TYPE_CHECKING:
+    from cadder.project import Project
+    from cadder.types import Matrix
+
+#: The colors PythonSCAD gives faces nobody colored (its default and back faces): the viewer
+#: paints those with the instance's color or a default
+UNCOLORED = ((0.976, 0.843, 0.173), (0.616, 0.796, 0.318))
+MESH_MAGIC = b"CDM1"
+
+
+class PartIds:
+    """Short ids for the parts the studio has seen (parts are equal by their fields, so one id
+    per distinct part), and the parts by id."""
+
+    def __init__(self) -> None:
+        self._ids: dict[Part, str] = {}
+        self.parts: dict[str, Part] = {}
+
+    def id(self, part: Part) -> str:
+        """The part's id: its name as a slug, numbered if another part has the same name."""
+        found = self._ids.get(part)
+        if found is not None:
+            return found
+        slug = re.sub(r"[^a-z0-9]+", "-", part.name.lower()).strip("-") or "part"
+        new, count = slug, 1
+        while new in self.parts:
+            count += 1
+            new = f"{slug}-{count}"
+        self._ids[part] = new
+        self.parts[new] = part
+        return new
+
+
+def project_summary(project: Project, ids: PartIds) -> dict[str, object]:
+    """The project's name, parts (registered ones, by name) and assemblies with their
+    parameters."""
+    parts = project.parts()
+    assemblies = project.assemblies()
+    return {
+        "name": project.name,
+        "parts": [{"id": ids.id(part), **_part_label(part)} for part in parts.values()],
+        "assemblies": [
+            {
+                "name": name,
+                "description": assembly.description,
+                "parameters": [plain(p) for p in assembly.parameters],
+            }
+            for name, assembly in assemblies.items()
+        ],
+        "settings": {"bed_mm": list(project.print_bed_mm)},
+    }
+
+
+def _part_label(part: Part) -> dict[str, object]:
+    return {
+        "name": part.name,
+        "class": type(part).__name__,
+        "kind": _kind(part),
+        "description": part.description,
+        "fields": _fields(part),
+    }
+
+
+def _kind(part: Part) -> str:
+    """What the viewer colors a part by: printed, purchased or other (a stand-in, a board)."""
+    if isinstance(part, PrintedPart):
+        return "printed"
+    if isinstance(part, PurchasedPart):
+        return "purchased"
+    return "made" if isinstance(part, MaterialPart) else "other"
+
+
+def assembly_scene(assembly: Assembly, values: Mapping[str, float], ids: PartIds) -> dict[str, object]:
+    """The assembly built with ``values``: its tree (every node placed in the assembly's frame),
+    connections with where their handles are, bill of materials and problems."""
+    model = assembly.model(**values)
+    connections: list[dict[str, object]] = []
+    root = {
+        "name": assembly.name,
+        "path": "",
+        "kind": "assembly",
+        "component": assembly.name,
+        "class": "Assembly",
+        "placement": _identity(),
+        "children": _children(model, _identity(), "", ids, connections),
+    }
+    return {
+        "name": assembly.name,
+        "description": assembly.description,
+        "parameters": [plain(p) | {"value": model.values[p.name]} for p in assembly.parameters],  # type: ignore[operator]
+        "root": root,
+        "connections": connections,
+        "bom": [
+            {"part": ids.id(part), "name": part.name, "kind": _kind(part), "count": count}
+            for part, count in model.bom()
+        ],
+        "problems": model.problems(),
+        "parts": {ids.id(p.part): _part_label(p.part) for p in model.walk()},
+    }
+
+
+def _identity() -> Matrix:
+    return [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+
+
+def _children(
+    model: AssemblyModel, frame: Matrix, prefix: str, ids: PartIds, connections: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    """The nodes of ``model``'s instances, placed by ``frame``; adds its connections."""
+    nodes = []
+    by_name = {instance.name: instance for instance in model.instances}
+    for instance in model.instances:
+        placement = compose(frame, instance.placement)
+        node: dict[str, object] = {
+            "name": instance.name,
+            "path": prefix + instance.name,
+            "component": instance.component.name,
+            "class": type(instance.component).__name__,
+            "placement": _matrix(placement),
+            "color": instance.color,
+        }
+        if instance.model is not None:
+            node["kind"] = "assembly"
+            node["description"] = instance.component.description
+            node["children"] = _children(instance.model, placement, f"{prefix}{instance.name}/", ids, connections)
+        else:
+            assert isinstance(instance.component, Part)
+            node["kind"] = "part"
+            node["part"] = ids.id(instance.component)
+        nodes.append(node)
+    for connection in model.connections:
+        own, target = by_name[connection.own.instance], by_name[connection.target.instance]
+        connections.append(
+            {
+                "assembly": prefix.rstrip("/"),
+                "own": {"path": prefix + own.name, "handle": connection.own.name},
+                "target": {"path": prefix + target.name, "handle": connection.target.name},
+                "joint": connection.joint.to_dict(),
+                "check": connection.check,
+                "own_frame": _matrix(_handle_frame(frame, own, connection.own.name)),
+                "target_frame": _matrix(_handle_frame(frame, target, connection.target.name)),
+            }
+        )
+    return nodes
+
+
+def _handle_frame(frame: Matrix, instance: Instance, name: str) -> Matrix:
+    return compose(frame, instance.placement, instance.handle(name).matrix)
+
+
+def _matrix(matrix: Matrix) -> list[list[float]]:
+    return [[round(float(value), 6) for value in row] for row in matrix]
+
+
+# --- parts --------------------------------------------------------------------------------------
+
+
+def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
+    """Everything the information panel shows about a part: its serialized form, fields,
+    size, mass estimate, FEM state, handles and where it is defined."""
+    points, _ = part.solid().mesh()
+    low = np.min(np.asarray(points), axis=0) if points else np.zeros(3)
+    high = np.max(np.asarray(points), axis=0) if points else np.zeros(3)
+    volume = _volume(part)
+    info: dict[str, object] = {
+        "id": ids.id(part),
+        **_part_label(part),
+        "data": part.to_dict(),
+        "fields": _fields(part),
+        "volume_mm3": round(volume, 1),
+        "bbox": [[round(float(v), 3) for v in low], [round(float(v), 3) for v in high]],
+        "source": _source(part, project.root),
+        "handles": [_handle_dict(name, found) for name, found in part.all_handles().items()],
+        "registered": part.name in project.parts() and project.parts()[part.name] == part,
+        "stl": bool(getattr(part, "stl", isinstance(part, PrintedPart))),
+    }
+    if isinstance(part, MaterialPart):
+        info["material"] = part.material.name
+        info["mass_g"] = round(volume / 1000 * part.material.density_g_cm3, 1)
+        info["fem"] = _fem_line(part, project)
+    if isinstance(part, PrintedPart):
+        info["profile"] = part.profile.name
+        info["build_direction"] = list(part.build_direction)
+    return info
+
+
+def _volume(part: Part) -> float:
+    points, faces = part.solid().mesh()
+    total = 0.0
+    for face in faces:
+        a = points[face[0]]
+        for i, j in itertools.pairwise(face[1:]):
+            b, c = points[i], points[j]
+            total += float(np.dot(a, np.cross(b, c)))
+    return total / 6
+
+
+def _fields(part: Part) -> dict[str, object]:
+    """The fields a part class adds (a screw's size and length): plain values only."""
+    own = {f.name for f in dataclasses.fields(Part)}
+    found: dict[str, object] = {}
+    for field in dataclasses.fields(part):
+        value = getattr(part, field.name)
+        if field.name in own or callable(value) or isinstance(value, Mapping):
+            continue
+        if isinstance(value, str | int | float | bool) or (
+            isinstance(value, tuple) and all(isinstance(v, int | float | str) for v in value)
+        ):
+            found[field.name] = value
+        elif dataclasses.is_dataclass(value) and hasattr(value, "name"):
+            found[field.name] = value.name
+    return found
+
+
+def _fem_line(part: Part, project: Project) -> str:
+    from cadder.fem.report import status_lines
+
+    try:
+        (line,) = status_lines([part.name], project.parts(), project.verdicts, False, project.spec)
+    except ValueError, KeyError:
+        return part.fem_status
+    return line.removeprefix(part.name).strip()
+
+
+def _source(part: Part, root: Path) -> dict[str, object] | None:
+    """The module (and file, line) that defines the part: its builder's, or its class's."""
+    target: object = part.builder if part.builder is not None else type(part)
+    module = getattr(target, "__module__", None)
+    try:
+        file = inspect.getsourcefile(target)  # type: ignore[arg-type]
+        line = inspect.getsourcelines(target)[1]  # type: ignore[arg-type]
+    except TypeError, OSError:
+        file, line = None, None
+    if file is not None:
+        path = Path(file)
+        file = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
+    return {"module": module, "file": file, "line": line}
+
+
+def _handle_dict(name: str, found: Handle) -> dict[str, object]:
+    return {
+        "name": name,
+        "kind": found.kind,
+        "size": found.size,
+        "symmetric": found.symmetric,
+        "matrix": _matrix(found.matrix),
+        "extra": dict(found.extra),
+    }
+
+
+# --- meshes -------------------------------------------------------------------------------------
+
+
+def mesh_bytes(part: Part) -> bytes:
+    """The part's mesh in its model frame, for the viewer: ``CDM1``, then the vertex, triangle
+    and color counts (uint32), the vertices (float32 xyz), the triangles (uint32 indices), the
+    colors (float32 rgba; r = -1: uncolored) and each triangle's color (uint16), padded to 4
+    bytes."""
+    points, faces, palette, face_colors = part.solid().mesh(color=True, triangulate=True)
+    colors = [(-1.0, -1.0, -1.0, 1.0) if _uncolored(rgba) else tuple(rgba) for rgba in palette] or [
+        (-1.0, -1.0, -1.0, 1.0)
+    ]
+    if not face_colors:
+        face_colors = [0] * len(faces)
+    out = [
+        MESH_MAGIC,
+        struct.pack("<3I", len(points), len(faces), len(colors)),
+        np.asarray(points, dtype="<f4").tobytes(),
+        np.asarray(faces, dtype="<u4").reshape(-1).tobytes(),
+        np.asarray(colors, dtype="<f4").reshape(-1).tobytes(),
+        np.asarray(face_colors, dtype="<u2").tobytes(),
+    ]
+    data = b"".join(out)
+    return data + b"\0" * (-len(data) % 4)
+
+
+def _uncolored(rgba: Iterable[float]) -> bool:
+    rgb = list(rgba)[:3]
+    return any(
+        all(math.isclose(a, b, abs_tol=0.003) for a, b in zip(rgb, default, strict=True)) for default in UNCOLORED
+    )
+
+
+def fingerprint(part: Part) -> str:
+    """A hash of the part's class and fields (functions by their qualified names), stable
+    across processes: with a hash of the sources, the key of its cached mesh."""
+    return hashlib.sha256(json.dumps(_plain_fields(part), sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def _plain_fields(value: object) -> object:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {
+            "__class__": f"{type(value).__module__}.{type(value).__qualname__}",
+            **{f.name: _plain_fields(getattr(value, f.name)) for f in dataclasses.fields(value)},
+        }
+    if callable(value):
+        return f"{getattr(value, '__module__', '')}.{getattr(value, '__qualname__', repr(value))}"
+    if isinstance(value, Mapping):
+        return {str(k): _plain_fields(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_plain_fields(v) for v in value]
+    return value
