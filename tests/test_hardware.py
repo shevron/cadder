@@ -92,3 +92,12 @@ def test_handles_depend_on_the_spec():
     assert SocketHeadScrew(3, 12).handle("tip").origin[2] == pytest.approx(-12)
     assert EccentricSpacer(90).handle("wheel").origin != EccentricSpacer(0).handle("wheel").origin
     assert Sk10().handle("holes", 1).size == 5
+
+
+def test_vslot_end_bores_are_the_units_centers():
+    beam = VSlot(100, (1, 2))
+    start = [coord for found in beam.handle_group("start_bores") for coord in found.origin]
+    end = [coord for found in beam.handle_group("end_bores") for coord in found.origin]
+    assert start == pytest.approx([0, 10, 10, 0, 10, 30])
+    assert end == pytest.approx([100, 10, 10, 100, 10, 30])
+    assert beam.handle("end_bores", 0).z == pytest.approx((1, 0, 0))

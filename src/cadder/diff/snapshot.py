@@ -53,7 +53,8 @@ _DRIVER = textwrap.dedent(
         try:
             project = load(config["spec"])
             PARTS = {n: part_builder(p) for n, p in project.parts().items() if p.stl}
-            ASSEMBLIES = {n: getattr(a, "solids", a.build) for n, a in project.assemblies().items()}
+            # old revisions' assemblies may only have `build`
+            ASSEMBLIES = {n: a.solids if hasattr(a, "solids") else a.build for n, a in project.assemblies().items()}
         except ImportError:  # a revision from before the project used cadder
             for parts_spec, assemblies_spec in config["legacy"]:
                 try:

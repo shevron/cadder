@@ -7,12 +7,6 @@ one part against another mates two handles (:func:`mate_placement`).
 **Convention.** A handle sits on a contact face; its z axis is the face's outward normal
 (pointing away from the material) and its x axis sets the clocking. Mating two handles puts the
 faces together: the origins coincide, the z axes are opposite and the x axes aligned.
-
-Handles set on solids as matrix attributes (:func:`set_handles`, :func:`get_handle`) follow the
-solid through transforms; they are how parts declared handles before
-:class:`~cadder.component.Component`, and stay until every project has moved over. PythonSCAD
-merges the attributes of all operands of a boolean, and ``multmatrix`` fails on a solid with
-non-matrix attributes (``solid.align(matrix)`` does the same and works).
 """
 
 import math
@@ -200,38 +194,6 @@ def right_handed(mat: Matrix) -> Matrix:
     origin, x, _, z = frame_axes(mat)
     y = np.cross(z, x).tolist()
     return frame_handle(origin, x, y, z)
-
-
-def set_handles(solid: Solid, **handles: Matrix | list[Matrix]) -> Solid:
-    """Attach named handle matrices to ``solid``; they follow it through transforms, mirroring
-    and boolean operations (but not ``fillet``).
-
-    A list becomes the numbered handles ``name_0``, ``name_1``... (PythonSCAD only transforms
-    attributes that are matrices, not lists of them); read it with :func:`get_handles`.
-    """
-    for name, value in handles.items():
-        if value and isinstance(value[0][0], list):
-            for i, matrix in enumerate(value):
-                setattr(solid, f"{name}_{i}", matrix)
-        else:
-            setattr(solid, name, value)
-    return solid
-
-
-def get_handle(solid: Solid, name: str) -> Matrix:
-    """The handle ``name`` of ``solid``; a missing name raises ``AttributeError``."""
-    value: Matrix = getattr(solid, name)
-    return value
-
-
-def get_handles(solid: Solid, name: str) -> list[Matrix]:
-    """The numbered handles ``name_0``, ``name_1``... set from a list, in order."""
-    found: list[Matrix] = []
-    while hasattr(solid, f"{name}_{len(found)}"):
-        found.append(get_handle(solid, f"{name}_{len(found)}"))
-    if not found:
-        raise AttributeError(f"{name}_0")
-    return found
 
 
 def mate_placement(

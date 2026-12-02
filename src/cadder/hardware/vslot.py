@@ -105,7 +105,9 @@ class VSlot(Hardware):
 
     ``size`` = (units deep along Y, units tall along Z); the upright 4020 X beam is
     ``VSlot(length, (1, 2))``. Handles: ``start``, ``end`` (the end faces, at the profile's
-    center).
+    center), ``top`` (the top face at the start, centered across it, x along the extrusion),
+    ``start_bores``, ``end_bores`` (each unit's center bore on that end face, tapped M5; by
+    unit, y first).
     """
 
     CATEGORY = "extrusion"
@@ -122,10 +124,25 @@ class VSlot(Hardware):
         return linear_extrude(vslot_profile(self.size), height=self.length).rotate([90, 0, 90]).color("LightGray")
 
     def standard_handles(self) -> dict[str, HandleSet]:
-        center_y, center_z = self.size[0] * VSLOT_SPEC.unit / 2, self.size[1] * VSLOT_SPEC.unit / 2
+        unit = VSLOT_SPEC.unit
+        center_y, center_z = self.size[0] * unit / 2, self.size[1] * unit / 2
         return {
             "start": Handle(face_handle([0, center_y, center_z], (-1, 0, 0), (0, 1, 0)), "vslot_end"),
             "end": Handle(face_handle([self.length, center_y, center_z], (1, 0, 0), (0, 1, 0)), "vslot_end"),
+            "top": Handle(face_handle([0, center_y, 2 * center_z], (0, 0, 1)), "vslot_face"),
+            **{
+                f"{end}_bores": tuple(
+                    Handle(
+                        face_handle([x, (j + 0.5) * unit, (k + 0.5) * unit], normal, (0, 1, 0)),
+                        "threaded_hole",
+                        5,
+                        True,
+                    )
+                    for j in range(self.size[0])
+                    for k in range(self.size[1])
+                )
+                for end, x, normal in (("start", 0, (-1, 0, 0)), ("end", self.length, (1, 0, 0)))
+            },
         }
 
 
@@ -170,7 +187,8 @@ class EccentricSpacer(Hardware):
     sits ``offset`` off the boss axis.
 
     Handles: ``plate`` (the hex's plate-side face, on the boss axis; size: the boss), ``wheel``
-    (the wheel-side boss's end, on the bore axis).
+    (the wheel-side boss's end, on the bore axis), ``bore`` (the plate-side boss's end, on the
+    bore axis: where the axle bolt enters).
     """
 
     CATEGORY = "linear motion"
@@ -196,4 +214,6 @@ class EccentricSpacer(Hardware):
         bore_y = spec.offset * math.sin(math.radians(self.rot))
         plate = Handle(face_handle([0, 0, 0], (0, 0, -1)), "eccentric_boss", spec.boss_dia, symmetric=True)
         wheel = Handle(face_handle([bore_x, bore_y, spec.stack], (0, 0, 1)), "bearing_face", spec.bore, symmetric=True)
-        return {"plate": plate.transformed(_SPACER_TURN), "wheel": wheel.transformed(_SPACER_TURN)}
+        bore = Handle(face_handle([bore_x, bore_y, -spec.boss_length], (0, 0, -1)), "bore", spec.bore, symmetric=True)
+        handles = {"plate": plate, "wheel": wheel, "bore": bore}
+        return {name: found.transformed(_SPACER_TURN) for name, found in handles.items()}

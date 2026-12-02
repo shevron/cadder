@@ -12,7 +12,7 @@ from cadder.assembly import Assembly, AssemblyBuilder, Fixed, Parameter, Revolut
 from cadder.handles import Handle, face_handle, handle, mate_placement
 from cadder.hardware import metric
 from cadder.part import Part
-from cadder.testing import bounding_box, connected_groups, volume
+from cadder.testing import bounding_box, connected_groups
 
 
 def _origin(matrix: list[list[float]]) -> list[float]:
@@ -230,15 +230,184 @@ def test_model_as_plain_data():
     }
 
 
-def test_legacy_assemblies_still_give_solids():
+def test_stack_puts_the_block_on_the_plate():
     stack = PROJECT.assemblies()["stack"]
-    assert len(stack.solids()) == 2
-    with pytest.raises(TypeError, match="list of solids"):
-        stack.model()
+    solids = stack.solids()
+    assert len(solids) == 2
+    low, high = bounding_box(solids[1])
+    assert list(low) == pytest.approx([10, 5, 2]) and list(high) == pytest.approx([30, 15, 12])
 
 
-def test_an_assembly_needs_one_definition():
-    with pytest.raises(ValueError, match="either `define` or `build`"):
-        Assembly(name="x", description="")
-    part = Part(name="p", description="", builder=lambda: cube(1))
-    assert volume(part.solid()) == pytest.approx(1)
+def test_an_assembly_needs_a_definition():
+    with pytest.raises(TypeError):
+        Assembly(name="x", description="")  # type: ignore[call-arg]
+
+
+# --- mirror-image models, handedness, pattern checks ---------------------------------------------
+
+from cadder.assembly import handedness_problems  # noqa: E402
+from cadder.handles import mirror_matrix  # noqa: E402
+
+#: The right-hand sled: modeled as the left one, printed (and real) as its mirror image
+SLED_RIGHT_MODEL = Part(
+    name="sled_right",
+    description="",
+    builder=SLED.builder,
+    handles=SLED.handles,
+    print_pose=mirror_matrix((1, 0, 0)),
+)
+
+
+def test_a_mirror_image_model_mates_mirrored():
+    assert SLED_RIGHT_MODEL.model_mirrored and not SLED.model_mirrored
+
+    def define(asm: AssemblyBuilder) -> None:
+        rail = asm.ground(RAIL)
+        asm.add(SLED_RIGHT_MODEL).connect("rear", rail.handle("start"), Fixed(aligned=True))
+
+    model = _assembly(define).model()
+    placement = np.asarray(model.placement("sled_right"))
+    assert np.linalg.det(placement[:3, :3]) == pytest.approx(-1)
+    rear = SLED_RIGHT_MODEL.handle("rear").transformed(placement.tolist())
+    assert rear.origin == pytest.approx(RAIL.handle("start").origin)  # on the rail's start face
+    assert rear.z == pytest.approx(RAIL.handle("start").z)  # aligned
+    assert handedness_problems(model) == []
+
+
+def test_parts_placed_as_their_mirror_image_are_reported():
+    def define(asm: AssemblyBuilder) -> None:
+        asm.ground(RAIL, at=mirror_matrix((1, 0, 0)))  # a bought part can't be mirrored
+        asm.place(SLED_RIGHT_MODEL, at=handle([0, 0, 10]))  # a right-hand part drawn left-handed
+
+    problems = handedness_problems(_assembly(define).model())
+    assert problems == [
+        "rail: rail is placed as its mirror image",
+        "sled_right: sled_right is placed unmirrored, but its model is the mirror image",
+    ]
+
+
+def test_pattern_checks_ignore_the_order():
+    def define(asm: AssemblyBuilder, pitch: float) -> None:
+        sled = asm.ground(SLED)
+        lid = asm.add(cover(pitch=pitch, name=f"cover_{pitch:g}"))
+        lid.connect(lid.handle("holes_bottom", 1), sled.handle("holes", 1))
+        asm.check_group(tuple(reversed(lid.handles("holes_bottom"))), sled.handles("holes"))
+
+    test = _assembly(define, Parameter("pitch", 10))
+    assert test.model().problems() == []
+    problems = test.model(pitch=12).problems()
+    assert problems == ["cover_12.holes_bottom[0] lines up with none of sled.holes[0], sled.holes[1]"]
+
+
+# --- fasten: screws with a length check -----------------------------------------------------------
+
+from cadder.hardware import CountersunkScrew, HexNut, SocketHeadScrew  # noqa: E402
+
+#: a 5 mm plate with two M3 holes 10 apart (handles on both faces), on a block with two blind
+#: threaded holes 6 deep
+FASTEN_PLATE = Part(
+    name="fasten_plate",
+    description="",
+    builder=lambda: cube([20, 10, 5]),
+    handles={
+        "top": tuple(Handle(face_handle([x, 5, 5], (0, 0, 1)), "hole", 3, True) for x in (5, 15)),
+        "bottom": tuple(Handle(face_handle([x, 5, 0], (0, 0, -1)), "hole", 3, True) for x in (5, 15)),
+        "sink": Handle(face_handle([5, 5, 5], (0, 0, 1)), "countersink", 3, True),
+    },
+)
+FASTEN_BLOCK = Part(
+    name="fasten_block",
+    description="",
+    builder=lambda: cube([20, 10, 10]),
+    handles={
+        "holes": tuple(
+            Handle(face_handle([x, 5, 10], (0, 0, 1)), "threaded_hole", 3, True, {"depth": 6}) for x in (15, 5)
+        ),
+    },
+)
+
+
+def _fastened(screw_length: float, *, into: str = "nut", engage: float | None = None) -> list[str]:
+    def define(asm: AssemblyBuilder) -> None:
+        plate = asm.ground(FASTEN_PLATE)
+        if into == "nut":
+            nut = asm.add(HexNut(3))
+            nut.connect("top", plate.handle("bottom", 0))
+            thread = nut.handle("top")
+        else:
+            thread = asm.place(FASTEN_BLOCK, at=handle([0, 0, -10])).handles("holes")
+        asm.fasten(SocketHeadScrew(3, screw_length), plate.handle("top", 0), thread=thread, engage=engage)
+
+    return _assembly(define).model().problems()
+
+
+def test_fasten_checks_the_screw_reaches_through_the_nut():
+    nut = metric(3).nut_height
+    assert _fastened(5 + nut) == []
+    (problem,) = _fastened(6)
+    assert "too short" in problem and f"needs {nut:g}" in problem
+    assert _fastened(6, engage=1) == []
+
+
+def test_fasten_sees_a_nut_behind_a_sub_assemblys_handle():
+    """A nut in a sub-assembly, exposed there: the screw still needs the nut's height."""
+
+    def define_nut(asm: AssemblyBuilder) -> None:
+        nut = asm.ground(HexNut(3), name="nut")
+        asm.expose("thread", nut.handle("top"))
+
+    nut_unit = _assembly(define_nut)
+
+    def define(asm: AssemblyBuilder, length: float) -> None:
+        plate = asm.ground(FASTEN_PLATE)
+        nut = asm.add(nut_unit)
+        nut.connect("thread", plate.handle("bottom", 0))
+        asm.fasten(SocketHeadScrew(3, length), plate.handle("top", 0), thread=nut.handle("thread"))
+
+    assembly = _assembly(define, Parameter("length", 10, "mm"))
+    nut_height = metric(3).nut_height
+    assert assembly.model(length=5 + nut_height).problems() == []
+    (problem,) = assembly.model(length=6).problems()
+    assert f"needs {nut_height:g}" in problem
+
+
+def test_fasten_finds_the_hole_on_the_axis_and_checks_its_depth():
+    """The hole numbered second is on the screw's axis; the screw must bite 3 mm (its
+    diameter) and stop within the 6 mm depth."""
+    assert _fastened(5 + 3, into="block") == []
+    assert _fastened(5 + 6, into="block") == []
+    assert "too short" in _fastened(5 + 2, into="block")[0]
+    (problem,) = _fastened(5 + 8, into="block")
+    assert "2.00 mm too long" in problem and "holes[1]" in problem
+
+
+def test_fasten_reports_a_thread_off_the_axis():
+    def define(asm: AssemblyBuilder) -> None:
+        plate = asm.ground(FASTEN_PLATE)
+        nut = asm.add(HexNut(3))
+        nut.connect("top", plate.handle("bottom", 1))
+        asm.fasten(SocketHeadScrew(3, 10), plate.handle("top", 0), thread=nut.handle("top"))
+
+    (problem,) = _assembly(define).model().problems()
+    assert "10.00 mm off the screw's axis" in problem
+
+
+def test_fasten_sinks_a_countersunk_head_flush():
+    def define(asm: AssemblyBuilder) -> None:
+        plate = asm.ground(FASTEN_PLATE)
+        nut = asm.add(HexNut(3))
+        nut.connect("top", plate.handle("bottom", 0))
+        asm.fasten(CountersunkScrew(3, 10, 6), plate.handle("sink"), thread=nut.handle("top"), name="screw")
+
+    model = _assembly(define).model()
+    assert model.problems() == []
+    assert model.placement("screw")[2][3] == pytest.approx(5)  # the head's top on the face
+
+
+def test_fasten_needs_a_screw():
+    def define(asm: AssemblyBuilder) -> None:
+        plate = asm.ground(FASTEN_PLATE)
+        asm.fasten(HexNut(3), plate.handle("top", 0), thread=plate.handle("bottom", 0))
+
+    with pytest.raises(TypeError, match="needs `seat`"):
+        _assembly(define).model()

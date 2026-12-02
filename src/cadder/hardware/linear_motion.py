@@ -118,7 +118,7 @@ class Sk10(Hardware):
     shaft along Y.
 
     Handles: ``base`` (the mounting surface), ``bore_front``, ``bore_back``, ``holes`` (2, on
-    top of the base flange).
+    top of the base flange), ``base_holes`` (the same 2 holes where they leave the base).
     """
 
     CATEGORY = "linear motion"
@@ -163,9 +163,14 @@ class Sk10(Hardware):
             )
             for sx in (-1, 1)
         )
+        base_holes = tuple(
+            Handle(face_handle([sx * spec.hole_pitch / 2, 0, 0], DOWN), "hole", spec.mount_screw_size, symmetric=True)
+            for sx in (-1, 1)
+        )
         return {
             "base": Handle(face_handle([0, 0, 0], DOWN), "face"),
             "holes": holes,
+            "base_holes": base_holes,
             **_bore_faces(spec.length, spec.shaft_height, spec.shaft_dia),
         }
 
@@ -175,7 +180,8 @@ class Scs10uu(Hardware):
     """SCS10UU linear bearing block. Origin: block base plane under the shaft axis, at
     mid-length; shaft along Y.
 
-    Handles: ``base``, ``top_holes`` (4, threaded M5, on the top flats), ``bore_front``,
+    Handles: ``base``, ``top`` (the top face's center, x along the shaft: where a carriage
+    plate sits), ``top_holes`` (4, threaded M5, on the top flats), ``bore_front``,
     ``bore_back``.
     """
 
@@ -231,6 +237,7 @@ class Scs10uu(Hardware):
         )
         return {
             "base": Handle(face_handle([0, 0, 0], DOWN), "face"),
+            "top": Handle(face_handle([0, 0, spec.height], UP, (0, 1, 0)), "scs_top"),
             "top_holes": top_holes,
             **_bore_faces(spec.length, spec.shaft_height, spec.shaft_dia),
         }

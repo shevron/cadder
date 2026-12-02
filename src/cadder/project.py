@@ -88,16 +88,15 @@ class Project:
     def assembly_problems(self) -> list[str]:
         """What the assemblies' checks find at their default parameters: handles of check
         connections that don't line up, joints and parameters out of their limits, printed
-        instances that are not registered parts."""
-        from cadder.assembly import registration_problems
+        instances that are not registered parts, parts placed as their mirror image."""
+        from cadder.assembly import handedness_problems, registration_problems
 
         parts = self.parts()
         problems = []
         for name, assembly in self.assemblies().items():
-            if assembly.define is None:
-                continue
             model = assembly.model()
-            problems += [f"assembly {name}: {p}" for p in (*model.problems(), *registration_problems(model, parts))]
+            found = (*model.problems(), *registration_problems(model, parts), *handedness_problems(model))
+            problems += [f"assembly {name}: {p}" for p in found]
         return problems
 
     def material_parts(self) -> dict[str, MaterialPart]:

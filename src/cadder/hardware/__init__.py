@@ -25,7 +25,7 @@ from cadder.hardware.fasteners import (
 )
 from cadder.hardware.linear_motion import SCS10UU_SPEC, SK10_SPEC, Scs10uu, Shaft, Sk10
 from cadder.hardware.model import Hardware
-from cadder.hardware.motors import FT90M_SPEC, NEMA17_SPEC, Nema17, ServoFt90m, ServoHorn
+from cadder.hardware.motors import FT90M_SPEC, NEMA17_SPEC, Nema17, ServoFt90m, ServoHorn, horn_hole_radii
 from cadder.hardware.vslot import ECCENTRIC_SPEC, VSLOT_SPEC, VWHEEL_SPEC, EccentricSpacer, VSlot, VWheel
 
 __all__ = [
@@ -67,5 +67,6 @@ __all__ = [
     "VSlot",
     "VWheel",
     "Washer",
+    "horn_hole_radii",
     "metric",
 ]  # fmt: skip

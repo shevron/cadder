@@ -172,13 +172,14 @@ phase 1:
 | `HexNut`, `Washer`, `Spring`, `Bearing`, `Gt2Pulley`, `Gt2Idler` | `bottom`, `top` |
 | `TNut` | `top` (against the slot's lips), `bottom` |
 | `Gt2Belt` | `start`, `end` |
-| `Shaft`, `VSlot` | `start`, `end` |
-| `Sk10` | `base`, `holes` (2), `bore_front`, `bore_back` |
-| `Scs10uu` | `base`, `top_holes` (4, threaded), `bore_front`, `bore_back` |
+| `Shaft` | `start`, `end` |
+| `VSlot` | `start`, `end`, `top` (the top face at the start) |
+| `Sk10` | `base`, `holes` (2, on the flange), `base_holes` (2, under the base), `bore_front`, `bore_back` |
+| `Scs10uu` | `base`, `top` (the top face's center, x along the shaft), `top_holes` (4, threaded), `bore_front`, `bore_back` |
 | `Nema17` | `face`, `holes` (4, threaded), `boss`, `shaft_tip` |
-| `ServoFt90m` / `ServoHorn` | `bottom`, `tabs` (2), `horn` / `servo` (the fitted horn) |
+| `ServoFt90m` / `ServoHorn` | `bottom`, `tabs` (2), `tab_tops` (2, on a mounting wall), `horn` / `servo` (the fitted horn), `holes` (the arm's) |
 | `VWheel` | `front`, `back` |
-| `EccentricSpacer` | `plate` (hex face on the boss axis), `wheel` (boss end on the bore axis) |
+| `EccentricSpacer` | `plate` (hex face on the boss axis), `wheel` (wheel-side boss end on the bore axis), `bore` (plate-side boss end on the bore axis, where the axle bolt enters) |
 
 ### 4.3 A part's frames and print orientation
 
@@ -248,6 +249,20 @@ assembly needs them).
 Mating is always a rigid motion: handles are matched by origin, z and x, with y taken as z × x
 (`cadder.handles.right_handed`). A mirrored part's left-handed handle mates without the part
 being mirrored back.
+
+**Right-hand parts modeled in the left-hand frame** (phase 4). A part whose print pose mirrors
+it (`Part.model_mirrored`: its model, FEM spec and handles are in its left-hand twin's frame,
+and the real part is the mirror image) mates through the one reflection that matches the
+handles, and is grounded with a mirroring `at`. Everything connected to it mates rigidly, so
+hardware is never mirrored: a machine's right side is built in the machine frame with its real
+hardware, not as a mirror image of the left side. `handedness_problems` (in `cadder check`)
+reports any part placed as its mirror image, and any mirror-image model placed unmirrored.
+Handles that a part on the mirrored side mates with keep their x axis in the mirror plane where
+the clocking matters (the slider's slot: x up; a belt clamp's: along the belt). A part modeled
+in a mirrored frame of its own is the same case: plotzker's pen-holder parts are modeled in a
+head frame with d = −y, so they too are mirror-image models, grounded with a mirroring `at`.
+`AssemblyBuilder.check_group(own, targets)` checks a hole pattern whatever its numbering (a
+mirrored part's pattern is numbered the other way).
 
 ### 4.6 Solving: a tree of joints, plus checks
 
@@ -320,10 +335,19 @@ def _carriage(asm: AssemblyBuilder, ecc_rot: float) -> None:
   - *build options* (a beam stub's length, which tool head): the assembly is built again
     (seconds); meshes of unchanged parts come from the cache (parts compare by their fields,
     §4.1).
-- **Patterns:** a handle group (`axle_top`) connects element by element. *Not built yet* (phase
-  4, when plotzker's screws need it): helpers such as `fasten(screw, through=[hole handles],
-  nut=trap)` that add a screw (and nut, washers) through a stack and **check the screw length**
-  (the `SocketHeadScrew`'s length) against the clamped thickness plus thread engagement.
+- **Patterns:** a handle group (`axle_top`) connects element by element.
+- **Screws** (phase 4): `asm.fasten(screw, seat, thread=..., joint=, engage=)` adds a screw with
+  its head on `seat` and **checks its length** after solving: its tip must reach `engage` past
+  `thread` (a nut's face toward the head, a threaded hole's entrance; of a group, the handle on
+  the screw's axis), and no further than the thread handle's `extra["depth"]`. `engage`
+  defaults to the handle's `extra["engage"]`, else the nut's height (its `top` to `bottom`),
+  else the screw's diameter. Nuts and washers are added and connected as usual, before it;
+  the clamped stack is whatever the solved placements put between the seat and the thread.
+  A printed part's nut trap is a `nut_trap` handle on the wall the nut bears on (z into the
+  pocket); a nut's face is pressed onto it. A screw that joins two units (the beam bolts, a
+  bracket's wood screws) is fastened where both are: the units expose the seat and the
+  thread, and the model remembers which instance handle an exposed one is
+  (`exposed_refs`), so a nut inside a sub-assembly still sets the engagement.
 - Unique names among siblings; a node's **path** (`machine/gantry/carriage/wheel_top_0`) is its
   identity everywhere: GUI URLs, the diff, tests, FreeCAD component names.
 
@@ -348,13 +372,14 @@ it (G18):
   geometry that has no natural handles (a belt run, a cable).
 - `Part(name=..., description=..., builder=lambda: some_solid)` wraps an ad-hoc solid, so
   anything an assembly shows is a part (with a name, for the tree).
-- `Assembly.build` returning `list[Solid]` keeps working (a flat, unnamed assembly) until every
-  plotzker assembly is migrated; then that path is removed.
+- `Assembly.build` returning `list[Solid]` kept working (a flat, unnamed assembly) until every
+  plotzker assembly was migrated; it was removed at the end of phase 4 (the design diff still
+  reads it from old revisions).
 - The hardware functions went in phase 2, with no wrappers: plotzker's calls (about 80) became
   `SocketHeadScrew(5, 42).solid()` and the like in the same change, checked by the design diff
   (no part or assembly changed). Its assemblies move to instances of those parts in phase 4.
-- Handles set on solids (`set_handles`, 13 plotzker parts) are read into the part's handles
-  while its part is migrated, then cadder's solid-attribute helpers go.
+- Handles set on solids (`set_handles`, 13 plotzker parts) were read into the part's handles
+  while its part was migrated; cadder's solid-attribute helpers went at the end of phase 4.
 - Existing handles are reviewed against the direction convention when their part is migrated.
 
 ### 4.10 Keep the model plain data

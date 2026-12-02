@@ -9,7 +9,7 @@ don't line up (a hole pattern that doesn't match).
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 
@@ -24,10 +24,12 @@ from cadder.assembly.model import (
     Joint,
 )
 from cadder.component import Component
-from cadder.handles import FLIP, Handle, compose, handle, invert, mate_placement, right_handed
+from cadder.handles import FLIP, Handle, compose, handle, invert, mate_placement, mirror_matrix, right_handed
 from cadder.part import Part
 from cadder.types import Matrix
 
+#: The reflection a mirror-image model is mated through (any one gives the same placement).
+MIRROR: Matrix = mirror_matrix((1, 0, 0))
 #: Redundant connections line up when their origins are this close (mm)...
 POSITION_TOL = 0.02
 #: ...and their axes this close (degrees).
@@ -81,6 +83,8 @@ class AssemblyBuilder:
         self._grounded: set[str] = set()
         self._connections: list[Connection] = []
         self._exposed: dict[str, HandleRef] = {}
+        self._group_checks: list[tuple[tuple[HandleRef, ...], tuple[HandleRef, ...]]] = []
+        self._fastenings: list[tuple[str, tuple[HandleRef, ...], float | None]] = []
 
     def instance(self, name: str) -> Instance:
         """The instance ``name`` added so far (placed at the origin until solved)."""
@@ -113,12 +117,19 @@ class AssemblyBuilder:
         color: str | None = None,
         **values: float,
     ) -> InstanceRef:
-        """Add an instance at fixed coordinates: its handle ``handle_name`` (or its own origin)
-        at ``at`` in the assembly's frame."""
+        """Add an instance at fixed coordinates: its handle ``handle_name`` at ``at`` in the
+        assembly's frame (a mirror-image model mirrored), or without a handle its own origin by
+        ``at`` itself (a mirror-image model needs a mirroring ``at``)."""
         ref = self.add(component, name=name, color=color, **values)
         own = self._instances[ref.name]
-        local = IDENTITY if handle_name is None else right_handed(own.handle(handle_name).matrix)
-        self._instances[ref.name] = Instance(own.name, own.component, compose(at, invert(local)), own.color, own.model)
+        if handle_name is None:
+            placement = at
+        elif _mirrored(own.component):
+            local = right_handed(compose(MIRROR, own.handle(handle_name).matrix))
+            placement = compose(at, invert(local), MIRROR)
+        else:
+            placement = compose(at, invert(right_handed(own.handle(handle_name).matrix)))
+        self._instances[ref.name] = Instance(own.name, own.component, placement, own.color, own.model)
         self._grounded.add(ref.name)
         return ref
 
@@ -138,6 +149,50 @@ class AssemblyBuilder:
         if own.instance == target.instance:
             raise ValueError(f"{self.assembly.name}: {own} and {target} are on the same instance")
         self._connections.append(Connection(own, target, joint or Fixed(), check))
+
+    def check_group(self, own: tuple[HandleRef, ...], targets: tuple[HandleRef, ...]) -> None:
+        """Check that each handle of ``own`` lines up with one of ``targets`` (faces together),
+        whatever their order: a hole pattern on a mirrored part is numbered the other way."""
+        for ref in (*own, *targets):
+            self._handle(ref)
+        self._group_checks.append((own, targets))
+
+    def fasten(
+        self,
+        screw: Part,
+        seat: HandleRef,
+        *,
+        thread: HandleRef | Sequence[HandleRef],
+        joint: Joint | None = None,
+        engage: float | None = None,
+        name: str | None = None,
+        color: str | None = None,
+    ) -> InstanceRef:
+        """Add ``screw`` with its head on ``seat`` and check that it is long enough: its tip must
+        reach ``engage`` mm past ``thread``, where its thread starts biting (a nut's face toward
+        the head, a threaded hole's entrance). Of several ``thread`` handles (a hole pattern,
+        numbered in any order) the one on the screw's axis counts.
+
+        ``engage`` defaults to the handle's ``extra["engage"]``, else the height of the nut the
+        handle is on (its ``top`` to its ``bottom``), else the screw's diameter. A handle with
+        ``extra["depth"]`` (a blind hole, or how far a screw may enter) also limits the reach.
+        The screw needs a ``tip`` handle and a ``seat`` (or, countersunk, ``head``) handle; the
+        head mates with ``joint`` (default: faces together; a countersunk head flush).
+        """
+        head = next((h for h in ("seat", "head") if h in screw.handles), None)
+        if head is None or "tip" not in screw.handles:
+            raise TypeError(f"{screw.name}: a screw needs `seat` (or `head`) and `tip` handles")
+        threads = (thread,) if isinstance(thread, HandleRef) else tuple(thread)
+        if not threads:
+            raise ValueError(f"{self.assembly.name}: fasten {screw.name} needs a thread handle")
+        for thread_ref in threads:
+            self._handle(thread_ref)
+        added = self.add(screw, name=name, color=color)
+        if joint is None:
+            joint = Fixed(aligned=screw.handle(head).kind == "countersunk_seat")
+        added.connect(head, seat, joint)
+        self._fastenings.append((added.name, threads, engage))
+        return added
 
     def expose(self, name: str, ref: HandleRef) -> None:
         """Make an instance's handle the assembly's own handle ``name``."""
@@ -187,6 +242,13 @@ class AssemblyBuilder:
             problems.append(f"{connection.own} → {connection.target}: {limit}" if limit else None)
             if connection.check:
                 problems.append(self._misalignment(connection, placements))
+        for own_refs, target_refs in self._group_checks:
+            for ref in own_refs:
+                misses = [self._misalignment(Connection(ref, t, Fixed(), True), placements) for t in target_refs]
+                if all(misses):
+                    problems.append(f"{ref} lines up with none of {', '.join(map(str, target_refs))}")
+        for screw, threads, engage in self._fastenings:
+            problems.append(self._fastening_problem(screw, threads, engage, placements))
         return AssemblyModel(
             self.assembly,
             dict(values),
@@ -194,6 +256,7 @@ class AssemblyBuilder:
             tuple(self._connections),
             exposed,
             tuple(p for p in problems if p),
+            dict(self._exposed),
         )
 
     def _place(
@@ -214,13 +277,63 @@ class AssemblyBuilder:
         self._place(target, placing, placements, (*chain, name))
         joint = connection.joint
         extra_offset, extra_angle = joint.motion()
-        placements[name] = mate_placement(
-            compose(placements[target], self._handle(connection.target).matrix),
-            self._handle(connection.own).matrix,
-            aligned=joint.aligned,
-            offset=joint.offset + extra_offset,
-            angle=joint.angle + extra_angle,
+        # a mirror-image model mates as its mirror image: the one reflection that matches
+        mirror = MIRROR if _mirrored(self._instances[name].component) else IDENTITY
+        placements[name] = compose(
+            mate_placement(
+                compose(placements[target], self._handle(connection.target).matrix),
+                compose(mirror, self._handle(connection.own).matrix),
+                aligned=joint.aligned,
+                offset=joint.offset + extra_offset,
+                angle=joint.angle + extra_angle,
+            ),
+            mirror,
         )
+
+    def _fastening_problem(
+        self, name: str, threads: tuple[HandleRef, ...], engage: float | None, placements: Mapping[str, Matrix]
+    ) -> str | None:
+        """Whether a fastened screw reaches far enough into its thread (and not too far)."""
+        screw = self._instances[name].component
+        tip_handle = screw.handle("tip")
+        tip = np.asarray(compose(placements[name], tip_handle.matrix))
+        axis = _unit(tip[:3, 2])  # the tip handle faces along the shank, away from the head
+        found = []
+        for ref in threads:
+            matrix = np.asarray(compose(placements[ref.instance], self._handle(ref).matrix))
+            offset = tip[:3, 3] - matrix[:3, 3]
+            reach = float(offset @ axis)
+            found.append((float(np.linalg.norm(offset - reach * axis)), reach, ref))
+        lateral, reach, ref = min(found, key=lambda item: item[0])
+        label = f"{name} ({screw.designation() if hasattr(screw, 'designation') else screw.name})"
+        if lateral > POSITION_TOL:
+            return f"{label}: its thread {ref} is {lateral:.2f} mm off the screw's axis"
+        thread = self._handle(ref)
+        need = engage if engage is not None else thread.extra.get("engage")
+        if need is None:
+            need = self._nut_height(ref)
+        if need is None:
+            need = tip_handle.size or 0.0
+        if reach < need - POSITION_TOL:
+            return f"{label} is {need - reach:.2f} mm too short: it reaches {reach:.2f} mm past {ref}, needs {need:g}"
+        depth = thread.extra.get("depth")
+        if depth is not None and reach > depth + POSITION_TOL:
+            return f"{label} is {reach - depth:.2f} mm too long: it reaches {reach:.2f} mm into {ref}, {depth:g} deep"
+        return None
+
+    def _nut_height(self, ref: HandleRef) -> float | None:
+        """The height of the nut ``ref`` is on (between its ``top`` and ``bottom``), if it is one
+        (also behind a sub-assembly's exposed handle)."""
+        instance = self._instances[ref.instance]
+        component = instance.component
+        if instance.model is not None and ref.name in instance.model.exposed_refs:
+            component, _ = instance.model.source(ref.name)
+        if not isinstance(component, Part) or not {"top", "bottom"} <= set(component.handles):
+            return None
+        top, bottom = component.handle("top"), component.handle("bottom")
+        if top.kind not in ("nut", "nut_trap"):
+            return None
+        return float(np.linalg.norm(np.asarray(top.origin) - np.asarray(bottom.origin)))
 
     def _misalignment(self, connection: Connection, placements: Mapping[str, Matrix]) -> str | None:
         """How far a check connection's handles are from lining up, or ``None``."""
@@ -255,6 +368,10 @@ class AssemblyBuilder:
         return f"{connection.own} doesn't line up with {connection.target}: {', '.join(issues)}"
 
 
+def _mirrored(component: Component) -> bool:
+    return isinstance(component, Part) and component.model_mirrored
+
+
 def _unit(vector: np.ndarray) -> np.ndarray:
     result: np.ndarray = vector / np.linalg.norm(vector)
     return result
@@ -272,9 +389,20 @@ def _slug(name: str) -> str:
 def build_model(assembly: Assembly, values: Mapping[str, float]) -> AssemblyModel:
     """Run the assembly's definition with ``values`` and solve it."""
     builder = AssemblyBuilder(assembly)
-    assert assembly.define is not None
     assembly.define(builder, **values)
     return builder.solve(values)
+
+
+def handedness_problems(model: AssemblyModel) -> list[str]:
+    """Parts placed as their mirror image (a part that doesn't exist), and mirror-image models
+    (right-hand parts modeled in the left-hand frame) placed unmirrored."""
+    problems = []
+    for placed in model.walk():
+        mirrored = bool(np.linalg.det(np.asarray(placed.placement)[:3, :3]) < 0)
+        if mirrored != placed.part.model_mirrored:
+            what = "unmirrored, but its model is the mirror image" if not mirrored else "as its mirror image"
+            problems.append(f"{placed.path}: {placed.part.name} is placed {what}")
+    return problems
 
 
 def registration_problems(model: AssemblyModel, parts: Mapping[str, Part]) -> list[str]:

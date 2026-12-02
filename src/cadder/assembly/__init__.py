@@ -9,7 +9,7 @@
 FreeCAD assemblies with rigid bodies and joints are :mod:`cadder.freecad`.
 """
 
-from cadder.assembly.builder import AssemblyBuilder, InstanceRef, registration_problems
+from cadder.assembly.builder import AssemblyBuilder, InstanceRef, handedness_problems, registration_problems
 from cadder.assembly.checks import AssemblyCheck, AssemblyLimit, AssemblyTerm
 from cadder.assembly.model import (
     Assembly,
@@ -42,5 +42,6 @@ __all__ = [
     "PlacedPart",
     "Revolute",
     "Slider",
+    "handedness_problems",
     "registration_problems",
 ]

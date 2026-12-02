@@ -22,7 +22,7 @@ class Nema17Spec:
     length_short: float = 33.5  #: shorter motors on hand (measured)
     length_max: float = 48  #: clearance envelope: longest common NEMA17. DESIGN
     hole_pitch: float = 31  #: M3 holes, square pattern
-    hole_depth: float = 4.5  #: ASSUMED
+    hole_depth: float = 5  #: M3 thread depth (measured on the plotter's motors, 2026-12-02)
     boss_dia: float = 22  #: pilot boss
     boss_height: float = 2
     shaft_dia: float = 5
@@ -132,8 +132,10 @@ class ServoFt90m(Hardware):
     """FeeTech FT90M micro servo. Origin: center of the body's bottom face; shaft at the +X
     end, pointing +Z.
 
-    Handles: ``bottom``, ``tabs`` (2, the mounting holes on the tabs' undersides), ``horn``
-    (where the fitted horn's arm sits: ``horn_gap`` above the gear boss, x along the body).
+    Handles: ``bottom``, ``tabs`` (2, the mounting holes on the tabs' undersides),
+    ``tab_tops`` (2, the same holes on the tabs' top faces, which sit on a mounting wall),
+    ``horn`` (where the fitted horn's arm sits: ``horn_gap`` above the gear boss, x along the
+    body).
     """
 
     CATEGORY = "motor"
@@ -169,6 +171,10 @@ class ServoFt90m(Hardware):
                 Handle(face_handle([sx * spec.hole_pitch / 2, 0, spec.tab_z], DOWN), "hole", symmetric=True)
                 for sx in (-1, 1)
             ),
+            "tab_tops": tuple(
+                Handle(face_handle([sx * spec.hole_pitch / 2, 0, spec.tab_z + spec.tab_thickness], UP), "servo_tab")
+                for sx in (-1, 1)
+            ),
             "horn": Handle(face_handle([shaft_x, 0, horn_z], UP), "servo_horn"),
         }
 
@@ -179,7 +185,8 @@ class ServoHorn(Hardware):
     from the servo); arm toward +X, thickness along +Z (toward the servo), raised center toward
     -Z. Fitted, the arm's inner face is ``horn_gap`` above the gear boss.
 
-    Handles: ``servo`` (the arm's inner face on the shaft axis; mates with the servo's ``horn``).
+    Handles: ``servo`` (the arm's inner face on the shaft axis; mates with the servo's ``horn``),
+    ``holes`` (the arm's holes on its outer face, from the tip inward).
     """
 
     CATEGORY = "motor"
@@ -198,13 +205,18 @@ class ServoHorn(Hardware):
         center = cylinder(d=spec.horn_center_dia, h=spec.horn_center_raise, fn=32).translate(
             [0, 0, -spec.horn_center_raise]
         )
-        holes = [
-            cylinder(d=1.2, h=thickness + 2, fn=12).translate(
-                [spec.horn_length - spec.horn_last_hole - i * spec.horn_hole_pitch, 0, -1]
-            )
-            for i in range(spec.horn_holes)
-        ]
+        holes = [cylinder(d=1.2, h=thickness + 2, fn=12).translate([radius, 0, -1]) for radius in horn_hole_radii()]
         return ((hub | arm | center) - holes).color("WhiteSmoke")
 
     def standard_handles(self) -> dict[str, HandleSet]:
-        return {"servo": Handle(face_handle([0, 0, FT90M_SPEC.horn_thickness], UP), "servo_horn")}
+        spec = FT90M_SPEC
+        holes = tuple(
+            Handle(face_handle([radius, 0, 0], DOWN), "hole", symmetric=True) for radius in horn_hole_radii()
+        )
+        return {"servo": Handle(face_handle([0, 0, spec.horn_thickness], UP), "servo_horn"), "holes": holes}
+
+
+def horn_hole_radii() -> list[float]:
+    """The horn's hole radii (from the shaft axis), from the tip inward."""
+    spec = FT90M_SPEC
+    return [spec.horn_length - spec.horn_last_hole - i * spec.horn_hole_pitch for i in range(spec.horn_holes)]

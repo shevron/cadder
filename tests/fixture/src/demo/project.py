@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 from pythonscad import cube
 
-from cadder.assembly import Assembly
+from cadder.assembly import Assembly, AssemblyBuilder
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
 from cadder.handles import Handle, face_handle
 from cadder.part import FemSpec, Force, LoadCase, MaterialPart, Part, PrintedPart, Support
@@ -52,12 +52,14 @@ TAG = Part(name="tag", description="A printed tag", builder=lambda: cube([5, 5, 
 
 PARTS: dict[str, Part] = {p.name: p for p in (BLOCK, PLATE, TAG)} | slide.PARTS
 
+
+def _define_stack(asm: AssemblyBuilder) -> None:
+    plate = asm.ground(PLATE)
+    asm.add(BLOCK).connect("bottom", plate.handle("top"))
+
+
 ASSEMBLIES = {
-    "stack": Assembly(
-        name="stack",
-        description="The block on the plate",
-        build=lambda: [PLATE.solid(), BLOCK.solid().translate([10, 5, 2])],
-    ),
+    "stack": Assembly(name="stack", description="The block on the plate", define=_define_stack),
     "sled": slide.SLED_ASSEMBLY,
     "slide": slide.SLIDE_ASSEMBLY,
 }

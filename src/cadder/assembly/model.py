@@ -9,7 +9,7 @@ derived. No geometry is built until :meth:`AssemblyModel.solids` asks for it.
 
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
 from cadder.component import Component
@@ -212,6 +212,8 @@ class AssemblyModel:
     connections: tuple[Connection, ...]
     exposed: Mapping[str, Handle]  #: in the assembly's frame
     own_problems: tuple[str, ...] = ()
+    #: the instance handle each exposed handle is (by its name)
+    exposed_refs: Mapping[str, HandleRef] = field(default_factory=dict)
 
     def problems(self) -> list[str]:
         """What the checks found here and in the sub-assemblies (by path)."""
@@ -232,6 +234,15 @@ class AssemblyModel:
         if found.model is None:
             raise KeyError(f"{head} is a part, it has no instance {rest!r}")
         return found.model.instance(rest)
+
+    def source(self, name: str) -> tuple[Component, str]:
+        """The component that the exposed handle ``name`` is on, and its name there (through
+        sub-assemblies that expose it in turn)."""
+        ref = self.exposed_refs[name]
+        found = self.instance(ref.instance)
+        if found.model is not None and ref.name in found.model.exposed_refs:
+            return found.model.source(ref.name)
+        return found.component, ref.name
 
     def placement(self, path: str) -> Matrix:
         """Where the instance at ``path`` is, in this assembly's frame."""
@@ -256,7 +267,9 @@ class AssemblyModel:
         """Every part's solid, placed and colored (this builds the geometry)."""
         solids = []
         for placed in self.walk():
-            solid = placed.part.solid().align(placed.placement)
+            solid = placed.part.solid()
+            if placed.placement != IDENTITY:  # leave an unmoved part's mesh as it is
+                solid = solid.align(placed.placement)
             solids.append(solid.color(placed.color) if placed.color else solid)
         return solids
 
@@ -301,19 +314,13 @@ class Assembly(Component):
 
     ``define(asm, **parameters)`` adds the instances and connects their handles
     (:class:`~cadder.assembly.builder.AssemblyBuilder`); its exposed handles are the
-    assembly's own, where a parent connects it. ``build`` is the older form, a function
-    returning the placed, colored solids (no tree, no connections); it goes once every project
-    has moved over.
+    assembly's own, where a parent connects it.
     """
 
-    define: Callable[..., None] | None = None
+    define: Callable[..., None]
     parameters: tuple[Parameter, ...] = ()
-    build: Callable[[], list[Solid]] | None = None
 
     def __post_init__(self) -> None:
-        """Exactly one of ``define`` and ``build``."""
-        if (self.define is None) == (self.build is None):
-            raise ValueError(f"assembly {self.name}: give either `define` or `build`")
         names = [p.name for p in self.parameters]
         if len(set(names)) != len(names):
             raise ValueError(f"assembly {self.name}: parameter names must be unique")
@@ -322,8 +329,6 @@ class Assembly(Component):
         """The assembly built with ``values`` for its parameters (defaults for the others)."""
         from cadder.assembly.builder import build_model
 
-        if self.define is None:
-            raise TypeError(f"assembly {self.name} is a list of solids (`build`), not a model")
         unknown = set(values) - {p.name for p in self.parameters}
         if unknown:
             raise TypeError(f"assembly {self.name} has no parameter {', '.join(sorted(unknown))}")
@@ -331,14 +336,4 @@ class Assembly(Component):
 
     def solids(self, **values: float) -> list[Solid]:
         """The placed, colored solids (a render, a fit check, the design diff)."""
-        if self.build is not None:
-            return list(_flatten(self.build()))
         return self.model(**values).solids()
-
-
-def _flatten(items: object) -> Iterator[Solid]:
-    if isinstance(items, (list, tuple)):
-        for item in items:
-            yield from _flatten(item)
-    else:
-        yield items  # type: ignore[misc]

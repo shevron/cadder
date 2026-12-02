@@ -186,6 +186,12 @@ class Part(Component):
             object.__setattr__(self, "_solid", cached)
         return cached
 
+    @property
+    def model_mirrored(self) -> bool:
+        """The real part is the model's mirror image (its print pose mirrors it): a right-hand
+        part modeled in its left-hand twin's frame. Assemblies place it mirrored."""
+        return self.print_pose is not None and bool(np.linalg.det(np.asarray(self.print_pose)[:3, :3]) < 0)
+
     def print_solid(self) -> Solid:
         """The geometry in its output orientation: on the print bed (the STL) or cutting sheet."""
         return self.solid() if self.print_pose is None else self.solid().align(self.print_pose)
