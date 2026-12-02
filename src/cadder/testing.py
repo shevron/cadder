@@ -150,11 +150,14 @@ def handle_problems(part: Part) -> list[str]:
 
     A handle passes if some point of its face plane near its origin has no material just beyond
     it (along z) and material just behind it (up to a few mm: the material may stop short of
-    the handle). A flipped z axis or a handle away from the part fails.
+    the handle). A flipped z axis or a handle away from the part fails. A reference handle (no
+    kind: a frame off the material, such as the axis a part slides along) is not checked.
     """
     solid = part.solid()
     problems = []
     for name, found in part.all_handles().items():
+        if not found.kind:
+            continue
         origin = np.asarray(found.origin)
         axes = np.asarray(found.matrix, dtype=float)[:3, :3].T
         x_axis, y_axis, z_axis = (axis / np.linalg.norm(axis) for axis in axes)

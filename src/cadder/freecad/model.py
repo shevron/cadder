@@ -1,7 +1,8 @@
 """The definition of a FreeCAD assembly: components, rigid bodies and joints.
 
-A project builds these in plain Python (no FreeCAD needed); :mod:`cadder.freecad.export`
-writes them out and :mod:`cadder.freecad.build` turns them into a FreeCAD 1.x Assembly.
+A project builds these in plain Python (no FreeCAD needed), or derives one from an assembly
+model (:func:`cadder.freecad.from_model.from_assembly`); :mod:`cadder.freecad.export` writes
+them out and :mod:`cadder.freecad.build` turns them into a FreeCAD 1.x Assembly.
 
 Inside each rigid body every component is held to the body's root by a Fixed joint, which the
 builder adds itself. The explicit :class:`Joint`\\ s give the assembly its motion: between
@@ -13,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from cadder.types import Vec3
+from cadder.types import Matrix, Vec3
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -26,9 +27,15 @@ JointKind = Literal["Fixed", "Revolute", "Cylindrical", "Slider", "Ball"]
 
 @dataclass(frozen=True)
 class Component:
-    """One object of the assembly: a part, a purchased part, or a group of fasteners."""
+    """One object of the assembly: a part, a purchased part, or a group of fasteners.
 
-    name: str
+    Without ``placement`` the solid is placed in the assembly frame, and components of the
+    same shape are found by comparing meshes. With ``placement`` (a rotation and translation,
+    no mirroring) the solid is in its own frame and ``placement`` puts it in the assembly; then
+    the components with the same ``shape`` share one mesh, as they are.
+    """
+
+    name: str  #: a FreeCAD object name: letters, digits and underscores
     solid: Solid | Sequence[Solid]  #: a list (e.g. the screws of one joint) is united
     body: str  #: the rigid body it moves with
     color: RGB
@@ -36,6 +43,8 @@ class Component:
     #: one's name without a side / position / number suffix)
     shape: str | None = None
     transparency: int = 0  #: percent
+    placement: Matrix | None = None
+    label: str | None = None  #: shown in FreeCAD's tree (default: the name)
 
 
 @dataclass(frozen=True)
@@ -73,23 +82,35 @@ class FreeCadAssembly:
     label: str  #: shown in FreeCAD's tree
     description: str
     components: Callable[[], Sequence[Component]]
-    bodies: Sequence[Body]
+    bodies: Sequence[Body] | Callable[[], Sequence[Body]]  #: a function: found with the components
     joints: Callable[[], Sequence[Joint]]
     #: stored in the manifest only (reference pose, travel...)
     metadata: Callable[[], Mapping[str, object]] = field(default=dict)
 
-    def check(self, components: Sequence[Component], joints: Sequence[Joint]) -> None:
+    def resolve(self) -> tuple[list[Component], list[Body], list[Joint]]:
+        """The components, bodies and joints, checked (:meth:`check`)."""
+        components = list(self.components())
+        bodies = list(self.bodies() if callable(self.bodies) else self.bodies)
+        joints = list(self.joints())
+        self.check(components, joints, bodies)
+        return components, bodies, joints
+
+    def check(
+        self, components: Sequence[Component], joints: Sequence[Joint], bodies: Sequence[Body] | None = None
+    ) -> None:
         """Raise ``ValueError`` if names, bodies or joint ends don't match up."""
+        if bodies is None:
+            bodies = self.bodies() if callable(self.bodies) else self.bodies
         names = [c.name for c in components]
         if len(set(names)) != len(names):
             raise ValueError(f"{self.name}: component names must be unique")
-        known_bodies = {b.name for b in self.bodies}
-        if sum(b.grounded for b in self.bodies) != 1:
+        known_bodies = {b.name for b in bodies}
+        if sum(b.grounded for b in bodies) != 1:
             raise ValueError(f"{self.name}: exactly one body must be grounded")
         for c in components:
             if c.body not in known_bodies:
                 raise ValueError(f"{self.name}: component {c.name} in unknown body {c.body}")
-        for b in self.bodies:
+        for b in bodies:
             if b.root not in names:
                 raise ValueError(f"{self.name}: body {b.name} has unknown root {b.root}")
         for j in joints:

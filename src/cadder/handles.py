@@ -60,7 +60,9 @@ class Handle:
     """
 
     matrix: Matrix
-    kind: str = ""  #: empty: connects to anything (a reference handle)
+    #: empty: a reference handle, a frame off the material (an axis to slide along) that
+    #: connects to anything and is not checked against the part's faces
+    kind: str = ""
     size: float | None = None
     symmetric: bool = False
     extra: Mapping[str, float] = field(default_factory=dict)

@@ -1,7 +1,7 @@
 # RFC: assemblies by connected handles, and cadder studio (a web GUI for cadder projects)
 
-Status: **agreed; phases 1–7 done** (2026-12-02). Decisions are in §2; next step: phase 8,
-FreeCAD from the model (§7).
+Status: **agreed; done** (phases 1–8, 2026-12-02). Decisions are in §2; what is left is in
+§9.
 
 ## 1. Goal
 
@@ -614,9 +614,23 @@ cadder's README and docs updated.
 | 5 ✅ | **Studio, read-only**: server, worker, scene API, reload notice, Vite app with tree, 3D view, picking, info panel, handles and connections, parameter sliders | `cadder studio` browses the fixture project and plotzker; the gantry slides with its slider |
 | 6 ✅ | **Downloads**: part STL, assembly plates, `cadder plates` | `carriage` and `machine` plates fit the bed with the right quantities |
 | 7 ✅ | **Diff tab** and single-file report from the same app; diff matches by node path | `cadder diff --open` and the Changes tab show the same results; old viewer removed |
-| 8 | **FreeCAD from the model** | `plotzker/freecad_assembly.py` reduced to what the model can't express; the `.FCStd` builds and moves as before |
+| 8 ✅ | **FreeCAD from the model** | `plotzker/freecad_assembly.py` reduced to what the model can't express; the `.FCStd` builds and moves as before |
 
 Phase 5 can start against phase 3's fixture project while phase 4 is in progress.
+
+**As built (phase 8):** `cadder.freecad.from_model.from_assembly(assembly, name=..., values=...,
+transparency=..., metadata=...)` returns a `FreeCadAssembly` whose components, bodies and joints
+are found when it is exported. Every part of the tree is a component named after its path
+(`carriage__wheel_top_0`, labeled `carriage/wheel_top_0`) with its placement; equal parts share
+one mesh (a mirroring placement shares the mirrored mesh). A `Revolute`, and a `Slider` with
+limits, is a FreeCAD joint about the target handle's axis with its limits relative to the
+modeled value; a slider without limits only sets a position. The other placing connections,
+and each assembly's grounded instances with its frame, join parts into rigid bodies (union by
+connection); the body with the top frame is grounded. The model's placing connections are a
+tree, so no loop is closed. The manifest (version 2) gives such components a `placement` and a
+`label`. plotzker's machine model gained the gantry's and carriage's slides (they were
+grounded at their positions); the carriage connects to the beam through a reference handle
+(no kind: a frame off the material, which `handle_problems` doesn't check).
 
 ## 8. Risks
 

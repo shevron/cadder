@@ -4,15 +4,22 @@ Writes ``<out>/<name>/stl/*.stl`` and ``<out>/<name>/manifest.json``. Components
 same shape in another place or orientation (wheels, motors, shaft supports...) share one STL:
 each component's entry gets the placement (a ``rotation`` matrix about the bounding-box
 ``center``) that takes the shared mesh to its place. Only proper rotations that map the axes
-onto themselves are tried (mirror images are different shapes).
+onto themselves are tried (mirror images are different shapes). A component with its own
+``placement`` (one derived from an assembly model) needs no search: the components with the
+same ``shape`` share its mesh in the part's own frame, and its entry has the ``placement``.
 
-The manifest (``version`` 1)::
+The manifest (``version`` 2)::
 
     {"version", "name", "label", "description", "output": "<out>/<name>.FCStd",
-     "components": [{"name", "body", "color", "transparency", "stl", "center", "rotation"}],
+     "components": [{"name", "label", "body", "color", "transparency", "stl",
+                     "center", "rotation" | "placement"}],
      "bodies": [{"name", "root", "grounded"}],
      "joints": [{"kind", "a", "b", "origin", "direction", "label", "limits"}],
      "metadata": {...}}
+
+``placement``: 12 numbers, the rows of the 3×4 rotation and translation that put the mesh (in
+its own frame) in the assembly; otherwise ``rotation`` (9 integers) about ``center`` puts the
+mesh (centered on its bounding box) in place.
 """
 
 import itertools
@@ -29,7 +36,7 @@ from cadder.freecad.model import Component, FreeCadAssembly
 
 Rotation = tuple[tuple[int, ...], ...]
 
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 
 def _rotations() -> list[Rotation]:
@@ -129,9 +136,7 @@ def export_assembly(assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str
     """Write the assembly's STLs and manifest into ``out_dir/<name>/``; returns the manifest."""
     from pythonscad import export
 
-    components = list(assembly.components())
-    joints = list(assembly.joints())
-    assembly.check(components, joints)
+    components, bodies, joints = assembly.resolve()
     folder = out_dir / assembly.name
     stl_dir = folder / "stl"
     stl_dir.mkdir(parents=True, exist_ok=True)
@@ -141,15 +146,20 @@ def export_assembly(assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str
     entries: dict[str, dict[str, Any]] = {
         c.name: {
             "name": c.name,
+            "label": c.label or c.name,
             "body": c.body,
             "color": list(c.color),
             "transparency": c.transparency,
         }
         for c in components
     }
+    placed = [c for c in components if c.placement is not None]
+    _export_placed(placed, entries, stl_dir, log)
     with tempfile.TemporaryDirectory() as tmp:
         shapes = {}
         for c in components:
+            if c.placement is not None:
+                continue
             solid = c.solid
             if isinstance(solid, Sequence):
                 solid = reduce(lambda a, b: a | b, solid)
@@ -174,7 +184,7 @@ def export_assembly(assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str
         "description": assembly.description,
         "output": str(out_dir / f"{assembly.name}.FCStd"),
         "components": [entries[c.name] for c in components],
-        "bodies": [asdict(b) for b in assembly.bodies],
+        "bodies": [asdict(b) for b in bodies],
         "joints": [asdict(j) for j in joints],
         "metadata": dict(assembly.metadata()),
     }
@@ -182,6 +192,27 @@ def export_assembly(assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str
     path.write_text(json.dumps(manifest, indent=1) + "\n")
     log(f"wrote {path}")
     return path
+
+
+def _export_placed(
+    components: Sequence[Component], entries: dict[str, dict[str, Any]], stl_dir: Path, log: Callable[[str], None]
+) -> None:
+    """One STL per ``shape`` of the components with a placement, in the shape's own frame."""
+    from pythonscad import export
+
+    by_shape: dict[str, list[Component]] = {}
+    for c in components:
+        by_shape.setdefault(c.shape or c.name, []).append(c)
+    for shape, members in by_shape.items():
+        solid = members[0].solid
+        if isinstance(solid, Sequence):
+            solid = reduce(lambda a, b: a | b, solid)
+        export(solid, str(stl_dir / f"{shape}.stl"))
+        for c in members:
+            assert c.placement is not None
+            entries[c.name]["stl"] = shape
+            entries[c.name]["placement"] = [float(v) for row in c.placement[:3] for v in row]
+        log(f"wrote {shape}.stl" + (f" (x{len(members)})" if len(members) > 1 else ""))
 
 
 def build_assembly(manifest: Path, log: Callable[[str], None] = print) -> Path:

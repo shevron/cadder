@@ -5,10 +5,13 @@ from pathlib import Path
 
 import pytest
 from demo.project import SLIDE
+from demo.slide import RAIL, SLED, SLED_ASSEMBLY
 from pythonscad import cube
 
+from cadder.assembly import Assembly, AssemblyBuilder, Slider
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
 from cadder.freecad.export import build_assembly, export_assembly, shared_name
+from cadder.freecad.from_model import from_assembly
 from cadder.tools import find_tool
 
 
@@ -61,3 +64,66 @@ def test_build_makes_an_fcstd_that_solves(tmp_path: Path) -> None:
     assert out.is_file()
     # ground + Fixed block_1 + the slider
     assert lines[0] == "solve() -> 0; 3 components (1 shared shapes), 3 joints", lines
+
+
+def _two_sleds() -> Assembly:
+    """A rail with two sleds: one slides (limits), one only set in place (no limits)."""
+
+    def define(asm: AssemblyBuilder) -> None:
+        rail = asm.ground(RAIL)
+        asm.add(SLED_ASSEMBLY, name="moving").connect(
+            "rear", rail.handle("start"), Slider(20, limits=(0, 80), aligned=True)
+        )
+        asm.add(SLED, name="set").connect("rear", rail.handle("start"), Slider(60, aligned=True))
+
+    return Assembly(name="two_sleds", description="Two sleds on a rail", define=define)
+
+
+def test_from_assembly_finds_bodies_and_joints() -> None:
+    components, bodies, joints = from_assembly(_two_sleds(), name="Sleds").resolve()
+    by_label = {c.label: c for c in components}
+    assert set(by_label) == {
+        "rail",
+        "set",
+        "moving/sled",
+        "moving/cover",
+        "moving/screw_0",
+        "moving/screw_1",
+        "moving/tab",
+        "moving/tab_right",
+    }
+    # the sled without limits stays with the rail; the sub-assembly is one body that slides
+    assert by_label["set"].body == by_label["rail"].body
+    assert len({by_label[label].body for label in by_label if label.startswith("moving/")}) == 1
+    assert [b.grounded for b in bodies] == [True, False]
+    (joint,) = joints
+    assert joint.kind == "Slider"
+    assert (joint.a, joint.b) == ("rail", "moving__sled")
+    assert joint.label == "moving/sled slides on rail"
+    assert joint.limits == (-20, 60)  # relative to the modeled position
+    assert joint.direction == pytest.approx((1, 0, 0))  # into the rail
+    # equal parts share a mesh; each is placed
+    assert by_label["moving/screw_0"].shape == by_label["moving/screw_1"].shape
+    assert by_label["set"].shape == by_label["moving/sled"].shape == "sled"
+    assert by_label["set"].placement is not None
+
+
+def test_placed_components_export_one_stl_per_shape(tmp_path: Path) -> None:
+    manifest = json.loads(
+        export_assembly(from_assembly(_two_sleds(), name="Sleds"), tmp_path, log=lambda _: None).read_text()
+    )
+    entries = {c["label"]: c for c in manifest["components"]}
+    assert manifest["version"] == 2
+    assert entries["set"]["stl"] == entries["moving/sled"]["stl"] == "sled"
+    assert entries["set"]["placement"][3] == pytest.approx(60)  # x of the translation
+    assert "center" not in entries["set"]
+    stls = sorted(p.stem for p in (tmp_path / "Sleds" / "stl").iterdir())
+    assert len(stls) == len({c["stl"] for c in manifest["components"]})
+
+
+@pytest.mark.skipif(not _has_freecad(), reason="FreeCAD not installed")
+def test_assembly_from_a_model_builds_and_solves(tmp_path: Path) -> None:
+    lines: list[str] = []
+    manifest = export_assembly(from_assembly(_two_sleds(), name="Sleds"), tmp_path, log=lambda _: None)
+    assert build_assembly(manifest, log=lines.append).is_file()
+    assert lines[0].startswith("solve() -> 0; 8 components"), lines

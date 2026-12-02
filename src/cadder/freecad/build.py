@@ -8,7 +8,8 @@ GUI or display needed::
 (``cadder freecad`` does both steps.) The manifest names the output file.
 
 Every component becomes an ``App::Part`` holding its STL mesh, with the part origin at the
-mesh's bounding-box center. A shape used several times (wheels, motors, ...) is one hidden
+mesh's bounding-box center (or, for a component with a ``placement``, at the mesh's own
+origin). A shape used several times (wheels, motors, ...) is one hidden
 master part outside the assembly, and the assembly holds an ``App::Link`` per use. The grounded
 body's root gets a Grounded joint; every component is Fixed to its body's root, except the
 second end of an explicit joint inside its own body; then the explicit joints (Slider,
@@ -36,16 +37,17 @@ import JointObject
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def _load_mesh(stl_dir, stl):
-    """The STL as a mesh, repaired where needed and centered on its bounding box."""
+def _load_mesh(stl_dir, stl, center=True):
+    """The STL as a mesh, repaired where needed and (``center``) centered on its bounding box."""
     mesh = Mesh.Mesh(os.path.join(stl_dir, f"{stl}.stl"))
     if mesh.hasNonManifolds() or mesh.hasNonUniformOrientedFacets():
         mesh.harmonizeNormals()
         mesh.removeNonManifolds()
     if mesh.hasSelfIntersections():  # overlapping fasteners; FreeCAD warns about it on load
         mesh.fixSelfIntersections()
-    center = mesh.BoundBox.Center
-    mesh.translate(-center.x, -center.y, -center.z)
+    if center:
+        middle = mesh.BoundBox.Center
+        mesh.translate(-middle.x, -middle.y, -middle.z)
     return mesh
 
 
@@ -53,7 +55,7 @@ def _make_part(doc, container, name, entry, stl_dir, label):
     """A part holding the mesh of ``entry``, with its display color and transparency."""
     part = doc.addObject("App::Part", name) if container is doc else container.newObject("App::Part", name)
     feature = part.newObject("Mesh::Feature", f"{name}_mesh")
-    feature.Mesh = _load_mesh(stl_dir, entry["stl"])
+    feature.Mesh = _load_mesh(stl_dir, entry["stl"], center="placement" not in entry)
     part.addProperty("App::PropertyIntegerList", "RGB", label, "Display color (RGB)")
     part.RGB = entry["color"]
     part.addProperty("App::PropertyInteger", "Transparency", label, "Transparency (%)")
@@ -62,7 +64,10 @@ def _make_part(doc, container, name, entry, stl_dir, label):
 
 
 def _placement_of(entry):
-    """World placement of a component: its bounding-box center and orientation."""
+    """World placement of a component: its own, or its bounding-box center and orientation."""
+    if "placement" in entry:
+        p = entry["placement"]
+        return App.Placement(App.Matrix(*p[0:4], *p[4:8], *p[8:12], 0, 0, 0, 1))
     rotation_matrix = entry["rotation"]
     matrix = App.Matrix(
         rotation_matrix[0], rotation_matrix[1], rotation_matrix[2], entry["center"][0],
@@ -82,6 +87,7 @@ def _joint_frame(origin, direction):
 def _make_joint(joint_group, kind, a, b, world, label, **props):
     """Joint of type ``kind`` between parts ``a`` and ``b`` with its frame at ``world``."""
     joint = joint_group.newObject("App::FeaturePython", label)
+    joint.Label = label  # the name is the label made an identifier
     JointObject.Joint(joint, JointObject.JointTypes.index(kind))
     joint.Detach1 = True
     joint.Detach2 = True
@@ -134,7 +140,7 @@ def main():
             part.LinkedObject = masters[entry["stl"]]
         else:
             part = _make_part(doc, asm, name, entry, stl_dir, label)
-        part.Label = name
+        part.Label = entry.get("label", name)
         part.Placement = _placement_of(entry)
         part.addProperty("App::PropertyString", "RigidBody", label, "Rigid body it moves with")
         part.RigidBody = entry["body"]

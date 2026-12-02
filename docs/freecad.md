@@ -2,11 +2,39 @@
 
 `cadder freecad [NAMES] [--export-only]` builds each of the project's FreeCAD assemblies
 (`Project.freecad_assemblies`) into `freecad/<name>.FCStd`, a FreeCAD 1.x Assembly whose parts
-can be dragged along their joints. The project only *defines* an assembly, in plain Python
-(`cadder.freecad.model`); cadder exports and builds it. Needs FreeCAD 1.x for the build
+can be dragged along their joints. The project derives an assembly from an assembly model, or
+defines one by hand in plain Python (`cadder.freecad.model`); cadder exports and builds it. Needs FreeCAD 1.x for the build
 (`freecadcmd`, found in `CADDER_FREECAD_BIN_DIR`); the export needs only PythonSCAD.
 
-## Defining an assembly
+## From an assembly model
+
+```python
+from cadder.freecad.from_model import from_assembly
+
+MACHINE_FC = from_assembly(
+    MACHINE,  # a cadder.assembly.Assembly
+    name="Machine",  # freecad/Machine.FCStd
+    label="My machine",
+    values={"position": 0.5},  # its parameters at the reference pose
+    transparency={"baseboard": 60},  # percent, by part name
+    metadata=metadata,  # () -> {...}, kept in the manifest
+)
+```
+
+- Every part of the model's tree is a component, named after its path (`gantry__beam`) and
+  labeled with it (`gantry/beam`), placed where the model puts it. Equal parts share one mesh.
+  Its color is the instance's, else the color most of the part's faces have, else its kind's.
+- The connections that move become joints of the same kind, about the target handle's axis, with
+  the limits relative to the modeled value: every `Revolute`, and every `Slider` **with limits**.
+  A slider without limits only sets a position (a shaft pushed into its supports): it is fixed.
+- The other connections hold parts together: those parts, with the grounded instances of each
+  (sub-)assembly, are the rigid bodies. The body that holds the top assembly's frame is grounded.
+- A model with problems (`AssemblyModel.problems()`) is not exported.
+
+A motion the assembly should have is a moving joint in the model, within its travel: the model
+and the FreeCAD assembly can't disagree.
+
+## Defining an assembly by hand
 
 ```python
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
@@ -39,7 +67,8 @@ MACHINE = FreeCadAssembly(
 
 ## Export and build
 
-1. **Export** (`cadder.freecad.export`): each component is exported to an STL. Components that
+1. **Export** (`cadder.freecad.export`): a component with a `placement` (from a model) shares the
+   STL of its `shape` (the part, in its own frame). Any other component is exported to an STL. Components that
    are the same shape in another place or orientation share one STL: only proper rotations that
    map the axes onto themselves are tried (a mirror image is a different shape). The shared file
    is named after `Component.shape`, or the first component's name without a side, position or
@@ -56,18 +85,21 @@ MACHINE = FreeCadAssembly(
 
 `--export-only` stops after step 1.
 
-## The manifest (version 1)
+## The manifest (version 2)
 
 ```
 {"version", "name", "label", "description", "output": "<out>/<name>.FCStd",
- "components": [{"name", "body", "color", "transparency", "stl", "center", "rotation"}],
+ "components": [{"name", "label", "body", "color", "transparency", "stl",
+                 "center", "rotation" | "placement"}],
  "bodies": [{"name", "root", "grounded"}],
  "joints": [{"kind", "a", "b", "origin", "direction", "label", "limits"}],
  "metadata": {...}}
 ```
 
-A component's `rotation` (a 3×3 integer matrix, row by row) about its bounding-box `center` takes
-the shared mesh to the component's place.
+A component's `placement` (12 numbers: the rows of a 3×4 rotation and translation) takes the
+shared mesh, in its own frame, to the component's place. Otherwise its `rotation` (a 3×3
+integer matrix, row by row) about its bounding-box `center` takes the shared mesh (centered on
+its bounding box) there.
 
 ## Limitations
 
