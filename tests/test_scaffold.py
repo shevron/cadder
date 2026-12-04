@@ -41,6 +41,10 @@ def test_init_writes_a_project_that_passes_its_own_tests(tmp_path: Path) -> None
     )
     assert tests.returncode == 0, tests.stdout + tests.stderr
     assert "cadder::" in tests.stdout, "cadder's generated tests did not run"
+    lint = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--no-cache", "."], cwd=project, capture_output=True, text=True
+    )
+    assert lint.returncode == 0, lint.stdout
 
 
 def test_init_without_a_checkout_uses_github(tmp_path: Path) -> None:

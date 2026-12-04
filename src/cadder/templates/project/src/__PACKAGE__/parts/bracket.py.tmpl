@@ -6,12 +6,11 @@ layers run along the bend).
 
 from typing import TYPE_CHECKING
 
-from pythonscad import cube, cylinder
-
 from cadder.geometry import FN_HOLE
 from cadder.handles import Handle, face_handle, handle
 from cadder.part import DisplacementLimit, FemSpec, Force, LoadCase, PrintedPart, Support
 from cadder.regions import Box
+from pythonscad import cube, cylinder
 
 from __PACKAGE__.materials import DEFAULT_MATERIAL, DEFAULT_PRINT
 from __PACKAGE__.params import BRACKET
