@@ -29,8 +29,9 @@ class WorkerError(RuntimeError):
 
 
 def source_folders(root: Path, source_dirs: tuple[str, ...]) -> list[Path]:
-    """The folders the project's geometry comes from: its source folders and cadder's own."""
-    return [*(root / name for name in source_dirs), Path(cadder.__file__).parent]
+    """The folders the project's geometry comes from: its source folders that exist (a project
+    may list one that only older revisions have) and cadder's own."""
+    return [*(root / name for name in source_dirs if (root / name).is_dir()), Path(cadder.__file__).parent]
 
 
 def sources_hash(folders: list[Path]) -> str:

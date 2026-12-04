@@ -158,3 +158,12 @@ def test_diff_between_revisions(tmp_path, monkeypatch):
     assert all(i["path"] for i in slide_diff["instances"])
     assert any("cover" in i["path"] and i["status"] == "modified" for i in changed), changed
     assert data["meshes"][changed[0]["meshB"]]
+
+
+def test_source_folders_skips_folders_that_only_older_revisions_have(tmp_path: Path) -> None:
+    from cadder.studio.worker import source_folders
+
+    (tmp_path / "src").mkdir()
+    folders = source_folders(tmp_path, ("src", "vendored/src"))
+    assert tmp_path / "src" in folders
+    assert tmp_path / "vendored" / "src" not in folders
