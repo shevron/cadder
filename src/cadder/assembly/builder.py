@@ -25,6 +25,7 @@ from cadder.assembly.model import (
 )
 from cadder.component import Component
 from cadder.handles import FLIP, Handle, compose, handle, invert, mate_placement, mirror_matrix, right_handed
+from cadder.hardware import HexNut
 from cadder.part import Part
 from cadder.types import Matrix
 
@@ -193,6 +194,17 @@ class AssemblyBuilder:
         added.connect(head, seat, joint)
         self._fastenings.append((added.name, threads, engage))
         return added
+
+    def press_nuts(self, traps: Sequence[HandleRef], name: str, size: float = 3) -> list[HandleRef]:
+        """Hex nuts M``size`` pressed into ``traps`` (``nut_trap`` handles: on the wall each nut
+        bears on, the one toward the screw's head), named ``name`` (``name_0``, ``name_1``... for
+        several). Returns the nuts' faces toward the heads: the ``thread`` to :meth:`fasten` into."""
+        faces = []
+        for i, trap in enumerate(traps):
+            nut = self.add(HexNut(size), name=f"{name}_{i}" if len(traps) > 1 else name)
+            nut.connect("bottom", trap)
+            faces.append(nut.handle("bottom"))
+        return faces
 
     def expose(self, name: str, ref: HandleRef) -> None:
         """Make an instance's handle the assembly's own handle ``name``."""

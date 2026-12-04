@@ -6,6 +6,7 @@ from pythonscad import cube, cylinder
 from cadder.handles import (
     Handle,
     face_handle,
+    face_handles,
     frame_axes,
     frame_handle,
     handle,
@@ -13,10 +14,11 @@ from cadder.handles import (
     mate_placement,
     mirror_matrix,
     shift_handle,
+    slide_depth,
 )
 from cadder.hardware import CountersunkScrew, HexNut, SocketHeadScrew, metric
 from cadder.part import Part
-from cadder.testing import bounding_box
+from cadder.testing import bounding_box, handle_problems
 
 IDENTITY = handle([0, 0, 0])
 
@@ -123,3 +125,25 @@ def test_mate_to_a_mirrored_frame():
     solid, seat = _mated(SocketHeadScrew(3, 10), "seat", target)
     assert seat.origin == pytest.approx((5, 0, 0))
     assert bounding_box(solid)[0][2] == pytest.approx(-10)
+
+
+def test_slide_depth_is_how_far_a_slider_takes_a_handle_in():
+    from demo.slide import RAIL
+
+    start = RAIL.handle("start").matrix  # the rail's start face, z toward -x
+    assert slide_depth(shift_handle(start, (30, 0, 0)), start) == pytest.approx(30)
+    assert slide_depth(shift_handle(start, (-5, 2, 0)), start) == pytest.approx(-5)
+
+
+def test_face_handles_mark_a_hole_pattern_on_a_face():
+    points = [(5, 5, 5), (15, 5, 5)]
+    plate = Part(
+        name="plate",
+        description="",
+        builder=lambda: cube([20, 10, 5]),
+        handles={"holes": face_handles(points, (0, 0, 1), "hole", 3)},
+    )
+    holes = plate.handles["holes"]
+    assert [h.origin for h in holes] == points
+    assert all(h.symmetric and h.kind == "hole" and h.size == 3 for h in holes)
+    assert handle_problems(plate) == []

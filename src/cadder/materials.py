@@ -8,6 +8,7 @@ table). :class:`MaterialLibrary` reads them; cadder ships no data of its own.
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Self
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,13 @@ class MaterialLibrary:
     profiles_dir: Path
     default_profile: str = "default"
     _cache: dict[str, object] = field(default_factory=dict, compare=False, repr=False)
+
+    @classmethod
+    def beside(cls, module_file: str | Path, default_profile: str = "default") -> Self:
+        """The library kept next to a module: ``materials.toml`` and ``profiles/`` in its folder
+        (``MaterialLibrary.beside(__file__)``)."""
+        folder = Path(module_file).resolve().parent
+        return cls(folder / "materials.toml", folder / "profiles", default_profile)
 
     def _materials(self) -> dict[str, dict[str, object]]:
         """The parsed materials file."""

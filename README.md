@@ -5,9 +5,33 @@ A framework for **software-driven CAD projects** written for
 plain Python, and cadder exports them (STL, renders, FreeCAD assemblies, 1:1 drawings), checks
 them (design rules, FEM) and compares revisions (a visual design diff).
 
-It is developed inside the [plotzker](https://github.com/shevron/plotzker) repository (a DIY
-pen plotter, its first user) as a uv workspace member, and will move to its own repository.
 cadder never imports a project; its tests use their own fixture project (`tests/fixture`).
+Projects using it: [plotzker](https://github.com/shevron/plotzker), a DIY pen plotter (its first).
+
+| File | Purpose |
+|---|---|
+| `README.md` (this file) | What cadder offers, the command line, starting a project, development |
+| [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | How code is written, in cadder and in the projects built on it |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | The working process: hand-over checklist, FEM checks, measuring, docs |
+| [`CLAUDE.md`](CLAUDE.md) | Instructions for AI agents working on cadder |
+| [`docs/`](docs) | Guides, RFCs and the [decision log](docs/decisions.md) |
+| [`claude/`](claude) | cadder's Claude Code plugin: the `fem-analyst` sub-agent and the `cadder-project` skill |
+
+## Starting a project
+
+```bash
+git clone git@github.com:shevron/cadder.git          # optional: to develop cadder alongside
+uvx --from git+https://github.com/shevron/cadder cadder init my-thing --cadder-path cadder
+cd my-thing && git init && make develop && make check test
+```
+
+`cadder init PATH [--name PACKAGE] [--cadder-path CHECKOUT]` writes a complete small project: the
+package with parameters, an example printed part with an FEM spec, an assembly, materials and a
+print profile, tests, a `Makefile`, `preview.py` (for the PythonSCAD app), a `README.md`, a
+`CLAUDE.md` and `CODING_STANDARDS.md` that point to cadder's, FEM notes, and
+`.claude/settings.json` enabling cadder's Claude Code plugin. With `--cadder-path` the project
+installs that checkout editable (a change there is picked up at once); without it, cadder comes
+from GitHub.
 
 ## A project
 
@@ -67,6 +91,7 @@ complete small example.
 | `cadder.layout` | Print plates: `printed_parts(model)` (an assembly's parts with `stl` set, counted), `pack(parts, bed, gap, height)` lays them out on as few beds as it finds (footprints from the print geometry, turned 90° where that packs better; `rectpack`; parts printed differently, `print_setup`, on plates of their own) into a `Layout` (plates, parts too big for the printer, `parts_list()`), `plate_mesh`, `stl_bytes` (binary STL, separate bodies), `plates_zip`, `write_plates` |
 | `cadder.testing` | Measurements on solids for a project's tests: volume, bounding box, shells, touching, connected groups, points inside (`contains`), a part's handles that break the convention or left its geometry (`handle_problems(part)`) |
 | `cadder.cli` | The command line, and `make_app` / `run` for a project's own entry point |
+| `cadder.scaffold` | `cadder init`: a new project from `templates/project` |
 
 ## Command line
 
@@ -86,12 +111,13 @@ complete small example.
 | `diff [A [B]]` | What changed between two git revisions (default `HEAD` → working tree) |
 | `freecad [NAMES] [--export-only]` | Build the project's FreeCAD assemblies into `freecad/<name>.FCStd` |
 | `all` | `check`, `stl`, the project's extra outputs (`Project.all_steps`), `render` |
+| `init PATH [--name] [--cadder-path]` | Start a new project (no project needed; see "Starting a project") |
 | `photo COMMAND` | Measure parts from photos: `target`, `info`, `convert`, `rectify`, `crop`, `edges`, `holes`, `point`, `overlay`, `table` (also `python -m cadder.photo`; needs the `photo` extra) |
 
 Guides: [FEM checks](docs/fem.md), [design diff](docs/diff.md), [photos](docs/photo.md),
 [FreeCAD assemblies](docs/freecad.md), [CPSK sketch format](docs/cpsk/spec-0.1.md) (draft),
 [CPSK FreeCAD addon](freecad-addon/CPSK/README.md); background:
-[parametric sketch formats](docs/sketch-formats.md), [CPSK RFC](docs/rfc/parametric-sketch-format.md); plan: [assemblies by connected handles and cadder studio](docs/rfc/studio.md).
+[decisions](docs/decisions.md), [parametric sketch formats](docs/sketch-formats.md), [CPSK RFC](docs/rfc/parametric-sketch-format.md); plan: [assemblies by connected handles and cadder studio](docs/rfc/studio.md).
 
 A project adds its own commands through `Project.commands`, and can offer its own entry point
 (`python -m mypackage`) with `cadder.cli.run(PROJECT)`.
@@ -102,15 +128,36 @@ Environment: `CADDER_FN` lowers the facet count (the FEM export uses 20);
 to FreeCAD's `bin` folder (`freecadcmd`, and the fallback `ccx`, `gmsh` and Python with VTK;
 default: `/Applications/FreeCAD.app/Contents/Resources/bin`); `PYTHONSCAD` to the PythonSCAD app.
 
+## Claude Code plugin
+
+This repository is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with one
+plugin, `cadder` (`claude/`): the **`cadder:fem-analyst`** sub-agent, an independent FEM check
+of a part (C6), and the **`cadder-project`** skill, a guide for agents working in any cadder
+project. A project enables it in its committed `.claude/settings.json` (`cadder init` writes it):
+
+```json
+{
+  "extraKnownMarketplaces": {"cadder": {"source": {"source": "github", "repo": "shevron/cadder"}}},
+  "enabledPlugins": {"cadder@cadder": true}
+}
+```
+
+Each user installs it once (`claude plugin install cadder@cadder --scope project`). The plugin
+stays generic: a project's own FEM modeling notes reach the agent through `Project.notes`
+(`cadder part NAME --json`). To develop the plugin, use your checkout as the marketplace, so
+edits load in place at the next session (or `/reload-plugins`): put
+`{"extraKnownMarketplaces": {"cadder": {"source": {"source": "directory", "path": "/absolute/path/to/cadder"}}}}`
+in the project's `.claude/settings.local.json`. `claude plugin validate .` checks it.
+
 ## Development
 
 ```bash
-uv sync --extra dev --extra diff --extra fem --extra photo --extra studio   # from the workspace root, or here
-uv run python -m pytest              # cadder's tests (tests/, on the fixture project)
-uv run mypy && uv run ruff check .   # strict types and lint; `plotzker` imports are banned (TID251)
-make test-cpsk-core                  # (workspace root) cpsk_core's tests on FreeCAD's Python 3.11
-make freecad-addon                   # (workspace root) link the CPSK addon into FreeCAD's Mod folder
-make studio                          # (workspace root) build the studio's page (needs Node.js)
+make develop                         # .venv on pyenv's Python 3.14, all extras, CalculiX
+make check test                      # strict types, lint, tests (on the fixture project)
+make test-cpsk-core                  # cpsk_core's tests on FreeCAD's Python 3.11
+make freecad-addon                   # link the CPSK addon into FreeCAD's Mod folder
+make studio                          # build the studio's page (needs Node.js)
+make studio-run                      # the studio on the fixture project
 cd studio-app && npm run dev         # the page with hot reload, its API proxied to a running `cadder studio`
 ```
 
@@ -118,11 +165,11 @@ The `diff` extra (numpy, manifold3d) is needed for the design diff, the `photo` 
 Pillow, pillow-heif) for `cadder photo`, the `studio` extra (FastAPI, uvicorn, watchfiles) for
 `cadder studio`. `planegcs` (the CPSK
 solver) has no macOS wheels; it builds from source with Eigen and Boost (`brew install eigen boost`). Conventions (code style,
-typing, testing) are those of the plotzker repository's
-[`CODING_STANDARDS.md`](../CODING_STANDARDS.md) for now; they move here with cadder.
+typing, testing) are in [`CODING_STANDARDS.md`](CODING_STANDARDS.md), the process in
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License
 
-Copyright © 2026 Shahar Evron and the plotzker project contributors.
+Copyright © 2026 Shahar Evron and the cadder contributors.
 [LGPL-3.0-or-later](LICENSES/LGPL-3.0-or-later.txt), for all of cadder: code, hardware models,
 documentation, the CPSK format and the FreeCAD addon. See [`LICENSE`](LICENSE).

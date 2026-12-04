@@ -30,10 +30,7 @@ from cadder.part import (
     Support,
 )
 from cadder.regions import Box, Cylinder, Placement
-from cadder.tools import tools_available
-
-needs_solvers = pytest.mark.skipif(not tools_available(), reason="gmsh and CalculiX not installed")
-
+from cadder.testing.plugin import needs_solvers
 
 L, W, H = 100.0, 10.0, 5.0
 

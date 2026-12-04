@@ -1,0 +1,23 @@
+"""`PROJECT`: the __PACKAGE__ project as cadder sees it (the CLI's entry point)."""
+
+from pathlib import Path
+
+from cadder.project import Project
+
+from __PACKAGE__.assemblies import ASSEMBLIES
+from __PACKAGE__.params import design_checks, key_numbers
+from __PACKAGE__.parts import PARTS
+
+ROOT = Path(__file__).resolve().parents[2]  #: the repository
+
+PROJECT = Project(
+    name="__PACKAGE__",
+    spec="__PACKAGE__.project:PROJECT",
+    root=ROOT,
+    parts=lambda: PARTS,
+    assemblies=lambda: ASSEMBLIES,
+    design_checks=design_checks,
+    report=key_numbers,
+    params_file="src/__PACKAGE__/params.py",
+    notes={"fem": "docs/fem.md"},  # the project's FEM modeling choices, for the FEM sub-agent
+)

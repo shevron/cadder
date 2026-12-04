@@ -96,9 +96,10 @@ PROJECT = Project(
     name="demo",
     spec="demo.project:PROJECT",
     root=HERE.parents[1],
-    parts=lambda: PARTS,
-    assemblies=lambda: ASSEMBLIES,
+    parts="demo.project:PARTS",
+    assemblies="demo.project:ASSEMBLIES",
     freecad_assemblies=lambda: {SLIDE.name: SLIDE},
     design_checks=_checks,
     report=lambda: "block: 20 × 10 × 10",
+    notes={"fem": "docs/fem.md"},
 )

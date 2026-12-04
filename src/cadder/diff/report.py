@@ -167,7 +167,9 @@ def write_report(
     """Write ``<out_dir>/<a>..<b>/index.html``; returns its path. Raises
     :class:`FileNotFoundError` if the report's page is not built (``make studio``)."""
     if not template.exists():
-        raise FileNotFoundError(f"the report's page is not built ({template}): run `make studio` (needs Node.js)")
+        raise FileNotFoundError(
+            f"the report's page is not built ({template}): run `make studio` in the cadder checkout (needs Node.js)"
+        )
     page = template.read_text()
     if _PLACEHOLDER not in page:
         raise ValueError(f"{template} has no place for the data ({_PLACEHOLDER})")

@@ -1,6 +1,6 @@
 // The app's state: what is shown (an assembly with its parameter values, or a part), the
 // selection, the server's data, and the settings. The view and selection live in the URL's hash
-// (#/assembly/machine/gantry/end_left?gantry_position=0.3, #/part/x-carriage); the settings in
+// (#/assembly/machine/frame/end_left?slide_position=0.3, #/part/bracket); the settings in
 // localStorage.
 
 import {

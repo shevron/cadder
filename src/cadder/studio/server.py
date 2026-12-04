@@ -220,7 +220,9 @@ def run(spec: str, root: Path, source_dirs: tuple[str, ...], port: int, open_bro
     import uvicorn
 
     if not (STATIC_DIR / "index.html").is_file():
-        raise SystemExit("cadder studio's front end isn't built: run `make studio` (needs Node.js)")
+        raise SystemExit(
+            "cadder studio's front end isn't built: run `make studio` in the cadder checkout (needs Node.js)"
+        )
     app = create_app(spec, root, source_dirs)
     url = f"http://127.0.0.1:{port}/"
     if open_browser:

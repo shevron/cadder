@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<sketch xmlns="https://github.com/shevron/plotzker/ns/cpsk" version="0.1" unit-length="mm" unit-angle="deg">
+<sketch xmlns="https://github.com/shevron/cadder/ns/cpsk" version="0.1" unit-length="mm" unit-angle="deg">
   <metadata>
     <title>Names FreeCAD reads as units</title>
     <author>cadder tests</author>
@@ -39,7 +39,7 @@
   </geometry>
 
   <constraints>
-    <freecad:inactive xmlns:freecad="https://github.com/shevron/plotzker/ns/cpsk-freecad">
+    <freecad:inactive xmlns:freecad="https://github.com/shevron/cadder/ns/cpsk-freecad">
       <distance of="base" value="99"/>
     </freecad:inactive>
   </constraints>

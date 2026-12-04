@@ -1,0 +1,65 @@
+"""Every vendor-part model of :mod:`cadder.hardware`, laid out for a visual check.
+
+Each part is placed at fixed coordinates: nothing connects. Not printable.
+"""
+
+from collections.abc import Sequence
+from functools import partial
+
+from cadder.assembly import Assembly, AssemblyBuilder
+from cadder.handles import handle
+from cadder.hardware.bearings import B608, B623, B625, LM6UU, LM8UU
+from cadder.hardware.belts import IDLER_SPEC, Gt2Belt, Gt2Idler, Gt2Pulley
+from cadder.hardware.electrical import C14Inlet, Xt60Female
+from cadder.hardware.fasteners import HexNut, SocketHeadScrew, Washer
+from cadder.hardware.linear_motion import Scs10uu, Shaft, Sk10
+from cadder.hardware.motors import Nema17, ServoFt90m
+from cadder.hardware.switches import EndstopBoard
+from cadder.hardware.vslot import VWHEEL_SPEC, VSlot, VWheel
+from cadder.part import Part
+
+GRID = 60  #: spacing of the first row
+
+
+def _define_gallery(asm: AssemblyBuilder, extra: Sequence[Part]) -> None:
+    """All vendor-part models laid out in rows, ``extra`` at the end of the first."""
+    first_row = [
+        (Sk10(), 0),
+        (Scs10uu(), 0),
+        (Nema17(), 0),
+        (Gt2Pulley(), 0),
+        (Gt2Idler(), IDLER_SPEC.width / 2),
+        (VWheel(), VWHEEL_SPEC.outer_dia / 2),
+        (ServoFt90m(), 0),
+        (EndstopBoard(), 0),
+        *((part, 0) for part in extra),
+    ]
+    for i, (part, z) in enumerate(first_row):
+        asm.place(part, at=handle([i * GRID, 0, z]))
+    profiles = [
+        (VSlot(80, (1, 2)), 0),  # 4020 upright
+        (VSlot(80, (1, 1)), 100),  # 2020
+        (VSlot(80, (2, 1)), 200),  # 2040 lying flat
+        (Shaft(80), 300),
+        (Gt2Belt(80), 340),
+    ]
+    for part, x in profiles:
+        asm.place(part, at=handle([x, 60, 0]))
+    for i, m in enumerate((2.5, 3, 4, 5)):
+        asm.place(SocketHeadScrew(m, 12), at=handle([i * 20, -60, 12]))
+        asm.place(HexNut(m), at=handle([i * 20, -45, 0]))
+        asm.place(Washer(m), at=handle([i * 20, -30, 0]))
+    for x, bearing in ((100, B608), (130, B625), (155, B623), (180, LM8UU), (205, LM6UU)):
+        asm.place(bearing, at=handle([x, -60, 0]))
+    asm.place(C14Inlet(), at=handle([0, -120, 0]))
+    asm.place(Xt60Female(), at=handle([60, -120, 0]))
+
+
+def hardware_gallery(extra: Sequence[Part] = (), name: str = "hardware_gallery") -> Assembly:
+    """An assembly of every vendor-part model, plus a project's own purchased parts
+    (``extra``, at the end of the first row), laid out in rows for a visual check."""
+    return Assembly(
+        name=name,
+        description="All vendor-part models laid out in rows for a visual check",
+        define=partial(_define_gallery, extra=tuple(extra)),
+    )

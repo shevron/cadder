@@ -1,4 +1,4 @@
-"""Minimal type stubs for the parts of the ``pythonscad`` module that plotzker uses."""
+"""Minimal type stubs for the parts of the ``pythonscad`` module that cadder and its projects use."""
 
 from collections.abc import Sequence
 from typing import Any, Literal, Self, overload

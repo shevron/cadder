@@ -44,6 +44,13 @@ studio = [
 [project.scripts]
 cadder = "cadder.cli:main"
 
+# the tests every project wants, generated from its registries (cadder.testing.plugin)
+[project.entry-points.pytest11]
+cadder = "cadder.testing.plugin"
+
+[tool.uv]
+python-preference = "only-system"  # use the pyenv interpreter (.python-version), no uv-managed download
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["freecad-addon/CPSK"]  # the FreeCAD addon's package, tested without FreeCAD

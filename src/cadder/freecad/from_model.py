@@ -180,7 +180,7 @@ def _joint(move: _Move, names: Mapping[str, str]) -> Joint:
 
 
 def _names(paths: list[str]) -> dict[str, str]:
-    """FreeCAD object names for paths: ``gantry/end_left/idler`` → ``gantry__end_left__idler``."""
+    """FreeCAD object names for paths: ``frame/end_left/idler`` → ``frame__end_left__idler``."""
     found: dict[str, str] = {}
     used: set[str] = set()
     for path in paths:

@@ -9,8 +9,10 @@ from cadder.hardware import (
     B608,
     LM8UU,
     Bearing,
+    C14Inlet,
     CountersunkScrew,
     EccentricSpacer,
+    EndstopBoard,
     Gt2Belt,
     Gt2Idler,
     Gt2Pulley,
@@ -28,10 +30,16 @@ from cadder.hardware import (
     VSlot,
     VWheel,
     Washer,
+    Xt60Female,
+    steps_per_mm,
 )
-from cadder.testing import handle_problems
+from cadder.testing import bounding_box, handle_problems
 
 PARTS: dict[str, Hardware] = {
+    "endstop_board": EndstopBoard(),
+    "endstop_board_pressed": EndstopBoard(pressed=True),
+    "c14_inlet": C14Inlet(),
+    "xt60_female": Xt60Female(),
     "shcs": SocketHeadScrew(3, 12),
     "countersunk_screw": CountersunkScrew(3, 10, 6),
     "hex_nut": HexNut(5),
@@ -101,3 +109,24 @@ def test_vslot_end_bores_are_the_units_centers():
     assert start == pytest.approx([0, 10, 10, 0, 10, 30])
     assert end == pytest.approx([100, 10, 10, 100, 10, 30])
     assert beam.handle("end_bores", 0).z == pytest.approx((1, 0, 0))
+
+
+def test_steps_per_mm_of_a_gt2_belt_drive():
+    assert steps_per_mm() == pytest.approx(80)  # 200 steps × 16 / (20 teeth × 2 mm)
+    assert steps_per_mm(200, 32, teeth=16) == pytest.approx(200)
+
+
+def test_endstop_plug_keepout_lies_behind_the_connector():
+    board = EndstopBoard()
+    spec = board.spec
+    low, high = bounding_box(board.keepout())
+    assert high[1] == pytest.approx(-(spec.pcb[0] + spec.connector_overhang))
+    assert low[1] == pytest.approx(spec.plug_keepout_v)
+    longer = EndstopBoard(dataclasses.replace(spec, plug_length=spec.plug_length + 5))
+    assert bounding_box(longer.keepout())[0][1] == pytest.approx(low[1] - 5)
+
+
+def test_pressed_endstop_lever_sits_closer_to_the_board():
+    rest, pressed = (bounding_box(EndstopBoard(pressed=p).solid())[1][1] for p in (False, True))
+    assert rest == pytest.approx(EndstopBoard().spec.rest_protrusion, abs=0.3)
+    assert pressed < rest

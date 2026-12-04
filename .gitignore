@@ -1,0 +1,18 @@
+.DS_Store
+.idea/
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+# cadder studio: the front end's packages and its build (make studio), RFC G12
+studio-app/node_modules/
+src/cadder/studio/static/
+# Output of the fixture project when it is run by hand
+tests/fixture/stl/
+tests/fixture/plates/
+tests/fixture/renders/
+tests/fixture/fem/results/

@@ -3,6 +3,11 @@
 Status: **agreed; done** (phases 1–8, 2026-12-02). Decisions are in §2; what is left is in
 §9.
 
+Written while cadder was developed inside the [plotzker](https://github.com/shevron/plotzker)
+repository. plotzker, a pen plotter and cadder's first project, is named where migrating it
+shaped the design; its gantry and carriage are the running examples. The decision is cadder's C4
+([`../decisions.md`](../decisions.md)).
+
 ## 1. Goal
 
 Two connected pieces of work in `cadder` (generic, tested on the fixture project; `plotzker` is
@@ -197,7 +202,7 @@ A part's geometry and handles are in one **model frame**, the one its author bui
 (the handles become left-handed, which mating supports), `mirror_of` set for the FEM.
 
 The geometry is the same, so FEM verdicts should stay valid. If their hashes change with the
-serialized spec, the parts are re-checked as for any spec change (README §7.6).
+serialized spec, the parts are re-checked as for any spec change ([CONTRIBUTING §FEM checks](../../CONTRIBUTING.md#fem-checks)).
 
 ### 4.4 Hardware is parts
 
@@ -641,7 +646,7 @@ grounded at their positions); the carriage connects to the beam through a refere
 - **Handles drifting from geometry**, now that they are declared next to it rather than carried
   by it: `handle_problems` on every registered part in the project's tests.
 - **FEM verdict hashes** may change with the serialized spec (`analysis` → `print_pose`): the
-  parts are re-checked (README §7.6); the geometry itself doesn't change.
+  parts are re-checked ([CONTRIBUTING §FEM checks](../../CONTRIBUTING.md#fem-checks)); the geometry itself doesn't change.
 - **Handle convention migration:** plotzker's existing handles have their own conventions, and
   ~50 `.align()` calls rely on them. Mitigated by `place()` and by migrating one assembly at a
   time with the renders compared (the diff tool shows any moved instance).

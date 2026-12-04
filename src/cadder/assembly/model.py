@@ -195,7 +195,7 @@ class Instance:
 class PlacedPart:
     """A part where it ended up in the assembly's frame."""
 
-    path: str  #: ``carriage/wheel_top_0``
+    path: str  #: ``slide/wheel_top_0``
     part: Part
     placement: Matrix
     color: str | None = None
@@ -224,7 +224,7 @@ class AssemblyModel:
         return found
 
     def instance(self, path: str) -> Instance:
-        """The instance at ``path`` (``carriage/wheel_top_0``)."""
+        """The instance at ``path`` (``slide/wheel_top_0``)."""
         head, _, rest = path.partition("/")
         found = next((i for i in self.instances if i.name == head), None)
         if found is None:

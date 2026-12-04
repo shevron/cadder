@@ -1,0 +1,18 @@
+"""This project's own tests.
+
+cadder's pytest plugin already runs the generic ones on every `pytest` without paths: every part
+is a sane printable solid, handles follow the convention, assemblies build, design rules pass,
+the STL export works (`pytest --cadder-skip` turns them off). Add tests here for what is specific
+to this design.
+"""
+
+from cadder.testing import contains
+
+from __PACKAGE__.params import BRACKET
+from __PACKAGE__.parts import bracket
+
+
+def test_the_screw_hole_goes_through_the_foot():
+    x, y = BRACKET.foot_length - BRACKET.screw_edge, BRACKET.width / 2
+    points = [(x, y, z) for z in (0.5, BRACKET.thickness / 2, BRACKET.thickness - 0.5)]
+    assert not any(contains(bracket.bracket_installed(), points))

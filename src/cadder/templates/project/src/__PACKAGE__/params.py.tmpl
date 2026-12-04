@@ -1,0 +1,55 @@
+"""Shared parameters, derived values and design rules of __PACKAGE__ (all dimensions in mm)."""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from cadder.hardware import metric
+from cadder.printing import Tolerances
+
+#: Print tolerances: cadder's defaults; replace values with ones measured on your prints.
+TOL = Tolerances()
+
+
+@dataclass(frozen=True)
+class Bracket:
+    """An L bracket: a foot screwed to a base plate and an upright wall."""
+
+    width: float = 30
+    foot_length: float = 40
+    wall_height: float = 35
+    thickness: float = 5
+    screw_size: int = 4  #: M4 through the foot
+    screw_edge: float = 10  #: screw center from the foot's free end
+
+    @property
+    def screw_hole_dia(self) -> float:
+        """Clearance hole for the foot screw."""
+        return TOL.bolt_hole_dia(self.screw_size)
+
+
+@dataclass(frozen=True)
+class BasePlate:
+    """The plate the bracket sits on (bought cut to size)."""
+
+    length: float = 80
+    width: float = 50
+    thickness: float = 3
+
+
+BRACKET = Bracket()
+BASE_PLATE = BasePlate()
+
+
+def design_checks() -> Iterator[tuple[bool, str]]:
+    """The design rules: ``(ok, message)`` pairs, run by ``cadder check`` and every export."""
+    yield BRACKET.thickness >= TOL.min_wall, "Bracket thinner than the minimum wall"
+    yield (
+        BRACKET.screw_edge >= metric(BRACKET.screw_size).head_dia / 2 + 1,
+        "Foot screw head runs off the foot's end",
+    )
+    yield BRACKET.foot_length <= BASE_PLATE.length, "Bracket foot longer than the base plate"
+
+
+def key_numbers() -> str:
+    """The numbers printed by ``cadder check``."""
+    return f"bracket: {BRACKET.width} wide, {BRACKET.wall_height} tall, {BRACKET.thickness} thick"

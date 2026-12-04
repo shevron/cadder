@@ -1,6 +1,6 @@
 """Visual design diff between two revisions (``cadder diff``).
 
-Phase 1 (T3.20): build every printable part at two git revisions (or the working tree), compare
+Build every printable part at two git revisions (or the working tree), compare
 the meshes and report which parts were added, removed or changed. The modules:
 
 - :mod:`~cadder.diff.stlio`: read an STL and measure it (volume, bounding box, hashes).

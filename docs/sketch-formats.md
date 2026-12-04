@@ -1,11 +1,12 @@
-# Parametric 2D sketch formats (research for D23; outcome: D24)
+# Parametric 2D sketch formats (research for C2; outcome: C3)
 
-**Outcome (D24):** stay with SVG; designers export solved sketches from their CAD tool. The
+**Outcome (C3, [`decisions.md`](decisions.md)):** stay with SVG; designers export solved sketches from their CAD tool. The
 Python constraint-sketch trial (bottom) was rejected and its code removed. Future option:
 automate FreeCAD export (option E/F below).
 
-This research was done for the plotzker pen plotter, cadder's first project; D-numbers are its
-decisions (plotzker `STATUS.md`). What cadder offers today is `cadder.geometry.load_sketch`
+This research was done for the [plotzker](https://github.com/shevron/plotzker) pen plotter,
+cadder's first project, whose decisions D23 and D24 became cadder's C2 and C3; other D-numbers
+and plotter names below are plotzker's. What cadder offers today is `cadder.geometry.load_sketch`
 (SVG profiles).
 
 Question: SVG sketches (D23) give us a drawn profile but no parametric intent. Is there a

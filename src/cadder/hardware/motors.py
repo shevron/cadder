@@ -18,16 +18,16 @@ class Nema17Spec:
     """NEMA17 stepper dimensions."""
 
     width: float = 42.3
-    length: float = 39.2  #: body length, typical motor on hand (measured)
-    length_short: float = 33.5  #: shorter motors on hand (measured)
+    length: float = 39.2  #: body length, a typical 40 mm motor (measured)
+    length_short: float = 33.5  #: a common short motor (measured)
     length_max: float = 48  #: clearance envelope: longest common NEMA17. DESIGN
     hole_pitch: float = 31  #: M3 holes, square pattern
-    hole_depth: float = 5  #: M3 thread depth (measured on the plotter's motors, 2026-12-02)
+    hole_depth: float = 5  #: M3 thread depth (measured, 2026-12-02)
     boss_dia: float = 22  #: pilot boss
     boss_height: float = 2
     shaft_dia: float = 5
     shaft_length: float = 22.6  #: from the face, 39.2 mm motor (measured)
-    #: Shortest shaft of the supported motors (the 33.5 mm body); belt lines must work with it.
+    #: Shaft of the short motor (the 33.5 mm body): a design that takes both must work with it.
     shaft_length_min: float = 19
     shaft_flat: float = 0.5  #: D-cut depth. ASSUMED
     chamfer: float = 4  #: corner chamfer (visual)
@@ -36,7 +36,7 @@ class Nema17Spec:
 
 @dataclass(frozen=True)
 class ServoSpec:
-    """FeeTech FT90M micro servo (metal gears, digital; T3.6)."""
+    """FeeTech FT90M micro servo (metal gears, digital)."""
 
     #: L × W × H below the gear boss: 25.5 overall (measured, excludes the spline) minus
     #: the 3.8 boss.
@@ -50,7 +50,7 @@ class ServoSpec:
     top_height: float = 3.8  #: gear boss above the body (measured)
     #: spline above the gear boss; not measured, it ends inside the fitted horn. ASSUMED
     shaft_height: float = 3.0
-    mass_g: float = 13.5  #: vendor figure, confirmed by the user
+    mass_g: float = 13.5  #: vendor figure, confirmed by weighing
     #: Single-sided horn (supplied with the servo, measured): shaft center to tip, and
     #: 4 holes along the arm; the last is ``horn_last_hole`` from the tip.
     horn_length: float = 17.0

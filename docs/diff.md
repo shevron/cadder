@@ -34,8 +34,8 @@ files and any FEM verdict notes.
 Written to `build/diff/reports/<a>..<b>/index.html`: one self-contained file with the meshes
 embedded. It opens from disk, works offline and can be sent as is. It needs a current browser
 (WebGL2). It is cadder studio's Changes tab on its own: the page is built with the studio's
-front end (`make studio`, Node.js; `cadder/studio-app/report.html` →
-`cadder/studio/static/report.html`) and `cadder diff` fills in the data. Without that build,
+front end (`make studio`, Node.js; `studio-app/report.html` →
+`src/cadder/studio/static/report.html`) and `cadder diff` fills in the data. Without that build,
 `cadder diff` prints the text and says the report is skipped.
 
 - **Left:** changed parts and assemblies with a status badge. "Show unchanged" lists the rest.
@@ -63,7 +63,7 @@ front end (`make studio`, Node.js; `cadder/studio-app/report.html` →
 - Assembly instances are matched **by node path** when both revisions have assembly models
   (`Assembly.model()`): the same path with the same shape is unchanged, its shape shifted (or
   turned) is moved, anything else is modified; a path in one revision only is added or removed.
-  Instances are named by path and part (`gantry/end_right/loom_anchor (loom_anchor)`).
+  Instances are named by path and part (`frame/end_right/bracket (bracket)`).
 - Older revisions (flat lists of solids, no names) are matched **by geometry**: identical shape
   at the same place is unchanged; the same shape elsewhere is moved; a close one of similar
   size is modified. Instances are named after the part with the same volume, else they show as

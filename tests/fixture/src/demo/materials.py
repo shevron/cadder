@@ -5,5 +5,5 @@ from pathlib import Path
 from cadder.materials import MaterialLibrary
 
 HERE = Path(__file__).parent
-LIBRARY = MaterialLibrary(HERE / "materials.toml", HERE / "profiles")
+LIBRARY = MaterialLibrary.beside(__file__)
 PROFILE = LIBRARY.profile()

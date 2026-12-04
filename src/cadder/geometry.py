@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 
 from pythonscad import circle, cube, linear_extrude, osimport, square
 
+from cadder.types import Axis, Vec3
+
 if TYPE_CHECKING:
     from pythonscad import Solid
 
@@ -123,6 +125,35 @@ def teardrop_x(dia: float, length: float) -> Solid:
 def teardrop_y(dia: float, length: float) -> Solid:
     """Teardrop hole along the Y axis (point up, +Z), centered on the origin."""
     return linear_extrude(teardrop(dia), height=length, center=True).rotate([90, 0, 0])
+
+
+#: How each axis's hole is turned from the extrusion's +z: the rotation, where the profile's own
+#: x and y axes end up, and whether the extrusion then runs toward the axis's negative end
+_HOLE_AXES: dict[Axis, tuple[tuple[float, float, float], Vec3, Vec3, bool]] = {
+    "x": ((0, 90, 0), (0, 0, -1), (0, 1, 0), False),
+    "y": ((90, 0, 0), (1, 0, 0), (0, 0, 1), True),
+    "z": ((0, 0, 0), (1, 0, 0), (0, 1, 0), False),
+}
+
+
+def teardrop_between(dia: float, axis: Axis, start: float, end: float, point: Sequence[float], tip: Vec3) -> Solid:
+    """Teardrop hole along ``axis`` from ``start`` to ``end`` through ``point`` (its ``axis``
+    coordinate is ignored), its 45° tip toward ``tip`` (a unit vector across the axis: up in
+    the print)."""
+    rotation, profile_x, profile_y, backward = _HOLE_AXES[axis]
+    tip_angle = {
+        tuple(profile_x): 0,
+        tuple(profile_y): 90,
+        tuple(-c for c in profile_x): 180,
+        tuple(-c for c in profile_y): -90,
+    }.get(tuple(float(c) for c in tip))
+    if tip_angle is None:
+        raise ValueError(f"tip {tuple(tip)} is not a unit vector across the {axis} axis")
+    profile = teardrop(dia) if tip_angle == 90 else teardrop(dia).rotate([0, 0, tip_angle - 90])
+    low, high = sorted((start, end))
+    corner = [(high if backward else low) if axis == name else point[i] for i, name in enumerate("xyz")]
+    hole = linear_extrude(profile, height=high - low)
+    return (hole if axis == "z" else hole.rotate(list(rotation))).translate(corner)
 
 
 def lever_couple(arm: Sequence[float], force: Sequence[float]) -> tuple[float, float, float]:

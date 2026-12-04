@@ -16,6 +16,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder diff [A [B]]          # parts changed between git revisions
     cadder all                   # check, stl, the project's extra outputs, render
     cadder photo COMMAND         # measure parts from photos (docs/photo.md; the photo extra)
+    cadder init PATH             # start a new project (needs no project)
 
 A project adds its own commands (``Project.commands``). The CLI is a Typer app.
 """
@@ -239,7 +240,7 @@ def _part_command(
     elif list_all or not name:
         typer.echo(report.list_parts(parts))
     else:
-        typer.echo(report.part_json(name, parts) if as_json else report.part_text(name, parts))
+        typer.echo(report.part_json(name, parts, project.notes) if as_json else report.part_text(name, parts))
 
 
 def _fem_command(
@@ -448,6 +449,11 @@ def run(project: Project, args: list[str] | None = None, prog_name: str = "cadde
 def main() -> None:
     """Entry point of ``cadder`` / ``python -m cadder``: ``[--project SPEC] COMMAND ...``."""
     args = sys.argv[1:]
+    if args[:1] == ["init"]:
+        from cadder.scaffold import run_init
+
+        run_init(args[1:])
+        return
     spec = None
     if args[:1] == ["--project"] and len(args) > 1:
         spec, args = args[1], args[2:]

@@ -46,7 +46,7 @@ A document is a UTF-8 encoded XML 1.0 document. Its root element is `sketch`, in
 namespace:
 
 ```
-https://github.com/shevron/plotzker/ns/cpsk
+https://github.com/shevron/cadder/ns/cpsk
 ```
 
 (TBD: final namespace URI, once cadder moves to its own repository. The URI identifies the
@@ -68,7 +68,7 @@ Skeleton:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<sketch xmlns="https://github.com/shevron/plotzker/ns/cpsk" version="0.1"
+<sketch xmlns="https://github.com/shevron/cadder/ns/cpsk" version="0.1"
         unit-length="mm" unit-angle="deg">
   <metadata>...</metadata>
   <variables>...</variables>
@@ -580,7 +580,7 @@ Choices this draft makes where the RFC is open or differs from it. Each needs co
 | A10 | Shared end points | Each line or arc owns its end points; connections are `coincident` constraints (as FreeCAD). | Shared `point` elements referenced by lines. |
 | A11 | Foreign namespaces (RFC §6.3 TBD) | Extensions, not unknown content (§11.3). The FreeCAD addon uses one for deactivated constraints (`<freecad:inactive>`). | |
 | A12 | Constraint coverage | The FreeCAD subset in §9.3. Perpendicular between a line and a circle or arc (edge to edge, and arc and line end points) was added on 2026-11-23. Distances between circles and lines, other perpendicular forms (via a point, end point to edge, between curves) and arc length are left for later; the FreeCAD addon refuses to export them and lists them. | Include them in 0.1. |
-| A13 | Namespace URI | Placeholder under the plotzker repository. | A URI under a domain owned by the project. |
+| A13 | Namespace URI | **Decided (2026-12-04).** Under the cadder repository (`https://github.com/shevron/cadder/ns/…`), where the format lives; it was a placeholder under the plotzker repository before cadder moved out. | A URI under a domain owned by the project. |
 | A14 | `^` precedence and associativity (§10.2) | **Decided (2026-11-23).** Mathematical convention: `^` binds tighter than unary minus (`-2^2` = −4) and is right-associative (`2^3^2` = 512), as in Python. FreeCAD differs (4 and 64), so the plugin adds parentheses when translating. | FreeCAD's convention, so formulas translate unchanged. |
 | A15 | Identifiers that FreeCAD reads as units or constants (`t`, `h`, `s`, `g`, `l`, `e`, `N`, …), found in plugin phase 3 | Allowed. The FreeCAD addon renames them on import (`t` → `t_`) and restores them on export (plan D9). | Reserve FreeCAD's unit names too (§3.2), so documents import unchanged; this would forbid common names such as `t` and `h`. |
 | A16 | Canonical arc angles (§11.4), found in plugin phase 3 | Not specified: any `start-angle` and `end-angle` with the same sweep describe the same arc. The FreeCAD addon writes the start in [−180°, 180°) and the end at start + sweep, so files survive FreeCAD's [0°, 360°) normalization. | Make that range the canonical form in §11.4. |

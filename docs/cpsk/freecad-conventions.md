@@ -90,6 +90,6 @@ Later phases found more FreeCAD behaviour (details in the
   raising an error.
 
 The cases (39 from phase 0 and 4 for perpendicular added later) are kept as plain data in
-[`cadder/tests/cpsk_freecad/cases.py`](../../tests/cpsk_freecad/cases.py), the corpus for the
+[`tests/cpsk_freecad/cases.py`](../../tests/cpsk_freecad/cases.py), the corpus for the
 plugin's tests (phase 2). The probe scripts (FreeCAD and CPSK runners, expression probes) were
 throwaway; phase 2 turns them into tests.

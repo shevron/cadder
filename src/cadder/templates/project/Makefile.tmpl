@@ -1,0 +1,57 @@
+# Common development commands. Setup: README.
+
+.DEFAULT_GOAL := help
+.PHONY: help develop clean check typecheck format lint test stl render render-inspect plates fem fem-status diff studio-run
+
+UV_RUN := uv run --extra dev --extra diff --extra fem --extra studio
+
+help:  ## List the available commands
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
+
+develop:  ## Set up the development environment (.venv, all dependencies, CalculiX for the FEM checks)
+	uv sync --extra dev --extra diff --extra fem --extra studio
+	$(UV_RUN) cadder fem-setup
+
+clean:  ## Remove generated files and caches; keeps .venv
+	rm -rf stl plates renders fem/results freecad build dist .pytest_cache .ruff_cache .mypy_cache
+
+check: typecheck  ## Static checks (ruff lint + formatting, mypy)
+	$(UV_RUN) ruff check .
+	$(UV_RUN) ruff format --check .
+
+typecheck:  ## Type checks (mypy)
+	$(UV_RUN) mypy
+
+format:  ## Re-format the code
+	$(UV_RUN) ruff format .
+
+lint:  ## Ruff lint with automatic fixes
+	$(UV_RUN) ruff check --fix .
+
+test:  ## Tests (pytest)
+	$(UV_RUN) python -m pytest
+
+stl:  ## STLs of all printable parts into stl/
+	$(UV_RUN) cadder stl
+
+render:  ## PNG renders into renders/ (needs the PythonSCAD app)
+	$(UV_RUN) cadder render
+
+render-inspect:  ## Every view into renders/inspect/; NAMES="bracket" limits it
+	$(UV_RUN) cadder render --inspect $(NAMES)
+
+ASSEMBLIES ?= stand
+plates:  ## Printed parts laid out on print beds into plates/<assembly>/
+	for name in $(ASSEMBLIES); do $(UV_RUN) cadder plates $$name || exit 1; done
+
+fem:  ## FEM check of parts; NAMES="bracket"
+	$(UV_RUN) cadder fem $(NAMES)
+
+fem-status:  ## FEM state of every part; stale verdicts flagged
+	$(UV_RUN) cadder fem-status
+
+diff:  ## What changed between revisions: REV_A=HEAD REV_B=WORKTREE (defaults)
+	$(UV_RUN) cadder diff $(REV_A) $(REV_B)
+
+studio-run:  ## Start cadder studio (build its page once with `make studio` in the cadder checkout)
+	$(UV_RUN) cadder studio

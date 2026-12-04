@@ -5,7 +5,7 @@
 | **Status** | Draft |
 | **Format version** | 0.1 |
 | **Created** | 2026-11-23 |
-| **Related** | [`../sketch-formats.md`](../sketch-formats.md) (prior research, plotzker D23/D24) |
+| **Related** | [`../sketch-formats.md`](../sketch-formats.md) (prior research; decisions C2/C3) |
 | **Specification** | [`../cpsk/spec-0.1.md`](../cpsk/spec-0.1.md) (draft) |
 | **Implementation** | Reader: `cadder.cpsk`. FreeCAD plugin: [plan](../cpsk/freecad-plugin-plan.md), [addon](../../freecad-addon/CPSK/README.md) |
 
@@ -63,7 +63,7 @@ No open, documented format for parametric 2D sketches is known to meet the requi
 
 ### 2.1 Relation to earlier decisions
 
-plotzker decision D24 kept plain SVG after rejecting two alternatives (see
+Decision C3 (plotzker's D24 at the time) kept plain SVG after rejecting two alternatives (see
 [`../sketch-formats.md`](../sketch-formats.md)):
 
 - **Option B** (sketches written in a Python DSL on a solver): rejected because it gives no

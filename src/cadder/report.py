@@ -26,9 +26,13 @@ def export_part_stl(name: str, dest: Path, parts: Mapping[str, Part]) -> None:
     export(_get(name, parts).analysis_geometry(), str(dest))
 
 
-def part_json(name: str, parts: Mapping[str, Part]) -> str:
-    """Everything the FEM sub-agent needs about a part, as JSON."""
-    return json.dumps(_get(name, parts).to_dict(), indent=2)
+def part_json(name: str, parts: Mapping[str, Part], notes: Mapping[str, str] | None = None) -> str:
+    """Everything the FEM sub-agent needs about a part, as JSON; ``notes`` are the project's
+    notes by topic (paths), added as ``"notes"`` when given."""
+    data = _get(name, parts).to_dict()
+    if notes:
+        data["notes"] = dict(notes)
+    return json.dumps(data, indent=2)
 
 
 def part_text(name: str, parts: Mapping[str, Part]) -> str:

@@ -1,0 +1,23 @@
+"""The printable and purchased parts, by name (the STL file name)."""
+
+from pythonscad import cube
+
+from cadder.handles import Handle, face_handle
+from cadder.part import Part, PurchasedPart
+
+from __PACKAGE__.params import BASE_PLATE
+from __PACKAGE__.parts import bracket
+
+#: The base plate: bought cut to size, so it has no STL
+BASE = PurchasedPart(
+    name="base_plate",
+    description="Base plate",
+    builder=lambda: cube([BASE_PLATE.length, BASE_PLATE.width, BASE_PLATE.thickness]),
+    handles={
+        "top": Handle(
+            face_handle([BASE_PLATE.length / 2, BASE_PLATE.width / 2, BASE_PLATE.thickness], (0, 0, 1)), "face"
+        )
+    },
+)
+
+PARTS: dict[str, Part] = {part.name: part for part in (bracket.PART, BASE)}

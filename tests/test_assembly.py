@@ -411,3 +411,26 @@ def test_fasten_needs_a_screw():
 
     with pytest.raises(TypeError, match="needs `seat`"):
         _assembly(define).model()
+
+
+def test_press_nuts_seats_a_nut_in_each_trap_and_returns_their_threads():
+    def define(asm: AssemblyBuilder) -> None:
+        plate = asm.ground(FASTEN_PLATE)
+        threads = asm.press_nuts(plate.handles("bottom"), "nut")
+        (single,) = asm.press_nuts((plate.handle("top", 1),), "top_nut")
+        assert [ref.instance for ref in (*threads, single)] == ["nut_0", "nut_1", "top_nut"]
+        asm.fasten(SocketHeadScrew(3, 5 + metric(3).nut_height), plate.handle("top", 0), thread=threads[0])
+
+    model = _assembly(define).model()
+    assert model.problems() == []
+    assert dict(model.bom())[HexNut(3)] == 3
+
+
+def test_hardware_gallery_builds_with_a_projects_own_parts():
+    from demo.project import TAG
+
+    from cadder.hardware.gallery import hardware_gallery
+
+    model = hardware_gallery(extra=[TAG]).model()
+    assert model.problems() == []
+    assert TAG in {placed.part for placed in model.walk()}

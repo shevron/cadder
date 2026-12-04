@@ -1,0 +1,144 @@
+"""The tests :mod:`cadder.testing.plugin` runs on a project: its parts are sane printable solids
+that fit the bed, their handles and FEM specs agree with their geometry, its assemblies build,
+its design rules pass and its code follows the rules no linter checks.
+
+Each test names what it runs on by its parameter (``part``, ``assembly``, ``check``, ``region``);
+:func:`pytest_generate_tests` fills them in from the project's registries.
+"""
+
+import json
+import math
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from pythonscad import union
+
+from cadder.assembly import Assembly, AssemblyCheck
+from cadder.layout import pack
+from cadder.part import MaterialPart, Part
+from cadder.project import Project
+from cadder.regions import Region
+from cadder.render import export_stls
+from cadder.testing import bounding_box, flatten, handle_problems, shell_count, volume
+from cadder.testing.code_rules import shadowing_offenders
+from cadder.testing.plugin import PROJECT_KEY
+
+
+def _regions(part: MaterialPart) -> Iterator[tuple[str, Region]]:
+    """Every region of a part's FEM spec, labeled for test ids."""
+    spec = part.fem
+    if spec is None:
+        return
+    for case in spec.load_cases:
+        yield from ((f"{case.name}/load", load.region) for load in case.loads if hasattr(load, "region"))
+    yield from ((f"support/{s.name}", s.region) for s in spec.supports)
+    yield from ((f"limit/{limit.name}", limit.region) for limit in spec.displacement_limits)
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Parametrize each test over the project's parts, assemblies, assembly checks or FEM regions."""
+    project = metafunc.config.stash[PROJECT_KEY]
+    parts = project.parts()
+    function = metafunc.function.__name__
+    if "region" in metafunc.fixturenames:
+        params = [
+            pytest.param(part, region, id=f"{name}-{label}")
+            for name, part in project.material_parts().items()
+            for label, region in _regions(part)
+        ]
+        metafunc.parametrize(("part", "region"), params)
+    elif "part" in metafunc.fixturenames:
+        if "handles" in function:
+            names = [n for n, p in parts.items() if p.handles]
+        elif "material" in function:
+            names = list(project.material_parts())
+        else:
+            names = [n for n, p in parts.items() if p.stl]
+        metafunc.parametrize("part", [parts[n] for n in names], ids=names)
+    if "assembly" in metafunc.fixturenames:
+        assemblies = project.assemblies()
+        metafunc.parametrize("assembly", list(assemblies.values()), ids=list(assemblies))
+    if "check" in metafunc.fixturenames:
+        checks = project.assembly_checks()
+        metafunc.parametrize("check", list(checks.values()), ids=list(checks))
+
+
+def test_part_is_printable(part: Part) -> None:
+    """One piece with no enclosed voids, resting on the print bed, with real volume."""
+    solid = part.print_solid()
+    low, high = bounding_box(solid)
+    assert shell_count(solid) == 1, "loose pieces or enclosed voids"
+    assert low[2] == pytest.approx(0, abs=1e-6), "print face must lie on z = 0"
+    assert 0 < volume(solid) <= math.prod(h - lo for lo, h in zip(low, high, strict=True)) + 1e-6
+
+
+def test_part_fits_the_bed(part: Part, cadder_project: Project) -> None:
+    """The printer can print it: ``cadder plates`` finds it a place on the bed."""
+    layout = pack([(part, 1)], cadder_project.print_bed_mm, height=cadder_project.print_height_mm)
+    assert layout.too_big == ()
+
+
+def test_stl_export_writes_every_part(cadder_project: Project, tmp_path: Path) -> None:
+    written = export_stls(cadder_project, out_dir=tmp_path, log=lambda _: None)
+    expected = [f"{name}.stl" for name, part in cadder_project.parts().items() if part.stl]
+    assert sorted(path.name for path in written) == sorted(expected)
+    assert all(path.stat().st_size > 0 for path in written)
+
+
+def test_part_handles_sit_on_its_faces(part: Part) -> None:
+    """Handles declared on a part follow cadder's convention and sit on its geometry."""
+    assert handle_problems(part) == []
+
+
+def test_material_part_is_registered_and_serializes(part: MaterialPart, cadder_project: Project) -> None:
+    """Registered under its own name; its data is JSON; its FEM status is the one its fields give."""
+    parts = cadder_project.parts()
+    assert parts[part.name] is part
+    data = json.loads(json.dumps(part.to_dict()))
+    if not part.structural:
+        assert data["fem_status"] == "not structural"
+    elif part.mirror_of:
+        mirrored = parts[part.mirror_of]
+        assert isinstance(mirrored, MaterialPart) and mirrored.fem is not None, "mirror of a part with no FEM spec"
+        assert data["fem_status"] == f"mirror of {part.mirror_of}"
+    else:
+        assert data["fem_status"] == "specified", "a structural part needs an FEM spec"
+        assert data["fem"]["load_cases"] and data["fem"]["supports"]
+
+
+def test_fem_region_touches_the_part(part: MaterialPart, region: Region) -> None:
+    """Every load, support and displacement-limit region reaches the part's material."""
+    assert volume(part.analysis_geometry() & region.solid()) > 1e-6
+
+
+def test_assembly_check_members_and_criteria_exist(check: AssemblyCheck, cadder_project: Project) -> None:
+    """The parts an assembly check sums are registered, with the criteria it names."""
+    parts = cadder_project.parts()
+    for member in check.members:
+        assert member in parts, member
+    for limit in check.limits:
+        for term in limit.terms:
+            if term.part is None:
+                continue
+            part = parts[term.part]
+            assert isinstance(part, MaterialPart), term.part
+            base = parts[part.mirror_of or term.part]
+            assert isinstance(base, MaterialPart) and base.fem is not None, f"{base.name} has no FEM spec"
+            assert term.criterion in {lim.name for lim in base.fem.displacement_limits}, term.criterion
+
+
+def test_assembly_builds(assembly: Assembly) -> None:
+    assert volume(union(*flatten(assembly.solids()))) > 0
+
+
+def test_design_checks_pass(cadder_project: Project) -> None:
+    """The design rules hold, and the assemblies' checks find nothing (``cadder check``)."""
+    rules = cadder_project.design_checks() if cadder_project.design_checks is not None else []
+    failures = [message for passed, message in rules if not passed]
+    assert [*failures, *cadder_project.assembly_problems()] == []
+
+
+def test_no_local_name_shadows_a_module_level_name(cadder_project: Project) -> None:
+    """In the project's sources and tests (CODING_STANDARDS.md §2)."""
+    assert shadowing_offenders(cadder_project.root, [*cadder_project.source_dirs, "tests"]) == []

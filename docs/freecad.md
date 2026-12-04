@@ -16,13 +16,13 @@ MACHINE_FC = from_assembly(
     name="Machine",  # freecad/Machine.FCStd
     label="My machine",
     values={"position": 0.5},  # its parameters at the reference pose
-    transparency={"baseboard": 60},  # percent, by part name
+    transparency={"base_plate": 60},  # percent, by part name
     metadata=metadata,  # () -> {...}, kept in the manifest
 )
 ```
 
-- Every part of the model's tree is a component, named after its path (`gantry__beam`) and
-  labeled with it (`gantry/beam`), placed where the model puts it. Equal parts share one mesh.
+- Every part of the model's tree is a component, named after its path (`frame__beam`) and
+  labeled with it (`frame/beam`), placed where the model puts it. Equal parts share one mesh.
   Its color is the instance's, else the color most of the part's faces have, else its kind's.
 - The connections that move become joints of the same kind, about the target handle's axis, with
   the limits relative to the modeled value: every `Revolute`, and every `Slider` **with limits**.
@@ -44,7 +44,7 @@ MACHINE = FreeCadAssembly(
     label="My machine",
     description="...",
     components=components,  # () -> [Component(name, solid, body, color, shape=None)]
-    bodies=(Body("base", root="baseboard", grounded=True), Body("slide", root="carriage")),
+    bodies=(Body("base", root="base_plate", grounded=True), Body("slide", root="slide")),
     joints=joints,  # () -> [Joint(kind, a, b, origin, direction, label, limits)]
     metadata=metadata,  # () -> {...}: the reference pose etc., kept in the manifest
 )

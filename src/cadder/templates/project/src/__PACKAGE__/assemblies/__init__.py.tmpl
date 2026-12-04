@@ -1,0 +1,15 @@
+"""The assemblies, by name: parts placed by connecting their handles."""
+
+from cadder.assembly import Assembly, AssemblyBuilder
+
+from __PACKAGE__.parts import BASE, bracket
+
+
+def _define_stand(asm: AssemblyBuilder) -> None:
+    base = asm.ground(BASE, color="Silver")
+    asm.add(bracket.PART, color="Orange").connect("foot", base.handle("top"))
+
+
+ASSEMBLIES = {
+    "stand": Assembly(name="stand", description="The bracket on the base plate", define=_define_stand),
+}

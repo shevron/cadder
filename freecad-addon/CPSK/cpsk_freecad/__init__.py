@@ -1,4 +1,4 @@
-"""CPSK import and export for FreeCAD's Sketcher (cadder/docs/cpsk/freecad-plugin-plan.md).
+"""CPSK import and export for FreeCAD's Sketcher (docs/cpsk/freecad-plugin-plan.md in the cadder repository).
 
 Runs in FreeCAD's Python (3.11). The modules do not import FreeCAD themselves (except where they
 create objects): they read sketches through their Python attributes.
@@ -12,7 +12,7 @@ from pathlib import Path
 
 try:
     import cpsk_core  # noqa: F401
-except ImportError:  # linked from the repository: cadder/src holds cpsk_core
+except ImportError:  # linked from the cadder repository: its src holds cpsk_core
     _SRC = Path(__file__).resolve().parents[3] / "src"
     if (_SRC / "cpsk_core").is_dir():
         sys.path.append(str(_SRC))

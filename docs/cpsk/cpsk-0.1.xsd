@@ -8,8 +8,8 @@
   checked by readers, not by this schema.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
-           xmlns:cpsk="https://github.com/shevron/plotzker/ns/cpsk"
-           targetNamespace="https://github.com/shevron/plotzker/ns/cpsk"
+           xmlns:cpsk="https://github.com/shevron/cadder/ns/cpsk"
+           targetNamespace="https://github.com/shevron/cadder/ns/cpsk"
            elementFormDefault="qualified"
            attributeFormDefault="unqualified">
 

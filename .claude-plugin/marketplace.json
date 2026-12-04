@@ -1,0 +1,16 @@
+{
+  "name": "cadder",
+  "owner": {
+    "name": "cadder contributors"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for CAD projects built on cadder"
+  },
+  "plugins": [
+    {
+      "name": "cadder",
+      "source": "./claude",
+      "description": "Sub-agents and skills for cadder projects: the independent FEM analyst and the cadder project guide"
+    }
+  ]
+}

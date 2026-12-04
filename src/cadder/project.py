@@ -6,17 +6,18 @@ A project module defines one :class:`Project` (``PROJECT``) and names it in its
     [tool.cadder]
     project = "mypackage.project:PROJECT"
 
-The registries are functions, so that listing commands and help don't build any geometry, and
-so that subprocesses (renders, the design diff, FEM exports) can import the project by its
-``spec`` alone.
+The registries are functions, or ``"module:ATTRIBUTE"`` strings imported on first use, so that
+listing commands and help don't build any geometry, and so that subprocesses (renders, the
+design diff, FEM exports) can import the project by its ``spec`` alone.
 """
 
 import importlib
 import tomllib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Self, overload
 
 if TYPE_CHECKING:
     import typer
@@ -24,6 +25,45 @@ if TYPE_CHECKING:
     from cadder.assembly import Assembly, AssemblyCheck
     from cadder.freecad.model import FreeCadAssembly
     from cadder.part import MaterialPart, Part
+
+
+class _Registry[T]:
+    """A :class:`Project` field that holds a registry: a function that returns it, or the
+    ``"module:ATTRIBUTE"`` that holds it, imported on first use. Either way the field reads as
+    the function."""
+
+    def __init__(self, default: Callable[[], Mapping[str, T]] | None = None) -> None:
+        self.default = default
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+        self.attribute = f"_{name}"
+
+    @overload
+    def __get__(self, instance: None, owner: type) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type) -> Callable[[], Mapping[str, T]]: ...
+    def __get__(self, instance: object | None, owner: type) -> Callable[[], Mapping[str, T]] | Self:
+        if instance is None:
+            return self
+        registry: Callable[[], Mapping[str, T]] = getattr(instance, self.attribute)
+        return registry
+
+    def __set__(self, instance: object, value: Callable[[], Mapping[str, T]] | str) -> None:
+        # left out, the field's value is its default: the descriptor itself
+        if value is self:  # type: ignore[comparison-overlap]
+            if self.default is None:
+                raise TypeError(f"{type(instance).__name__} needs {self.name}")
+            value = self.default
+        object.__setattr__(instance, self.attribute, partial(_import, value) if isinstance(value, str) else value)
+
+
+def _import(spec: str) -> Any:
+    """The object named by ``"package.module:ATTRIBUTE"``."""
+    module_name, _, attribute = spec.partition(":")
+    if not attribute:
+        raise ValueError(f"{spec!r}: expected 'module:ATTRIBUTE'")
+    return getattr(importlib.import_module(module_name), attribute)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,11 +78,12 @@ class Project:
     #: source folders that hold the project's packages (put on ``sys.path`` by subprocesses that
     #: build another revision), relative to ``root``
     source_dirs: tuple[str, ...] = ("src",)
-    parts: Callable[[], Mapping[str, Part]]
-    assemblies: Callable[[], Mapping[str, Assembly]] = dict
-    assembly_checks: Callable[[], Mapping[str, AssemblyCheck]] = dict
+    #: the registries: name -> object (a function, or a ``"module:ATTRIBUTE"`` string)
+    parts: _Registry[Part] = _Registry()
+    assemblies: _Registry[Assembly] = _Registry(dict)
+    assembly_checks: _Registry[AssemblyCheck] = _Registry(dict)
     #: FreeCAD assemblies with rigid bodies and joints (the ``freecad`` command)
-    freecad_assemblies: Callable[[], Mapping[str, FreeCadAssembly]] = dict
+    freecad_assemblies: _Registry[FreeCadAssembly] = _Registry(dict)
     #: design rules as ``(ok, message)`` pairs (``check`` and every export run them first)
     design_checks: Callable[[], Iterable[tuple[bool, str]]] | None = None
     #: key numbers printed by ``check``
@@ -55,6 +96,9 @@ class Project:
     params_file: str | None = None
     #: FEM verdicts file, relative to ``root``
     verdicts_file: str = "fem/verdicts.toml"
+    #: the project's own notes by topic (``{"fem": "docs/fem.md"}``), relative to ``root``: shown
+    #: with a part's data (``part --json``) so a reviewer such as the FEM sub-agent finds them
+    notes: Mapping[str, str] = field(default_factory=dict)
     #: the printer's bed (x, y in mm): the default for laying out print plates
     print_bed_mm: tuple[float, float] = (220, 220)
     #: the printer's largest print height (mm; None: not checked): taller parts fit no plate
@@ -113,8 +157,7 @@ class Project:
 
 def load_project(spec: str) -> Project:
     """The project object named by ``"package.module:ATTRIBUTE"``."""
-    module_name, _, attribute = spec.partition(":")
-    project = getattr(importlib.import_module(module_name), attribute or "PROJECT")
+    project = _import(spec if ":" in spec else f"{spec}:PROJECT")
     if not isinstance(project, Project):
         raise TypeError(f"{spec} is not a cadder Project")
     return project

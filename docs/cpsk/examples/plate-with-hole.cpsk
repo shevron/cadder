@@ -5,7 +5,7 @@
   Written in the canonical form (spec §11.4): every constraint is nested, so the top-level
   <constraints> container is empty and omitted.
 -->
-<sketch xmlns="https://github.com/shevron/plotzker/ns/cpsk" version="0.1" unit-length="mm" unit-angle="deg">
+<sketch xmlns="https://github.com/shevron/cadder/ns/cpsk" version="0.1" unit-length="mm" unit-angle="deg">
   <metadata>
     <title>Plate with a hole</title>
     <description>Rectangle with its lower-left corner at the origin and a centred hole.</description>

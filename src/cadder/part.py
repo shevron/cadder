@@ -196,6 +196,12 @@ class Part(Component):
         """The geometry in its output orientation: on the print bed (the STL) or cutting sheet."""
         return self.solid() if self.print_pose is None else self.solid().align(self.print_pose)
 
+    def print_handles(self, group: str) -> list[Matrix]:
+        """The matrices of the handle group ``group`` in the output orientation (as
+        :meth:`print_solid` places the part): a mirrored part's are mirror images."""
+        pose = self.print_pose if self.print_pose is not None else np.eye(4).tolist()
+        return [compose(pose, found.matrix) for found in self.handle_group(group)]
+
     def mirrored(self, normal: Sequence[float], *, name: str, description: str | None = None) -> Self:
         """The mirror image through the plane through the origin with ``normal``: geometry and
         handles mirrored together (the handles become left-handed), printed the same side up."""

@@ -11,7 +11,7 @@ Requires FreeCAD 1.1 (tested with 1.1.3 on macOS). Design and decisions D1–D9:
 
 ## Install
 
-From the workspace root:
+From the cadder repository:
 
 ```bash
 make freecad-addon
@@ -19,7 +19,7 @@ make freecad-addon
 
 This links this folder into FreeCAD's user `Mod` folder as `CPSK` (default
 `~/Library/Application Support/FreeCAD/v1-1/Mod`; set `FREECAD_MOD=...` for another one).
-Restart FreeCAD. The addon uses `cpsk_core` from the repository (`cadder/src`), so keep the
+Restart FreeCAD. The addon uses `cpsk_core` from the repository (`src`), so keep the
 repository where it is; changes to the code take effect at the next FreeCAD start. To remove it,
 delete the `CPSK` link from the `Mod` folder.
 
@@ -63,7 +63,7 @@ mapping on plain data, without FreeCAD (`cpsk_freecad.sketch_data`).
 | Distance, DistanceX/Y, radius, diameter, angle (line, arc sweep, two lines); reference (non-driving) dimensions | Dimensional constraints, `driving="false"` |
 | Constraint names | Constraint ids |
 | Expressions with `+ - * / ^`, `abs sqrt min max sin cos tan asin acos atan atan2`, `pi`, units `mm cm m in ° deg rad`, references to the sketch's constraints and to VarSet properties | Formulas and variables |
-| Deactivated constraints | Kept in `<freecad:inactive>` (namespace `https://github.com/shevron/plotzker/ns/cpsk-freecad`), ignored by CPSK readers |
+| Deactivated constraints | Kept in `<freecad:inactive>` (namespace `https://github.com/shevron/cadder/ns/cpsk-freecad`), ignored by CPSK readers |
 
 Export refuses, and lists, anything else: ellipses, B-splines and other curves; other constraint
 forms (tangent or perpendicular via a point, perpendicular between two curves, distances to circles, angles at end points, arc
@@ -115,8 +115,8 @@ Things that change on the way:
 
 ## Tests
 
-`cadder/tests/test_cpsk_freecad.py`, run by `make test`. Without FreeCAD: the mapping and both
+`tests/test_cpsk_freecad.py`, run by `make test`. Without FreeCAD: the mapping and both
 round trips on plain data. With FreeCAD (`freecadcmd`; skipped when it is not installed): every
-case in `cadder/tests/cpsk_freecad/` is built in FreeCAD, exported, solved by `cadder.cpsk` to
+case in `tests/cpsk_freecad/` is built in FreeCAD, exported, solved by `cadder.cpsk` to
 FreeCAD's geometry (within 1e-9 mm), imported back and exported again; the spec example and
 `import/units-as-names.cpsk` import fully constrained; the File menu entry points run headless.

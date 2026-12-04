@@ -1,7 +1,7 @@
 """GT2 belt, 20T pulleys and toothed idlers. Dimensions in mm.
 
-The user has assorted common 3D-printer pulleys and idlers, so the design uses these
-typical values and is adjusted at assembly if needed.
+Pulleys and idlers from different 3D-printer vendors differ a little; these are typical
+values, to be checked against the parts in hand.
 """
 
 import math
@@ -23,7 +23,7 @@ class Gt2BeltSpec:
     """GT2 belt dimensions."""
 
     pitch: float = 2
-    width: float = 6  #: confirmed: plenty on hand
+    width: float = 6  #: the common 3D-printer width
     thickness: float = 1.38  #: total
     tooth_height: float = 0.75
 
@@ -80,6 +80,14 @@ class IdlerSpec:
 
 PULLEY_SPEC = PulleySpec()
 IDLER_SPEC = IdlerSpec()
+
+
+def steps_per_mm(
+    full_steps: int = 200, microsteps: int = 16, teeth: int = PULLEY_SPEC.teeth, pitch: float = GT2_SPEC.pitch
+) -> float:
+    """Stepper steps per mm of belt travel: a motor of ``full_steps`` per turn (200: 1.8°) at
+    ``microsteps``, driving a belt of ``pitch`` through a pulley of ``teeth``."""
+    return full_steps * microsteps / (teeth * pitch)
 
 
 @dataclass(frozen=True)

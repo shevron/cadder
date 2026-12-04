@@ -1,0 +1,67 @@
+"""L bracket: a foot screwed to the base plate and an upright wall that carries a load.
+
+Hardware: 1 × SHCS M4 through the foot. Print profile: `default` (printed on its side, so the
+layers run along the bend).
+"""
+
+from typing import TYPE_CHECKING
+
+from pythonscad import cube, cylinder
+
+from cadder.geometry import FN_HOLE
+from cadder.handles import Handle, face_handle, handle
+from cadder.part import DisplacementLimit, FemSpec, Force, LoadCase, PrintedPart, Support
+from cadder.regions import Box
+
+from __PACKAGE__.materials import DEFAULT_MATERIAL, DEFAULT_PRINT
+from __PACKAGE__.params import BRACKET
+
+if TYPE_CHECKING:
+    from pythonscad import Solid
+
+
+def bracket_installed() -> Solid:
+    """The bracket as installed: foot on z = 0 along +x, wall at x = 0 rising along +z."""
+    foot = cube([BRACKET.foot_length, BRACKET.width, BRACKET.thickness])
+    wall = cube([BRACKET.thickness, BRACKET.width, BRACKET.wall_height])
+    hole = cylinder(d=BRACKET.screw_hole_dia, h=BRACKET.thickness + 2, fn=FN_HOLE).translate(
+        [BRACKET.foot_length - BRACKET.screw_edge, BRACKET.width / 2, -1]
+    )
+    return (foot | wall) - hole
+
+
+_TOP = BRACKET.wall_height
+_LOADED = Box((-1, -1, _TOP - 0.5), (BRACKET.thickness + 1, BRACKET.width + 1, _TOP + 0.5), facing=(0, 0, 1))
+_FOOT = Box((-1, -1, -0.5), (BRACKET.foot_length + 1, BRACKET.width + 1, 0.5), facing=(0, 0, -1))
+
+PART = PrintedPart(
+    name="bracket",
+    description="L bracket",
+    builder=bracket_installed,
+    print_pose=handle([0, 0, 0], [90, 0, 0]),  # on its side: the layers run along the bend
+    frame="installed",  # loads, supports and limits below are in the model frame
+    handles={
+        "foot": Handle(face_handle([BRACKET.foot_length / 2, BRACKET.width / 2, 0], (0, 0, -1)), "face"),
+        "screw": Handle(
+            face_handle([BRACKET.foot_length - BRACKET.screw_edge, BRACKET.width / 2, BRACKET.thickness], (0, 0, 1)),
+            "hole",
+            BRACKET.screw_size,
+            symmetric=True,
+        ),
+    },
+    build_direction=(0, 1, 0),
+    profile=DEFAULT_PRINT,
+    material=DEFAULT_MATERIAL,
+    fem=FemSpec(
+        load_cases=(
+            LoadCase(
+                "push",
+                "pushed down on top of the wall",
+                (Force(_LOADED, (0, 0, -50)),),
+                "example load: 5 kg on top of the wall",
+            ),
+        ),
+        supports=(Support("foot", _FOOT, "screwed to the base plate"),),
+        displacement_limits=(DisplacementLimit("top", _LOADED, 0.2),),
+    ),
+)

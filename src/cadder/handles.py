@@ -10,7 +10,7 @@ faces together: the origins coincide, the z axes are opposite and the x axes ali
 """
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -157,6 +157,14 @@ def face_handle(origin: Sequence[float], normal: Sequence[float], x: Sequence[fl
     return frame_handle(origin, x_axis.tolist(), y.tolist(), z.tolist())
 
 
+def face_handles(
+    points: Iterable[Sequence[float]], normal: Sequence[float], kind: str, size: float | None = None
+) -> tuple[Handle, ...]:
+    """Symmetric handles of one ``kind`` on a face with the outward ``normal``, one at each of
+    ``points`` (a hole pattern seen from one side)."""
+    return tuple(Handle(face_handle(point, normal), kind, size, symmetric=True) for point in points)
+
+
 def frame_axes(mat: Matrix) -> tuple[list[float], list[float], list[float], list[float]]:
     """Origin and axes ``(origin, u, v, w)`` of a handle (the inverse of :func:`frame_handle`)."""
     return (
@@ -173,6 +181,14 @@ def shift_handle(mat: Matrix, offset: Sequence[float]) -> Matrix:
     for i in range(3):
         moved[i][3] += offset[i]
     return moved
+
+
+def slide_depth(own: Matrix, target: Matrix) -> float:
+    """How far a :class:`cadder.assembly.Slider` takes the handle ``own`` into ``target`` (both
+    in one frame): the offset between them along the target's -z, the Slider's value that puts
+    ``own`` where it is."""
+    offset = np.subtract(np.array(own)[:3, 3], np.array(target)[:3, 3])
+    return float(np.dot(offset, -np.array(target)[:3, 2]))
 
 
 def compose(*matrices: Matrix) -> Matrix:

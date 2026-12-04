@@ -51,7 +51,7 @@ from cpsk_core.formula import IDENTIFIER_RE
 from cpsk_freecad.expressions import Path, UnsupportedExpressionError, translate
 from cpsk_freecad.sketch_data import UNDEFINED, Constraint, SketchData, VarSet, snapshot
 
-FREECAD_NAMESPACE = "https://github.com/shevron/plotzker/ns/cpsk-freecad"
+FREECAD_NAMESPACE = "https://github.com/shevron/cadder/ns/cpsk-freecad"
 """Extension namespace for FreeCAD-only state (spec §11.3, plan D6)."""
 FREECAD_PREFIX = "freecad"
 

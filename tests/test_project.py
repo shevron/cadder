@@ -81,6 +81,7 @@ def test_cli_lists_and_describes_parts() -> None:
     assert "(no material or FEM data yet)" in listing
     data = json.loads(runner.invoke(app, ["part", "block", "--json"]).output)
     assert data["fem"]["load_cases"][0]["name"] == "push"
+    assert data["notes"] == {"fem": "docs/fem.md"}
     assert "Design checks passed." in runner.invoke(app, ["check"]).output
 
 

@@ -1,7 +1,7 @@
 """Compare the assemblies of two revisions: which instances were added, removed, moved or changed.
 
 When both revisions built the assembly from its model, each item has a node path
-(``carriage/wheel_top_0``) and instances match by path: the same path with the same triangles
+(``slide/wheel_top_0``) and instances match by path: the same path with the same triangles
 is unchanged, with the same shape elsewhere moved, else modified; a path in one revision only
 is added or removed. Otherwise (older revisions: anonymous solids in assembly coordinates)
 instances are matched by geometry:

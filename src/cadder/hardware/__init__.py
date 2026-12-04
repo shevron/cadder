@@ -1,4 +1,5 @@
-"""Vendor parts: fasteners, bearings, belts, motors, V-slot, linear motion. Dimensions in mm.
+"""Vendor parts: fasteners, bearings, belts, motors, V-slot, linear motion, switches and
+connectors. Dimensions in mm.
 
 Each part is a :class:`~cadder.hardware.model.Hardware` class whose fields are its spec
 (``SocketHeadScrew(5, 42)``, ``Bearing(8, 22, 7, "608")``): ``part.solid()`` is its model and
@@ -11,7 +12,8 @@ are catalog numbers awaiting a measurement.
 """
 
 from cadder.hardware.bearings import B608, B623, B625, LM6UU, LM8UU, LM10UU, Bearing
-from cadder.hardware.belts import GT2_SPEC, IDLER_SPEC, PULLEY_SPEC, Gt2Belt, Gt2Idler, Gt2Pulley
+from cadder.hardware.belts import GT2_SPEC, IDLER_SPEC, PULLEY_SPEC, Gt2Belt, Gt2Idler, Gt2Pulley, steps_per_mm
+from cadder.hardware.electrical import C14_INLET_SPEC, XT60_SPEC, C14Inlet, Xt60Female, xt60_body_section
 from cadder.hardware.fasteners import (
     M3,
     M5,
@@ -26,13 +28,16 @@ from cadder.hardware.fasteners import (
 from cadder.hardware.linear_motion import SCS10UU_SPEC, SK10_SPEC, Scs10uu, Shaft, Sk10
 from cadder.hardware.model import Hardware
 from cadder.hardware.motors import FT90M_SPEC, NEMA17_SPEC, Nema17, ServoFt90m, ServoHorn, horn_hole_radii
+from cadder.hardware.switches import ENDSTOP_SPEC, EndstopBoard
 from cadder.hardware.vslot import ECCENTRIC_SPEC, VSLOT_SPEC, VWHEEL_SPEC, EccentricSpacer, VSlot, VWheel
 
 __all__ = [
     "B608",
     "B623",
     "B625",
+    "C14_INLET_SPEC",
     "ECCENTRIC_SPEC",
+    "ENDSTOP_SPEC",
     "FT90M_SPEC",
     "GT2_SPEC",
     "IDLER_SPEC",
@@ -47,9 +52,12 @@ __all__ = [
     "SK10_SPEC",
     "VSLOT_SPEC",
     "VWHEEL_SPEC",
+    "XT60_SPEC",
     "Bearing",
+    "C14Inlet",
     "CountersunkScrew",
     "EccentricSpacer",
+    "EndstopBoard",
     "Gt2Belt",
     "Gt2Idler",
     "Gt2Pulley",
@@ -67,6 +75,9 @@ __all__ = [
     "VSlot",
     "VWheel",
     "Washer",
+    "Xt60Female",
     "horn_hole_radii",
     "metric",
+    "steps_per_mm",
+    "xt60_body_section",
 ]  # fmt: skip

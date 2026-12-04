@@ -88,6 +88,15 @@ class Box:
         """Axis-aligned bounding box of the region."""
         return self.lo, self.hi
 
+    @property
+    def center(self) -> Vec3:
+        """The middle of the box."""
+        return (
+            (self.lo[0] + self.hi[0]) / 2,
+            (self.lo[1] + self.hi[1]) / 2,
+            (self.lo[2] + self.hi[2]) / 2,
+        )
+
     def solid(self) -> Solid:
         """The region as a solid, for checking that it touches the part."""
         size = [self.hi[i] - self.lo[i] for i in range(3)]

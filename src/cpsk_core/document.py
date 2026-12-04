@@ -17,7 +17,7 @@ from xml.parsers import expat
 
 from cpsk_core.errors import CpskLoadError, Stage, error
 
-NAMESPACE = "https://github.com/shevron/plotzker/ns/cpsk"
+NAMESPACE = "https://github.com/shevron/cadder/ns/cpsk"
 """The CPSK XML namespace (spec §2)."""
 
 CONTAINERS = ("metadata", "variables", "geometry", "constraints")

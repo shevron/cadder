@@ -1,0 +1,58 @@
+"""``cadder init`` writes a working project: its checks, commands and own tests pass."""
+
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from cadder.scaffold import create_project
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _env(project: Path) -> dict[str, str]:
+    return {**os.environ, "PYTHONPATH": str(project / "src")}
+
+
+def test_init_writes_a_project_that_passes_its_own_tests(tmp_path: Path) -> None:
+    project = tmp_path / "widget"
+    written = create_project(project, "widget", cadder_path=ROOT)
+    names = {path.relative_to(project).as_posix() for path in written}
+    assert {"pyproject.toml", ".gitignore", ".claude/settings.json", "src/widget/project.py"} <= names
+    assert not any("__PACKAGE__" in path.read_text() or path.name.endswith(".tmpl") for path in written)
+
+    config = tomllib.loads((project / "pyproject.toml").read_text())
+    assert config["tool"]["cadder"]["project"] == "widget.project:PROJECT"
+    assert config["tool"]["uv"]["sources"]["cadder"]["editable"] is True
+
+    check = subprocess.run(
+        [sys.executable, "-m", "cadder", "check"], cwd=project, env=_env(project), capture_output=True, text=True
+    )
+    assert check.returncode == 0, check.stderr
+    tests = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-v"],
+        cwd=project,
+        env=_env(project),
+        capture_output=True,
+        text=True,
+    )
+    assert tests.returncode == 0, tests.stdout + tests.stderr
+    assert "cadder::" in tests.stdout, "cadder's generated tests did not run"
+
+
+def test_init_without_a_checkout_uses_github(tmp_path: Path) -> None:
+    create_project(tmp_path / "p", "p")
+    config = tomllib.loads((tmp_path / "p" / "pyproject.toml").read_text())
+    assert "github.com" in config["tool"]["uv"]["sources"]["cadder"]["git"]
+
+
+def test_init_refuses_bad_names_and_full_folders(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="package name"):
+        create_project(tmp_path / "x", "not-a-name")
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full" / "file").write_text("")
+    with pytest.raises(FileExistsError):
+        create_project(tmp_path / "full", "full")

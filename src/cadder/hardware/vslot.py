@@ -48,8 +48,8 @@ class VSlotSpec:
 class VWheelSpec:
     """Solid POM V-wheel on 2 × 625 bearings (OpenBuilds "Solid V Wheel" type)."""
 
-    outer_dia: float = 24  #: outer diameter (user)
-    width: float = 10  #: (user)
+    outer_dia: float = 24  #: outer diameter (measured)
+    width: float = 10  #: measured
     bore: float = 5  #: 625 bearing bore
     #: Wheel axis to the extrusion face it rides on: (39.7 - 20) / 2 from the standard
     #: 39.7 mm wheel spacing across a 20 mm V-slot. ASSUMED
@@ -59,15 +59,15 @@ class VWheelSpec:
 
 @dataclass(frozen=True)
 class EccentricSpacerSpec:
-    """Eccentric spacer (2 used on the carriage's bottom wheels, D21). Measured."""
+    """Eccentric spacer for preloading V-wheels. Measured."""
 
     length: float = 7.8  #: hex body length
     offset: float = 0.7  #: bore offset from the boss axis (±0.7 → 1.4 mm), approx.
     hex_across_flats: float = 10
     hex_across_corners: float = 11.4
     bore: float = 5  #: M5 bolt through it
-    boss_dia: float = 7.1  #: boss that sits in the carriage plate (measured)
-    boss_length: float = 2.1  #: boss length into the carriage plate
+    boss_dia: float = 7.1  #: boss that sits in the plate (measured)
+    boss_length: float = 2.1  #: boss length into the plate
     back_length: float = 0.5  #: short boss on the wheel side of the hex (approx.)
 
     @property

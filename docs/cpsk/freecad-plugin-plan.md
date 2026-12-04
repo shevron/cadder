@@ -69,14 +69,14 @@ values only, which is enough to solve but not to write a file back: formulas, va
 descriptions, metadata and extension content are lost. Both directions of the plugin, and any
 future CPSK editor or formatter, need it.
 
-**As built (phase 1):** `cpsk_core` lives in `cadder/src/cpsk_core/` and ships in the cadder
+**As built (phase 1):** `cpsk_core` lives in `src/cpsk_core/` and ships in the cadder
 distribution. The lossless model is an element tree (`Element`, `Comment`, `Document`) rather
 than typed classes per element: it keeps attribute order, comments, unknown CPSK content and
 extensions without special cases, and `cpsk_core.element()` builds elements in code. The
 writer's canonical layout is described in `cpsk_core.document.write`; the spec example is in that
 layout. Solving moved from `Sketch.solve()` to `cadder.cpsk.solve(sketch)`.
 
-**As built (phase 2):** the addon's package is `cadder/freecad-addon/CPSK/cpsk_freecad/`
+**As built (phase 2):** the addon's package is `freecad-addon/CPSK/cpsk_freecad/`
 (`Init.py`, `InitGui.py` and `package.xml` come in phase 4):
 
 - `sketch_data.py`: `snapshot(sketch)` reads a `SketchObject` into plain data (geometry,
@@ -97,15 +97,15 @@ Details settled while building it:
   like a constraint, or another property type than length, distance, angle, float or integer
   are refused.
 - D6 is implemented for deactivated constraints: they are written, with full operands, inside a
-  `<freecad:inactive>` element (namespace `https://github.com/shevron/plotzker/ns/cpsk-freecad`)
+  `<freecad:inactive>` element (namespace `https://github.com/shevron/cadder/ns/cpsk-freecad`)
   in `<constraints>`, which CPSK readers skip. Label positions are not exported yet (phase 3,
   with D4).
 - D4 (keeping ids from an earlier import) came in phase 3, below.
 - The sketch's label becomes the metadata `<title>`.
 - Angle constraint values are written to 12 significant digits (FreeCAD stores radians, so
   30° reads back as 29.999999999999996°); lengths and stored coordinates are written exactly.
-- Tests (`cadder/tests/test_cpsk_freecad.py`): the 39 phase 0 cases plus export cases
-  (`cadder/tests/cpsk_freecad/export_cases.py`: VarSet expressions with both precedence
+- Tests (`tests/test_cpsk_freecad.py`): the 39 phase 0 cases plus export cases
+  (`tests/cpsk_freecad/export_cases.py`: VarSet expressions with both precedence
   differences, external geometry, a deactivated constraint, refusals) map without FreeCAD; with
   FreeCAD each is built, solved, exported, and `cadder.cpsk` must solve the file to FreeCAD's
   geometry within 1e-9 mm with 0 degrees of freedom.
@@ -141,7 +141,7 @@ the same plain data the exporter reads (so both directions are tested without Fr
   (the link to the other object is not part of CPSK); the re-export is the same file.
 - Comments and extension content other than FreeCAD's are not kept in FreeCAD.
 - Tests: every FreeCAD case exported, imported into FreeCAD and exported again gives the same
-  file (R5); the spec example and `cadder/tests/cpsk_freecad/import/units-as-names.cpsk` (D9,
+  file (R5); the spec example and `tests/cpsk_freecad/import/units-as-names.cpsk` (D9,
   an anonymous primitive, precedence, a deactivated constraint) import fully constrained and
   export to the same file without its comments (D4).
 
@@ -155,10 +155,10 @@ the same plain data the exporter reads (so both directions are tested without Fr
 - `package.xml` declares the addon as a `<workbench>` item although it has no workbench:
   FreeCAD 1.1 runs `Init.py` only for workbench items when `package.xml` is present (an
   `<other>` item is never loaded). Its license is LGPL-3.0-or-later, as the RFC's.
-- `make freecad-addon` links `cadder/freecad-addon/CPSK` into FreeCAD's user `Mod` folder
+- `make freecad-addon` links `freecad-addon/CPSK` into FreeCAD's user `Mod` folder
   (`FREECAD_MOD`, default `~/Library/Application Support/FreeCAD/v1-1/Mod`; it refuses to replace
   anything there that is not a link). `cpsk_freecad` then finds `cpsk_core` in the repository's
-  `cadder/src` (through the link's real path); a released addon would ship a copy instead.
+  `src` (through the link's real path); a released addon would ship a copy instead.
 - Found while testing: FreeCAD checks units in sums. In a mm/deg document a unitless number
   added to a length or angle means mm or degrees, so the import writes it with its unit
   (`s - 6` → `Constraints.s - 6 mm`, a unitless subexpression gets `* 1 mm`); `min`, `max` and
@@ -253,7 +253,7 @@ D1–D7 were accepted on 2026-11-23; D8 (from phase 0) and D9 (from phase 3) wer
 |---|---|---|---|
 | D1 | How does the addon get the CPSK reader and writer? | (a) Re-implement in the addon. (b) Extract a pure-standard-library core package (`cpsk_core`, Python ≥ 3.11) used by both cadder and the addon. (c) The addon runs cadder's Python in a subprocess. | **(b)**: one implementation, no duplicate parser. The RFC already expects the library to become its own package (§7.1). The cost is giving up 3.12+ syntax in the core (`type` aliases, unquoted forward references) |
 | D2 | Where do CPSK variables live in FreeCAD? | (a) A `VarSet` per imported sketch. (b) A Spreadsheet. (c) Dynamic properties on the sketch. | **(a)**: typed properties with units and expression support, designed for this in FreeCAD 1.x. Export reads variables from VarSets that the sketch's expressions reference |
-| D3 | Where does the addon live? | (a) In this repository (`cadder/freecad-addon/`), installed with a `make` target that links it into FreeCAD's `Mod` folder. (b) Its own repository from the start. | **(a)** while the format is a draft; move it with cadder later |
+| D3 | Where does the addon live? | (a) In this repository (`freecad-addon/`), installed with a `make` target that links it into FreeCAD's `Mod` folder. (b) Its own repository from the start. | **(a)** while the format is a draft; move it with cadder later |
 | D4 | CPSK → FreeCAD → CPSK: keep primitive ids, metadata and variable limits? | (a) Not kept; export generates ids. (b) Kept in hidden properties on the sketch and VarSet. | **(b)**: makes the reverse round trip stable too (unchanged files re-export unchanged), at little cost |
 | D5 | FreeCAD constraint names that are not valid CPSK identifiers (spaces, reserved words) | (a) Refuse export and list them. (b) Rename them (e.g. spaces to `_`) and warn. | **(a)**: renaming would break R5 and expressions that reference the name |
 | D6 | Deactivated constraints (`IsActive = False`), label positions and similar FreeCAD-only state | (a) Unsupported: refuse. (b) Dropped with a warning. (c) Kept in a FreeCAD extension namespace (spec §11.3, RFC §8 TBD). | **(c)**: this is what the extension namespace is for, and it keeps R5 |
@@ -295,7 +295,7 @@ Manager release, which needs its own copy of `cpsk_core` in the addon; ellipses 
 
 ## 8. Testing
 
-- Plugin tests run FreeCAD headless (`freecadcmd`), like `cadder/tests/test_freecad.py`, and are
+- Plugin tests run FreeCAD headless (`freecadcmd`), like `tests/test_freecad.py`, and are
   skipped when FreeCAD is not installed.
 - **Corpus:** one small sketch per §4.2 row, the spec example, the slot from `test_cpsk.py`, a
   sketch with external geometry, and one per unsupported feature (expected refusal).

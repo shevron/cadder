@@ -1,0 +1,39 @@
+# __PACKAGE__
+
+Parametric CAD in Python ([PythonSCAD](https://pythonscad.org)), built on
+[cadder](https://github.com/shevron/cadder).
+
+## Setup
+
+Python ≥ 3.14 and [uv](https://docs.astral.sh/uv/).
+
+```bash
+make develop        # uv sync with all extras, then CalculiX for the FEM checks
+make check test     # static checks and tests
+```
+
+For renders and the interactive preview (`preview.py`, opened in the app), also install the
+PythonSCAD app.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/__PACKAGE__/params.py` | Shared parameters, derived values, design rules |
+| `src/__PACKAGE__/parts/` | Parts, one printable part per module, registered in `PARTS` |
+| `src/__PACKAGE__/assemblies/` | Assemblies by connected handles, in `ASSEMBLIES` |
+| `src/__PACKAGE__/materials.toml`, `profiles/` | Materials and print profiles |
+| `src/__PACKAGE__/project.py` | `PROJECT`, what cadder's commands use |
+| `docs/fem.md` | The project's FEM modeling notes |
+
+## Commands
+
+`cadder COMMAND` (or `python -m __PACKAGE__ COMMAND`): `check`, `stl`, `render [--inspect]`,
+`part`, `fem`, `fem-status`, `diff`, `plates`, `studio`, `freecad`; `make` lists the shortcuts.
+
+## Contributing
+
+Code follows cadder's
+[`CODING_STANDARDS.md`](https://github.com/shevron/cadder/blob/master/CODING_STANDARDS.md) and
+the process in its [`CONTRIBUTING.md`](https://github.com/shevron/cadder/blob/master/CONTRIBUTING.md);
+this project's additions are in [`CODING_STANDARDS.md`](CODING_STANDARDS.md).

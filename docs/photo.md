@@ -118,7 +118,7 @@ magenta). `band` (±mm) and `notes` are optional. Without a rectification, give
 
 On a synthetic photo (known camera, 13° tilt), the camera pose comes back to 0.5 mm, the
 fitted focal length to 0.1 %, and a 6 mm hole's center and diameter to 0.02 mm
-(`cadder/tests/test_photo.py`). On real photos expect about ±0.1–0.2 mm for sharp edges on the
+(`tests/test_photo.py`). On real photos expect about ±0.1–0.2 mm for sharp edges on the
 rectified plane, plus:
 
 - the printed square's measurement (one caliper reading of 10 squares: ~0.05 %);

@@ -1,0 +1,8 @@
+{
+  "name": "cadder",
+  "description": "Sub-agents and skills for CAD projects built on cadder: the independent FEM analyst (fem-analyst) and a guide to working in a cadder project (cadder-project)",
+  "homepage": "https://github.com/shevron/cadder",
+  "repository": "https://github.com/shevron/cadder",
+  "license": "LGPL-3.0-or-later",
+  "keywords": ["cad", "pythonscad", "fem", "3d-printing"]
+}
