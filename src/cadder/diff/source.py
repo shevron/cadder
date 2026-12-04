@@ -71,7 +71,7 @@ def changed_files(
     repo: Path,
     rev_a: str,
     rev_b: str,
-    layout: SourceLayout = SourceLayout(),  # noqa: B008
+    layout: SourceLayout = SourceLayout(),
 ) -> list[FileChange]:
     """Source files under the layout's roots that differ, with added/deleted line counts (a
     moved file shows as ``old => new``)."""
@@ -140,7 +140,7 @@ def collect(
     before: Snapshot,
     after: Snapshot,
     changed_parts: list[str],
-    layout: SourceLayout = SourceLayout(),  # noqa: B008
+    layout: SourceLayout = SourceLayout(),
 ) -> dict[str, Any]:
     """Source information for the report: ``{"log", "files", "params", "parts": {name: {...}}}``."""
     parts: dict[str, dict[str, str]] = {}

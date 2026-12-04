@@ -475,7 +475,7 @@ def _keep_only(work: Path, tag: str) -> None:
 def analyze(
     part: MaterialPart,
     out_dir: Path,
-    options: RunOptions = RunOptions(),  # noqa: B008 - frozen, shared on purpose
+    options: RunOptions = RunOptions(),
     log: Callable[[str], None] = print,
     stl: Path | None = None,
 ) -> FemResult:
@@ -602,7 +602,7 @@ def run_checks(
     names: list[str],
     out_dir: Path,
     verdicts: Path | None,
-    options: RunOptions = RunOptions(),  # noqa: B008
+    options: RunOptions = RunOptions(),
     log: Callable[[str], None] = print,
     record: bool = True,
 ) -> list[FemResult]:
