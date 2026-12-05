@@ -185,6 +185,9 @@ class Support:
     squeezes the part onto its base, with the seat free along that axis. Then, in every load case,
     the seat stays where the preload left it along that axis: the screw is far stiffer than a
     printed part, so its head barely moves once tightened.
+
+    A push-only support with ``clearance_mm`` has play: its base is that far from the part, which
+    touches it only after moving that far toward it.
     """
 
     name: str
@@ -193,6 +196,9 @@ class Support:
     constrain: tuple[bool, bool, bool] = (True, True, True)
     pushes: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
     preload: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
+    #: a push-only support's play (mm): the part touches its base only after moving this far toward
+    #: it (a tread in a housing with clearance, a stage in its guide)
+    clearance_mm: float = field(default=0.0, metadata={OMIT_DEFAULT: True})
 
     def __post_init__(self) -> None:
         """A push-only support pushes, and a preload acts, along one of the constrained axes."""
@@ -202,6 +208,8 @@ class Support:
                 raise ValueError(
                     f"support {self.name}: pushes must be a constrained axis direction, got {self.pushes}"
                 )
+        if self.clearance_mm and (self.pushes is None or self.clearance_mm < 0):
+            raise ValueError(f"support {self.name}: clearance_mm needs a push-only support and must be >= 0")
         if self.preload is not None:
             axis = force_axis(self.preload)
             if axis is None or not self.constrain[axis] or self.pushes is not None:

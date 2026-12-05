@@ -68,7 +68,8 @@ def update_contact(
     mesh: Mesh, supports: Sequence[Supports], active: Sequence[Supports], results: Results
 ) -> list[Supports]:
     """The supports for the next solve: each push-only support (of ``supports``, as solved in
-    ``active``) drops the boundary faces it pulls and takes back those pressed into its base.
+    ``active``) drops the boundary faces it pulls and takes back those pressed into its base (past
+    its clearance, if it has play).
     Contact is judged per face (the net force on its nodes, each node's force shared among its
     faces in contact), not per node: under an even pressure a quadratic face's corner and
     mid-edge nodes carry forces of opposite sign. Equal to ``active`` once contact is found."""
@@ -94,13 +95,17 @@ def update_contact(
         largest_push = max((abs(v) for v in push.values()), default=0.0)
         largest_move = max((abs(u[axis]) for u in results.displacement.values()), default=0.0)
         kept = [face for face in touching if push[face] > PULL_TOL * largest_push]
+        # pressed into its base: moved toward it past the support's play
         pressed = [
             face
             for face in faces
             if face not in push
-            and sum(results.displacement[n][axis] for n in face) * sign / len(face) < -PRESS_TOL * largest_move
+            and sum(results.displacement[n][axis] for n in face) * sign / len(face)
+            < -support.clearance - PRESS_TOL * largest_move
         ]
         nodes = {n for face in kept + pressed for n in face} | (current.nodes & held)
+        if support.clearance:  # held at its base, off by the play: the nodes a fixed support holds stay its
+            nodes -= held
         updated.append(dataclasses.replace(current, nodes=frozenset(nodes)))
     return updated
 
@@ -149,9 +154,14 @@ def _solve_case(
         # start out of contact: a face is taken back where the part presses into its base. Starting
         # in contact everywhere would peel a lifted part off its base a row of faces per solve.
         active = [
-            s if s.pushes is None else dataclasses.replace(s, nodes=s.nodes & held_along(s, supports))
+            s
+            if s.pushes is None
+            else dataclasses.replace(s, nodes=frozenset() if s.clearance else s.nodes & held_along(s, supports))
             for s in supports
         ]
+    seen: list[list[Supports]] = []
+    changes: list[int] = []  # for each state in ``seen``, the nodes its own solve would change
+    settle_on: list[Supports] | None = None  # a cycle's state, solved once more and kept
     for solves in range(1, MAX_CONTACT_SOLVES + 1):
         write_input(inp, mesh, material, axis, active, forces[name], accelerations[name], solver, ties)
         log(
@@ -159,9 +169,26 @@ def _solve_case(
             + (f", contact pass {solves}" if solves > 1 else "")
         )
         results = run_ccx(inp, threads)
+        if settle_on is not None:
+            return results, active, solves
         updated = update_contact(mesh, supports, active, results)
         if updated == active:
             return results, active, solves
+        seen.append(active)
+        changes.append(sum(len(a.nodes ^ u.nodes) for a, u in zip(active, updated, strict=True)))
+        if updated in seen:
+            # the contact cycles (on a coarse mesh a face pulls when held and sinks into its base when
+            # let go): keep the cycle's state its own solve contradicts least. Neither the largest nor
+            # the smallest contact is safe: holding too much clamps the part, too little frees it.
+            first = seen.index(updated)
+            best = min(range(first, len(seen)), key=lambda i: changes[i])
+            log(
+                f"    {name}: the contact cycles between {len(seen) - first} states; keeping the one"
+                f" closest to settled ({changes[best]} nodes off)"
+            )
+            if best == len(seen) - 1:
+                return results, active, solves
+            settle_on = updated = seen[best]
         active = updated
     raise RuntimeError(f"{name}: no stable contact of the push-only supports in {MAX_CONTACT_SOLVES} solves")
 

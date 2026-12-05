@@ -568,3 +568,66 @@ def test_a_large_part_sets_its_own_mesh_size():
     assert _size_field(large, 2000, RunOptions(size=3)).near == 3  # a diagnostic --size still wins
     with pytest.raises(ValueError, match="mesh_size_mm"):
         dataclasses.replace(part.fem, mesh_size_mm=0)
+
+
+def test_a_push_only_patch_is_its_contact_for_the_edge_exclusion():
+    from cadder.fem.runner import _patch_edges
+
+    mesh, region = _plate_mesh(), Box((-1, -1, -1), (11, 11, 1), facing=(0, 0, 1))
+    base = Support("base", region, "", constrain=(False, False, True), pushes=(0, 0, -1))
+    spec = FemSpec((LoadCase("a", "", (), "test"),), (base,))
+    part = dataclasses.replace(beam_part((0, 0, 1)), fem=spec)
+    whole = _patch_edges(part, mesh)["support base"]
+    assert whole == {1, 2, 3, 4, 5, 6, 8, 9}  # the square's outline
+    face_a = Supports(frozenset({1, 2, 3, 5, 6, 7}), (False, False, True), "base", (0, 0, -1))
+    assert _patch_edges(part, mesh, [face_a])["support base"] == {1, 2, 3, 5, 6, 7}  # face A's outline
+    held = Supports(frozenset({1, 2, 3, 5, 6, 7}), (False, False, True), "base")  # not push-only
+    assert _patch_edges(part, mesh, [held])["support base"] == whole
+
+
+def test_a_support_with_play_takes_faces_back_only_past_its_clearance():
+    mesh = _plate_mesh()
+    wall = Supports(frozenset({4}), (True, True, True), "wall")
+    base = Supports(frozenset(range(1, 10)), (False, False, True), "base", (0, 0, 1), clearance=0.2)
+    out = dataclasses.replace(base, nodes=frozenset())  # node 4 is the wall's, not the base's
+    still = {n: (0.0, 0.0, 0.0) for n in mesh.nodes}
+    near = Results({**still, **{n: (0.0, 0.0, -0.1) for n in (1, 2, 3, 5, 6, 7)}}, {}, {})
+    assert update_contact(mesh, [wall, base], [wall, out], near)[1] == out  # within the play
+    past = Results({**still, **{n: (0.0, 0.0, -0.3) for n in (1, 2, 3, 5, 6, 7)}}, {}, {})
+    assert update_contact(mesh, [wall, base], [wall, out], past)[1].nodes == {1, 2, 3, 5, 6, 7}
+    assert base.base_shift == pytest.approx(-0.2)  # held at its base, 0.2 below
+
+
+def test_clearance_needs_a_push_only_support_and_is_serialized_only_when_set():
+    region = Box((0, 0, 0), (1, 1, 1))
+    with pytest.raises(ValueError, match="clearance"):
+        Support("wall", region, "", clearance_mm=0.5)
+    with pytest.raises(ValueError, match="clearance"):
+        Support("base", region, "", constrain=(False, False, True), pushes=(0, 0, 1), clearance_mm=-1)
+    assert "clearance_mm" not in plain(Support("base", region, "", constrain=(False, False, True), pushes=(0, 0, 1)))
+
+
+@needs_solvers
+def test_a_part_moves_through_its_supports_play_before_it_bears(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+
+    def tip(part: PrintedPart, out: str) -> float:
+        result = analyze(part, tmp_path / out, options, lambda _: None, stl)
+        assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+        return next(c.value for c in result.criteria if c.name == "tip")
+
+    free = tip(beam_part((0, 0, 1)), "free")
+
+    def with_play(clearance: float) -> PrintedPart:
+        pressed = resting_beam_part(-LOAD_N)
+        assert pressed.fem is not None
+        supports = tuple(
+            dataclasses.replace(s, clearance_mm=clearance) if s.pushes else s for s in pressed.fem.supports
+        )
+        return dataclasses.replace(pressed, fem=dataclasses.replace(pressed.fem, supports=supports))
+
+    assert tip(with_play(2 * free), "wide") == pytest.approx(free, rel=1e-3)  # never reaches its base
+    stopped = tip(with_play(free / 2), "narrow")
+    assert free / 2 <= stopped < 0.75 * free  # sinks through the play, then bears

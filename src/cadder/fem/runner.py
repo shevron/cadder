@@ -7,13 +7,13 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
 from cadder.fem import applied
-from cadder.fem.ccx import DEFAULT_SOLVER, Results, SolverMaterial, Tensor
+from cadder.fem.ccx import DEFAULT_SOLVER, Results, SolverMaterial, Supports, Tensor
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -211,17 +211,26 @@ def _load_regions(part: MaterialPart) -> list[Region]:
     return [region for _, region in _named_regions(part)]
 
 
-def _patch_edges(part: MaterialPart, mesh: Mesh) -> dict[str, set[int]]:
-    """Nodes on the outline of every loaded and supported patch, by label."""
-    return {
-        label: patch_edge_nodes([c.face for c in cover_region(mesh, region)]) for label, region in _named_regions(part)
-    }
+def _patch_edges(part: MaterialPart, mesh: Mesh, contact: Sequence[Supports] = ()) -> dict[str, set[int]]:
+    """Nodes on the outline of every loaded and supported patch, by label. A push-only support's
+    patch is the part of it still in contact (``contact``: the supports as a load case ended),
+    since its stress peaks at the edge of that contact, not at the edge of the region."""
+    touching = {s.name: s.nodes for s in contact if s.pushes is not None}
+    edges = {}
+    for label, region in _named_regions(part):
+        faces = [c.face for c in cover_region(mesh, region)]
+        held = touching.get(label.removeprefix("support ")) if label.startswith("support ") else None
+        if held is not None:
+            faces = [f for f in faces if held.issuperset(f.nodes)]
+        edges[label] = patch_edge_nodes(faces)
+    return edges
 
 
-def _excluded_nodes(part: MaterialPart, mesh: Mesh) -> set[int]:
-    """Nodes near the edges of loaded and supported patches, where stress peaks are artifacts."""
+def _excluded_nodes(part: MaterialPart, mesh: Mesh, contact: Sequence[Supports] = ()) -> set[int]:
+    """Nodes near the edges of loaded and supported patches (push-only ones: of their contact),
+    where stress peaks are artifacts."""
     edge: set[int] = set()
-    for nodes in _patch_edges(part, mesh).values():
+    for nodes in _patch_edges(part, mesh, contact).values():
         edge |= nodes
     return near_nodes(mesh, edge, 1.5 * mesh.size)
 
@@ -295,11 +304,13 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
     spec = part.fem
     assert spec is not None
     mesh = solved.mesh
-    edges = _patch_edges(part, mesh)
-    excluded = near_nodes(mesh, set().union(*edges.values()), 1.5 * mesh.size)
-    excluded_ref = _excluded_nodes(part, reference.mesh) if reference else set()
     rows = []
     for case in spec.load_cases:
+        edges = _patch_edges(part, mesh, solved.supports.get(case.name, ()))
+        excluded = near_nodes(mesh, set().union(*edges.values()), 1.5 * mesh.size)
+        excluded_ref = (
+            _excluded_nodes(part, reference.mesh, reference.supports.get(case.name, ())) if reference else set()
+        )
         safety_factor = case.safety_factor or spec.safety_factor
         run = solved.results[case.name]
         allow = _strengths(part, case.sustained)
@@ -445,9 +456,9 @@ def _pictures(
     """Render pictures and a .vtu of every load case into ``work/viz``."""
     spec = part.fem
     assert spec is not None
-    excluded = _excluded_nodes(part, final.mesh)
     data_files = []
     for case in spec.load_cases:
+        excluded = _excluded_nodes(part, final.mesh, final.supports.get(case.name, ()))
         allow = _strengths(part, case.sustained)
         safety_factor = case.safety_factor or spec.safety_factor
         run = final.results[case.name]

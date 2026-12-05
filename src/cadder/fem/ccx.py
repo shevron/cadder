@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cadder.fem.mesh import Mesh
-from cadder.part import force_axis
+from cadder.part import force_axis, push_axis
 from cadder.tools import find_ccx
 from cadder.types import Vec3
 
@@ -45,6 +45,16 @@ class Supports:
     pushes: Vec3 | None = None
     preload: Vec3 | None = None
     settled: tuple[tuple[int, float], ...] = ()
+    clearance: float = 0.0  #: a push-only support's play: nodes in contact are held this far along it
+
+    @property
+    def base_shift(self) -> float | None:
+        """Where a push-only support with play holds its nodes along its axis, or ``None``."""
+        if self.pushes is None or not self.clearance:
+            return None
+        axis = push_axis(self.pushes)
+        assert axis is not None
+        return -self.clearance * self.pushes[axis]
 
 
 @dataclass(frozen=True)
@@ -165,11 +175,15 @@ def write_input(
     out += ["*STEP", f"*STATIC, SOLVER={solver}" if solver else "*STATIC", "*BOUNDARY"]
     for index, support in enumerate(supports):
         moved = force_axis(support.preload) if support.preload is not None and support.settled else None
+        shift = support.base_shift if support.nodes else None
+        shifted = push_axis(support.pushes) if shift is not None and support.pushes is not None else None
         for dof, fixed in enumerate(support.constrain, start=1):
-            if fixed and dof - 1 != moved:
+            if fixed and dof - 1 not in (moved, shifted):
                 out.append(f"SUP{index},{dof},{dof}")
         if moved is not None:
             out += [f"{n},{moved + 1},{moved + 1},{u:.8g}" for n, u in support.settled]
+        if shifted is not None:
+            out.append(f"SUP{index},{shifted + 1},{shifted + 1},{shift:.8g}")
     if forces:
         out.append("*CLOAD")
         for node, f in forces.items():

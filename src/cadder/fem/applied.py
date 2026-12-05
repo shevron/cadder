@@ -129,6 +129,7 @@ def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> list[Supports]:
             s.name,
             s.pushes,
             s.preload,
+            clearance=s.clearance_mm,
         )
         for s in supports
     ]

@@ -62,7 +62,13 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   face's corner and mid-edge nodes carry forces of opposite sign. When the fixed supports hold
   the part on their own, the search starts out of contact. A lifted part then lets go in one
   solve instead of peeling off a row of faces per solve. The report notes how much of each
-  push-only support stayed in contact. A foot clamped to its base by screws:
+  push-only support stayed in contact. Its stress peaks at the edge of that contact, not at the edge of the
+  region, so strength is judged away from the contact's outline (as from any patch edge). With
+  `clearance_mm` the support has play: its base is that far from the part, which touches it only
+  after moving that far toward it (a tread in a housing, a slide in its guide). On a coarse mesh
+  the contact can cycle (a face pulls when held and sinks into the base when let go); the check
+  then keeps the cycle's state that its own solve contradicts least (the fewest nodes it would
+  change). A foot clamped to its base by screws:
   - its underside is a push-only support;
   - each screw's head seat is a support with `preload` (the screw's pull on it, e.g.
     `(0, 0, -150)`), held across the screw;
