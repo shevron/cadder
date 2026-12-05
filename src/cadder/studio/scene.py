@@ -178,7 +178,7 @@ def _matrix(matrix: Matrix) -> list[list[float]]:
 
 def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
     """Everything the information panel shows about a part: its serialized form, fields,
-    size, mass estimate, FEM state, handles and where it is defined."""
+    size, mass estimate, handles and where it is defined."""
     points, _ = part.solid().mesh()
     low = np.min(np.asarray(points), axis=0) if points else np.zeros(3)
     high = np.max(np.asarray(points), axis=0) if points else np.zeros(3)
@@ -198,7 +198,6 @@ def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
     if isinstance(part, MaterialPart):
         info["material"] = part.material.name
         info["mass_g"] = round(volume / 1000 * part.material.density_g_cm3, 1)
-        info["fem"] = _fem_line(part, project)
     if isinstance(part, PrintedPart):
         info["profile"] = part.profile.name
         info["build_direction"] = list(part.build_direction)
@@ -231,16 +230,6 @@ def _fields(part: Part) -> dict[str, object]:
         elif dataclasses.is_dataclass(value) and hasattr(value, "name"):
             found[field.name] = value.name
     return found
-
-
-def _fem_line(part: Part, project: Project) -> str:
-    from cadder.fem.report import status_lines
-
-    try:
-        (line,) = status_lines([part.name], project.parts(), project.verdicts, False, project.spec)
-    except ValueError, KeyError:
-        return part.fem_status
-    return line.removeprefix(part.name).strip()
 
 
 def _source(part: Part, root: Path) -> dict[str, object] | None:

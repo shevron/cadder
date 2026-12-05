@@ -15,7 +15,11 @@ from cadder.part import MaterialPart, Part
 
 def spec_hash(part: MaterialPart) -> str:
     """Hash of everything the check depends on besides geometry (part properties)."""
-    return hashlib.sha256(json.dumps(part.to_dict(), sort_keys=True).encode()).hexdigest()[:16]
+    return _data_hash(part.to_dict())
+
+
+def _data_hash(data: object) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def file_hash(path: Path) -> str:
@@ -113,11 +117,12 @@ def update_verdicts(path: Path, part: MaterialPart, result: FemResult, geometry_
     path.write_text("\n".join(lines))
 
 
-def current_geometry_hash(part: MaterialPart, project: str) -> str:
-    """Hash of the part's cleaned FEM STL as it is now (what a check would hash)."""
+def current_geometry_hash(name: str, project: str) -> str:
+    """Hash of the cleaned FEM STL of the part ``name`` as it is now (what a check would hash);
+    the part is exported from ``project`` (its spec)."""
     with tempfile.TemporaryDirectory() as folder:
         raw = Path(folder) / "raw.stl"
-        export_part_stl(part, raw, project)
+        export_part_stl(name, raw, project)
         return file_hash(clean_stl(raw, Path(folder) / "clean.stl").path)
 
 
@@ -130,10 +135,7 @@ def status_lines(
 ) -> list[str]:
     """One line per part: its FEM state, and whether the last verdict is stale. Checking the
     geometry exports each part from ``project`` (its spec)."""
-    recorded: dict[str, dict[str, str]] = {}
-    if verdicts.is_file():
-        with verdicts.open("rb") as f:
-            recorded = tomllib.load(f)
+    recorded = _recorded(verdicts)
     lines = []
     for name in names:
         match parts.get(name):
@@ -145,7 +147,7 @@ def status_lines(
                     stale = []
                     if entry.get("spec") != spec_hash(part):
                         stale.append("spec")
-                    if check_geometry and entry.get("geometry") != current_geometry_hash(part, project):
+                    if check_geometry and entry.get("geometry") != current_geometry_hash(name, project):
                         stale.append("geometry")
                     changed = " and ".join(stale)
                     state = (
@@ -157,3 +159,74 @@ def status_lines(
                 state = (part.unchecked_state() if part else None) or "no material or FEM data yet"
         lines.append(f"{name:<28} {state}")
     return lines
+
+
+def _recorded(verdicts: Path) -> dict[str, dict[str, str]]:
+    """The verdicts file's entries by part name."""
+    if not verdicts.is_file():
+        return {}
+    with verdicts.open("rb") as f:
+        return tomllib.load(f)
+
+
+def fem_state(part: Part, parts: Mapping[str, Part], verdicts: Path, results: Path) -> dict[str, object]:
+    """A part's FEM state for a viewer (cadder studio), JSON-ready, without exporting anything:
+
+    - ``checked_as``: the part whose check applies (the part, or the original of a mirror image);
+    - ``unchecked``: why no check applies (``None`` if one does);
+    - ``verdict``: the recorded verdict (``verdict``, ``date``, ``geometry`` hash), or ``None``;
+    - ``result``: the latest official result in ``results`` (its ``result.json``, with the
+      ``geometry`` hash of its ``part.stl`` and whether ``report.md`` exists), or ``None``;
+    - each of ``verdict`` and ``result`` has ``stale``: the inputs changed since (``"spec"``, and
+      ``"geometry"`` once :func:`mark_geometry` compared the current geometry);
+    - ``geometry_checked``: whether the geometry was compared.
+    """
+    target = part
+    if isinstance(part, MaterialPart) and part.mirror_of and isinstance(parts.get(part.mirror_of), MaterialPart):
+        target = parts[part.mirror_of]
+    unchecked = target.unchecked_state()
+    state: dict[str, object] = {
+        "part": part.name,
+        "checked_as": target.name,
+        "unchecked": unchecked,
+        "verdict": None,
+        "result": None,
+        "geometry_checked": False,
+    }
+    if unchecked is not None or not isinstance(target, MaterialPart):
+        return state
+    current = spec_hash(target)
+    entry = _recorded(verdicts).get(target.name)
+    if entry is not None:
+        state["verdict"] = {
+            "verdict": entry.get("verdict", ""),
+            "date": entry.get("date", ""),
+            "geometry": entry.get("geometry"),
+            "stale": [] if entry.get("spec") == current else ["spec"],
+        }
+    state["result"] = _result_state(results / target.name, current)
+    return state
+
+
+def _result_state(folder: Path, current_spec: str) -> dict[str, object] | None:
+    """The official result in ``folder`` (a part's), with its input hashes and staleness."""
+    if not (folder / "result.json").is_file():
+        return None
+    data: dict[str, object] = json.loads((folder / "result.json").read_text())
+    spec_file, stl = folder / "part.json", folder / "part.stl"
+    spec = _data_hash(json.loads(spec_file.read_text())) if spec_file.is_file() else None
+    data["geometry"] = file_hash(stl) if stl.is_file() else None
+    data["stale"] = [] if spec == current_spec else ["spec"]
+    data["report"] = (folder / "report.md").is_file()
+    return data
+
+
+def mark_geometry(state: dict[str, object], current: str) -> dict[str, object]:
+    """``state`` (:func:`fem_state`) with ``"geometry"`` added to the ``stale`` of its verdict
+    and result if they were made from other geometry than ``current`` (its hash)."""
+    for key in ("verdict", "result"):
+        entry = state.get(key)
+        if isinstance(entry, dict) and entry.get("geometry") != current and "geometry" not in entry["stale"]:
+            entry["stale"].append("geometry")
+    state["geometry_checked"] = True
+    return state

@@ -65,6 +65,17 @@ class Handlers:
     def _part(self, part_id: str) -> dict[str, object]:
         return scene.part_info(self._find(part_id), self.ids, self.project)
 
+    def _fem(self, part_id: str) -> dict[str, object]:
+        """The part's FEM state (:func:`cadder.fem.report.fem_state`; the geometry not compared)."""
+        from cadder.fem.report import fem_state
+
+        project = self.project
+        return fem_state(self._find(part_id), project.parts(), project.verdicts, project.path("fem"))
+
+    def _fem_folder(self) -> str:
+        """Where the official FEM results are."""
+        return str(self.project.path("fem"))
+
     def _mesh(self, part_id: str) -> bytes:
         part = self._find(part_id)
         path = self.cache_dir / self.sources / f"{scene.fingerprint(part)}.mesh"

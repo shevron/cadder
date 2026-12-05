@@ -6,6 +6,8 @@
 import {
   api,
   ApiError,
+  type FemJobData,
+  type FemState,
   type NodeData,
   type PartInfo,
   type PlatesData,
@@ -44,6 +46,15 @@ export class Store extends EventTarget {
   settings: Settings = loadSettings();
   /** The print plates of the shown assembly (laid out on request), for the query they were made with. */
   plates: { query: string; data: PlatesData | null; error: string | null } | null = null;
+  /** FEM states by part id: first without, then with the geometry compared (FemState.geometry_checked). */
+  fem = new Map<string, FemState | { error: string }>();
+  /** The FEM check started from the page (by anyone: the server runs one at a time). */
+  femJob: FemJobData = { state: "none" };
+  /** The FEM picture shown large (a path in femFileUrl's terms), or null. */
+  femPicture: { name: string; path: string; version: string; pictures: string[] } | null = null;
+  private femLoading = new Set<string>();
+  private femPolling = false;
+  private femEpoch = 0; // counts clearFem(): an answer asked for before is dropped
   private requestId = 0;
   private inFlight = false;
   private dirty = false;
@@ -65,6 +76,7 @@ export class Store extends EventTarget {
       return;
     }
     await this.fromHash();
+    void this.pollFem();
     if (this.view.type === "none" && this.project.assemblies.length) {
       this.show({ type: "assembly", name: this.project.assemblies[0].name });
     }
@@ -160,6 +172,74 @@ export class Store extends EventTarget {
     return info;
   }
 
+  /** The part's FEM state, or null while it loads (asked for on first use). */
+  femState(id: string): FemState | { error: string } | null {
+    const known = this.fem.get(id) ?? null;
+    if (!this.femLoading.has(id) && (!known || ("geometry_checked" in known && !known.geometry_checked && !known.geometry_error))) {
+      void this.loadFem(id, known !== null);
+    }
+    return known;
+  }
+
+  /** Fetch the FEM state: quickly, then with the geometry compared (exports the part: seconds). */
+  private async loadFem(id: string, geometry: boolean): Promise<void> {
+    this.femLoading.add(id);
+    const epoch = this.femEpoch;
+    try {
+      const state = await api.fem(id, geometry);
+      if (epoch === this.femEpoch) this.fem.set(id, state);
+    } catch (error) {
+      if (epoch === this.femEpoch) this.fem.set(id, { error: error instanceof Error ? error.message : String(error) });
+    } finally {
+      this.femLoading.delete(id);
+      this.changed();
+    }
+  }
+
+  /** Forget the FEM states (a check ended, the sources changed): they are asked for again. */
+  private clearFem(): void {
+    this.fem.clear();
+    this.femLoading.clear();
+    this.femEpoch++;
+  }
+
+  showFemPicture(picture: Store["femPicture"]): void {
+    this.femPicture = picture;
+    this.changed();
+  }
+
+  /** Start the official FEM check of a part (``cadder fem NAME --viz``). */
+  async runFem(name: string): Promise<void> {
+    try {
+      this.femJob = await api.startFem(name);
+    } catch (error) {
+      this.femJob = { state: "finished", part: name, code: null, output: [String((error as Error).message ?? error)] };
+    }
+    this.changed();
+    void this.pollFem();
+  }
+
+  /** Follow the running FEM check; when it ends, ask for the FEM states again. */
+  private async pollFem(): Promise<void> {
+    if (this.femPolling) return;
+    this.femPolling = true;
+    try {
+      for (;;) {
+        const job = await api.femJob();
+        const ended = this.femJob.state === "running" && job.state !== "running";
+        this.femJob = job;
+        if (ended) this.clearFem();
+        this.changed();
+        if (job.state !== "running") return;
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      }
+    } catch {
+      // the server is gone: the next check starts polling again
+    } finally {
+      this.femPolling = false;
+    }
+  }
+
   async reload(): Promise<void> {
     try {
       this.generation = (await api.reload()).generation;
@@ -172,6 +252,7 @@ export class Store extends EventTarget {
 
   private async refresh(): Promise<void> {
     this.parts.clear();
+    this.clearFem();
     this.plates = null;
     this.dispatchEvent(new Event("reloaded"));
     try {
@@ -192,6 +273,7 @@ export class Store extends EventTarget {
       }
       if (status.changed !== this.sourcesChanged) {
         this.sourcesChanged = status.changed;
+        this.clearFem(); // the geometry may have changed: compare it again
         this.changed();
       }
     } catch {

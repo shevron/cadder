@@ -83,6 +83,54 @@ def test_unknown_names_are_404(client):
     assert client.get("/api/assembly/slide", params={"values": "[1]"}).status_code == 400
 
 
+def _part_id(client, name):
+    return next(p["id"] for p in client.get("/api/project").json()["parts"] if p["name"] == name)
+
+
+def test_fem_state_of_parts(client):
+    block = client.get(f"/api/part/{_part_id(client, 'block')}/fem").json()
+    assert block["checked_as"] == "block" and block["unchecked"] is None and not block["geometry_checked"]
+    assert {"verdict", "result"} <= set(block)
+    plate = client.get(f"/api/part/{_part_id(client, 'plate')}/fem", params={"geometry": True}).json()
+    assert plate["unchecked"] == "not structural" and plate["result"] is None
+    assert client.get("/api/part/nothing/fem").status_code == 404
+
+
+def test_fem_result_files_are_served_from_the_results_folder(client, tmp_path):
+    (tmp_path / "block" / "viz").mkdir(parents=True)
+    (tmp_path / "block" / "viz" / "push_sheet.png").write_bytes(b"\x89PNG")
+    (tmp_path / "block" / "final.frd").write_text("results")
+    (tmp_path / "secret.png").write_bytes(b"\x89PNG")
+    state = client.app.state.studio
+    state.fem_folder = tmp_path
+    try:
+        response = client.get("/api/fem/block/files/viz/push_sheet.png")
+        assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+        assert client.get("/api/fem/block/files/final.frd").status_code == 404  # not a page's file
+        assert client.get("/api/fem/block/files/..%2Fsecret.png").status_code == 404
+        assert client.get("/api/fem/block/files/viz/none.png").status_code == 404
+    finally:
+        state.fem_folder = None
+
+
+def test_fem_check_runs_the_command_and_keeps_its_output(client, monkeypatch):
+    import sys
+    import time
+
+    from cadder.studio import femjob
+
+    script = "print('block:'); print('  meshing'); raise SystemExit(1)"
+    monkeypatch.setattr(femjob, "fem_command", lambda spec, name: [sys.executable, "-c", script])
+    assert client.get("/api/fem").json()["state"] in ("none", "finished")
+    assert client.post("/api/fem/block").json()["part"] == "block"
+    for _ in range(100):
+        status = client.get("/api/fem").json()
+        if status["state"] == "finished":
+            break
+        time.sleep(0.05)
+    assert status["code"] == 1 and status["output"] == ["block:", "  meshing"] and status["step"] == "meshing"
+
+
 def test_reload_starts_a_new_worker(client):
     before = client.get("/api/status").json()["generation"]
     assert client.post("/api/reload").json()["generation"] == before + 1

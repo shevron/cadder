@@ -2,6 +2,7 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 import { stlUrl, type ConnectionData, type NodeData, type PartInfo, type PartLabel, type SceneData } from "./api";
+import { renderFem } from "./fem";
 import { renderPlates } from "./plates";
 import { walk, type Store } from "./store";
 
@@ -94,7 +95,6 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
             ${row("mass", part.mass_g !== undefined ? `${part.mass_g} g (solid)` : undefined)}
             ${row("print profile", part.profile)}
             ${row("build direction", part.build_direction?.join(", "))}
-            ${row("FEM", part.fem)}
             ${Object.entries(part.fields).filter(([k]) => !SHOWN.has(k)).map(([k, v]) => row(k, Array.isArray(v) ? v.join(" × ") : String(v)))}
             ${row(
               "source",
@@ -109,6 +109,7 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
         : nothing}
       <a href=${stlUrl(node.part!)} download title="Its geometry as printed (print pose)">Download STL</a>
     </p>
+    ${part?.material !== undefined ? renderFem(store, node.part!) : nothing}
     ${connections.length ? renderConnections(node, connections) : nothing}
     ${part && part.handles.length
       ? html`<h3>Handles</h3>

@@ -5,7 +5,9 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 |---|---|
 | ``GET /api/project`` | name, parts, assemblies (with parameters), settings defaults |
 | ``GET /api/assembly/{name}?values={json}`` | the tree, placements, connections, BOM, problems |
-| ``GET /api/part/{id}`` | the part's information (handles, size, mass, FEM state, source) |
+| ``GET /api/part/{id}`` | the part's information (handles, size, mass, source) |
+| ``GET /api/part/{id}/fem?geometry=false`` | its FEM state (:func:`cadder.fem.report.fem_state`) |
+| ``GET /api/part/{id}/fem?geometry=true`` | the same with its current geometry compared (an export: seconds; cached) |
 | ``GET /api/part/{id}/mesh`` | its mesh in its model frame (binary, :func:`scene.mesh_bytes`) |
 | ``GET /api/part/{id}/stl`` | its STL as printed (a download) |
 | ``GET /api/assembly/{name}/plates?values=&bed=220x220&height=200&gap=5`` | its printed parts laid out on beds |
@@ -16,6 +18,9 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 | ``POST /api/diff?a=HEAD&b=WORKTREE`` | starts a design diff (:mod:`cadder.studio.diffjob`) |
 | ``GET /api/diff`` | its state (running, done, error) and step |
 | ``GET /api/diff/data`` | its result (:func:`cadder.diff.report.report_data`: parts, assemblies, meshes) |
+| ``GET /api/fem/{name}/files/{path}`` | a file of the part's official FEM result (pictures, ``report.md``) |
+| ``POST /api/fem/{name}`` | starts its official FEM check, ``cadder fem NAME --viz`` (:mod:`cadder.studio.femjob`) |
+| ``GET /api/fem`` | that check's state (running, finished), exit code and output |
 """
 
 import asyncio
@@ -33,12 +38,16 @@ from fastapi.staticfiles import StaticFiles
 
 from cadder.diff import source
 from cadder.diff.snapshot import WORKTREE
+from cadder.fem.report import current_geometry_hash, mark_geometry
 from cadder.layout import parse_bed
 from cadder.studio.diffjob import DiffJob
+from cadder.studio.femjob import FemJob
 from cadder.studio.worker import NotFoundError, Worker, WorkerError, source_folders, sources_hash
 
 #: The built front end (``make studio``; not committed)
 STATIC_DIR = Path(__file__).parent / "static"
+#: The files of an FEM result the page may fetch, by suffix, and what they are served as
+FEM_FILES = {".png": "image/png", ".md": "text/plain; charset=utf-8", ".json": "application/json"}
 
 
 class _State:
@@ -48,6 +57,10 @@ class _State:
         self.worker = worker
         self.folders = folders
         self.diff: DiffJob | None = None  #: the Changes tab's latest diff
+        self.fem: FemJob | None = None  #: the latest FEM check started from the page
+        self.fem_folder: Path | None = None  #: where the official FEM results are (asked once)
+        #: current geometry hashes of parts, by part name and sources hash
+        self.geometry: dict[tuple[str, str], str] = {}
         self.loaded = sources_hash(folders)  #: the sources the worker loads
         self.changed = False  #: the sources changed since the worker started
 
@@ -75,6 +88,8 @@ def create_app(
             state.worker.close()
             if state.diff is not None:
                 state.diff.stop()
+            if state.fem is not None:
+                state.fem.stop()
 
     app = FastAPI(title="cadder studio", lifespan=lifespan)
     app.state.studio = state
@@ -121,6 +136,40 @@ def create_app(
         filename, data = ask("stl", part_id)
         return _download(data, filename, "model/stl")
 
+    @app.get("/api/part/{part_id}/fem")
+    def fem(part_id: str, geometry: bool = False) -> Any:
+        found = ask("fem", part_id)
+        if not geometry or (found["verdict"] is None and found["result"] is None):
+            return found
+        key = found["checked_as"], sources_hash(state.folders)
+        try:
+            if key not in state.geometry:
+                state.geometry[key] = current_geometry_hash(found["checked_as"], spec)
+        except RuntimeError as error:
+            return found | {"geometry_error": str(error)}
+        return mark_geometry(found, state.geometry[key])
+
+    @app.get("/api/fem/{name}/files/{path:path}")
+    def fem_file(name: str, path: str) -> Response:
+        if state.fem_folder is None:
+            state.fem_folder = Path(ask("fem_folder"))
+        folder = (state.fem_folder / name).resolve()
+        file = (folder / path).resolve()
+        if not file.is_relative_to(folder) or file.suffix not in FEM_FILES or not file.is_file():
+            raise HTTPException(404, f"no FEM result file {name}/{path}")
+        return FileResponse(file, media_type=FEM_FILES[file.suffix], headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/fem/{name}")
+    def start_fem(name: str) -> Any:
+        if state.fem is not None and state.fem.state == "running":
+            raise HTTPException(409, f"the check of {state.fem.part} is still running")
+        state.fem = FemJob(spec, name, root, source_dirs)
+        return state.fem.status()
+
+    @app.get("/api/fem")
+    def fem_job() -> Any:
+        return state.fem.status() if state.fem else {"state": "none"}
+
     @app.get("/api/revisions")
     def revisions() -> Any:
         try:
@@ -155,6 +204,7 @@ def create_app(
     def reload() -> dict[str, object]:
         state.loaded = sources_hash(state.folders)
         state.worker.restart()
+        state.fem_folder = None
         state.changed = False
         return status()
 

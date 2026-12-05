@@ -111,13 +111,13 @@ class FemResult:
         return data
 
 
-def export_part_stl(part: MaterialPart, dest: Path, project: str) -> None:
-    """Export the part in its analysis frame with coarse facets: a subprocess, because the facet
-    count is read when the geometry modules are imported. ``project`` is the project's spec."""
+def export_part_stl(name: str, dest: Path, project: str) -> None:
+    """Export the part ``name`` in its analysis frame with coarse facets: a subprocess, because the
+    facet count is read when the geometry modules are imported. ``project`` is the project's spec."""
     if not project:
-        raise RuntimeError(f"STL export of {part.name}: no project spec to export it from")
+        raise RuntimeError(f"STL export of {name}: no project spec to export it from")
     env = {**os.environ, "CADDER_FN": str(FEM_FACETS)}
-    cmd = [sys.executable, "-m", "cadder", "--project", project, "part", part.name]
+    cmd = [sys.executable, "-m", "cadder", "--project", project, "part", name]
     result = subprocess.run(
         [*cmd, "--stl", str(dest)],
         capture_output=True,
@@ -125,7 +125,7 @@ def export_part_stl(part: MaterialPart, dest: Path, project: str) -> None:
         env=env,
     )
     if result.returncode != 0 or not dest.is_file():
-        raise RuntimeError(f"STL export of {part.name} failed: {result.stderr.strip()[-300:]}")
+        raise RuntimeError(f"STL export of {name} failed: {result.stderr.strip()[-300:]}")
 
 
 def _solver_material(part: MaterialPart) -> SolverMaterial:
@@ -515,7 +515,7 @@ def analyze(
     log(f"  exporting and cleaning the STL ({FEM_FACETS} facets per hole)")
     raw = stl or work / "part_raw.stl"
     if stl is None:
-        export_part_stl(part, raw, options.project)
+        export_part_stl(part.name, raw, options.project)
     clean: CleanStl = clean_stl(raw, work / "part.stl")
     extent = max(clean.bbox[1][i] - clean.bbox[0][i] for i in range(3))
     size_field = _size_field(part, extent, options)

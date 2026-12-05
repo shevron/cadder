@@ -1,5 +1,6 @@
 """The FEM runner against closed-form results, and its building blocks."""
 
+import json
 import math
 
 import numpy as np
@@ -17,7 +18,7 @@ from cadder.fem.evaluate import (
     worst,
 )
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
-from cadder.fem.report import markdown, spec_hash, status_lines
+from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spec_hash, status_lines
 from cadder.fem.runner import RunOptions, analyze, criterion_key
 from cadder.fem.solve import proportional
 from cadder.fem.stl import clean_stl
@@ -309,3 +310,38 @@ def test_status_lines_flag_stale_and_missing_checks(tmp_path):
     verdicts.write_text(entry.replace(spec_hash(part), "old"))
     assert "STALE (spec changed" in status_lines(["beam"], {"beam": part}, verdicts, False)[0]
     assert "no material or FEM data" in status_lines(["other"], {}, verdicts, False)[0]
+
+
+def _result_folder(folder, part, stl_text="solid beam"):
+    """A stand-in for an official result of ``part`` in ``folder``."""
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"part": part.name, "status": "PASS", "criteria": []}))
+    (folder / "part.json").write_text(json.dumps(part.to_dict(), indent=2))
+    (folder / "part.stl").write_text(stl_text)
+
+
+def test_fem_state_gives_the_verdict_the_result_and_what_is_stale(tmp_path):
+    part = beam_part((0, 0, 1))
+    verdicts, results = tmp_path / "verdicts.toml", tmp_path / "results"
+    state = fem_state(part, {"beam": part}, verdicts, results)
+    assert (state["checked_as"], state["unchecked"], state["verdict"], state["result"]) == ("beam", None, None, None)
+    _result_folder(results / "beam", part)
+    geometry = file_hash(results / "beam" / "part.stl")
+    verdicts.write_text(f'[beam]\nverdict = "PASS"\ndate = "2026-01-01"\ngeometry = "{geometry}"\nspec = "old"\n')
+    state = fem_state(part, {"beam": part}, verdicts, results)
+    assert state["verdict"] == {"verdict": "PASS", "date": "2026-01-01", "geometry": geometry, "stale": ["spec"]}
+    assert state["result"]["status"] == "PASS" and state["result"]["stale"] == []
+    assert state["result"]["report"] is False and state["geometry_checked"] is False
+    marked = mark_geometry(state, "other")
+    assert marked["verdict"]["stale"] == ["spec", "geometry"] and marked["result"]["stale"] == ["geometry"]
+    assert mark_geometry(fem_state(part, {"beam": part}, verdicts, results), geometry)["result"]["stale"] == []
+
+
+def test_fem_state_of_a_mirror_image_is_its_originals(tmp_path):
+    part = beam_part((0, 0, 1))
+    image = part.mirrored((0, 1, 0), name="beam_right")
+    _result_folder(tmp_path / "beam", part)
+    state = fem_state(image, {"beam": part, "beam_right": image}, tmp_path / "verdicts.toml", tmp_path)
+    assert state["part"] == "beam_right" and state["checked_as"] == "beam" and state["result"] is not None
+    other = fem_state(beam_part((0, 0, 1)).mirrored((0, 1, 0), name="lone"), {}, tmp_path / "v.toml", tmp_path)
+    assert other["unchecked"] == "covered by beam" and other["result"] is None

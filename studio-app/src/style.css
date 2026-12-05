@@ -167,6 +167,128 @@ wa-split-panel {
 .ok {
   color: #15803d;
 }
+
+/* a part's FEM check (fem.ts) */
+.right h4 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fem-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.fem-status {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: #6b7280;
+}
+.fem-status.PASS {
+  background: #15803d;
+}
+.fem-status.MARGINAL {
+  background: #c2410c;
+}
+.fem-status.FAIL {
+  background: #b91c1c;
+}
+.fem-status.none {
+  color: #5a6170;
+  background: #e5e7eb;
+}
+.fem-fresh {
+  font-size: 12px;
+}
+.fem-fresh.fresh {
+  color: #15803d;
+}
+.fem-fresh.stale {
+  color: #b45309;
+  font-weight: 600;
+}
+.fem-fresh.unknown {
+  color: #8a909c;
+}
+.fem-fresh wa-spinner,
+.right p.muted wa-spinner {
+  font-size: 11px;
+  vertical-align: -1px;
+}
+.fem-used {
+  font-weight: 600;
+}
+.fem-used.MARGINAL {
+  color: #c2410c;
+}
+.fem-used.FAIL {
+  color: #b91c1c;
+}
+.fem-small,
+.fem-step {
+  font-size: 12px;
+}
+.fem-error {
+  color: #b91c1c;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.fem-output pre {
+  max-height: 220px;
+  overflow: auto;
+  font-size: 11px;
+  background: #f3f4f6;
+  padding: 6px;
+  white-space: pre-wrap;
+}
+.fem-sheet {
+  margin: 8px 0;
+}
+.fem-sheet img {
+  width: 100%;
+  border: 1px solid #d9dde3;
+  border-radius: 4px;
+  cursor: zoom-in;
+}
+.fem-sheet figcaption {
+  font-size: 12px;
+  color: #5a6170;
+}
+.fem-dialog {
+  --width: min(1400px, 92vw);
+}
+.fem-dialog img {
+  display: block;
+  max-width: 100%;
+  max-height: 76vh;
+  margin: 0 auto;
+}
+.fem-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.fem-pictures button {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid #c9ced6;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+.fem-pictures button.on {
+  background: #1f6feb;
+  border-color: #1f6feb;
+  color: #fff;
+}
 .muted {
   color: #8a909c;
 }

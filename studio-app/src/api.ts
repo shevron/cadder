@@ -94,7 +94,6 @@ export interface PartInfo extends PartLabel {
   stl: boolean;
   material?: string;
   mass_g?: number;
-  fem?: string;
   profile?: string;
   build_direction?: number[];
 }
@@ -125,6 +124,54 @@ export interface PlatesQuery {
   bed: [number, number];
   height: number | null;
   gap: number;
+}
+
+/** One checked criterion of one load case (cadder.fem.runner.Criterion). */
+export interface CriterionData {
+  name: string;
+  case: string;
+  value: number;
+  limit: number;
+  unit: string;
+  utilization: number;
+  status: string;
+  detail: string;
+}
+
+/** The latest official FEM result of a part (its result.json), with what changed since. */
+export interface FemResultData {
+  status: string;
+  criteria: CriterionData[];
+  checks: { name: string; ok: boolean; detail: string }[];
+  notes: string[];
+  assumed: string[];
+  pictures: string[];
+  seconds: number;
+  finished: string;
+  baseline: { source?: string; finished?: string; status?: string; utilization?: Record<string, number> };
+  geometry: string | null;
+  stale: string[]; // "spec", "geometry": inputs changed since the run
+  report: boolean; // report.md exists
+}
+
+/** A part's FEM state (cadder.fem.report.fem_state). */
+export interface FemState {
+  part: string;
+  checked_as: string; // the part whose check applies (the original of a mirror image)
+  unchecked: string | null; // why no check applies
+  verdict: { verdict: string; date: string; geometry: string | null; stale: string[] } | null;
+  result: FemResultData | null;
+  geometry_checked: boolean;
+  geometry_error?: string;
+}
+
+/** The FEM check started from the page (cadder.studio.femjob). */
+export interface FemJobData {
+  state: "none" | "running" | "finished";
+  part?: string;
+  step?: string;
+  code?: number | null;
+  output?: string[];
 }
 
 export interface StatusData {
@@ -167,12 +214,19 @@ export const api = {
   part: (id: string) => json<PartInfo>(`api/part/${encodeURIComponent(id)}`),
   mesh: async (id: string) => decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
   plates: (query: PlatesQuery) => json<PlatesData>(platesUrl(query, "plates")),
+  fem: (id: string, geometry: boolean) => json<FemState>(`api/part/${encodeURIComponent(id)}/fem?geometry=${geometry}`),
+  femJob: () => json<FemJobData>("api/fem"),
+  startFem: (name: string) => json<FemJobData>(`api/fem/${encodeURIComponent(name)}`, { method: "POST" }),
   status: () => json<StatusData>("api/status"),
   reload: () => json<StatusData>("api/reload", { method: "POST" }),
 };
 
 /** Where to download a part's STL (as printed). */
 export const stlUrl = (id: string) => `api/part/${encodeURIComponent(id)}/stl`;
+
+/** A file of a part's official FEM result (a picture, report.md); `version` busts the cache. */
+export const femFileUrl = (name: string, path: string, version = "") =>
+  `api/fem/${encodeURIComponent(name)}/files/${path.split("/").map(encodeURIComponent).join("/")}?v=${encodeURIComponent(version)}`;
 
 /** The plates' JSON ("plates") or their zip ("plates.zip"). */
 export function platesUrl(query: PlatesQuery, file: "plates" | "plates.zip"): string {

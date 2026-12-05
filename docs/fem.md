@@ -101,6 +101,17 @@ gives the change of every criterion's utilization since then; a diagnostic run (
 elsewhere) is compared with the official result instead. The report also names the governing
 criterion and its overview picture.
 
+**In cadder studio.** The information panel of a part with a material has an FEM section: the
+recorded verdict and whether it is fresh (its spec and geometry are those that were checked) or
+stale (which of them changed), and the latest official result in `fem/results/NAME/` with its
+criteria, the change since the run before, failed sanity checks, the `<case>_sheet.png` overview
+pictures (click for every picture of the run) and the full report. The spec is compared at once;
+comparing the geometry exports the part (a few seconds, cached until the sources change). A mirror
+image shows its original's check. **Run the check** runs the official check, `cadder fem NAME
+--viz`, in a subprocess (one at a time) and shows its progress: it writes the results and updates
+`fem/verdicts.toml` as the command does. The spec is compared with the sources the studio loaded:
+after editing them, Reload.
+
 ## Reading a result
 
 - **Criteria.** Strength: **utilization** = failure index × safety factor, 1.0 at the allowable.

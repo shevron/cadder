@@ -5,6 +5,7 @@ import "@awesome.me/webawesome/dist/styles/layers.css";
 import "@awesome.me/webawesome/dist/styles/themes/default.css";
 import "@awesome.me/webawesome/dist/components/button/button.js";
 import "@awesome.me/webawesome/dist/components/callout/callout.js";
+import "@awesome.me/webawesome/dist/components/dialog/dialog.js";
 import "@awesome.me/webawesome/dist/components/input/input.js";
 import "@awesome.me/webawesome/dist/components/slider/slider.js";
 import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
@@ -17,6 +18,7 @@ import "./changes";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import type { PartInfo } from "./api";
 import { DiffStore } from "./diff";
+import { renderFemDialog } from "./fem";
 import { renderInfo } from "./info";
 import { parentPath, Store } from "./store";
 import { type Badges, renderTree, type TreeState } from "./tree";
@@ -208,6 +210,7 @@ class CadderStudio extends LitElement {
       </wa-split-panel>
       <cadder-changes class="main" .store=${this.diff} ?hidden=${this.tab !== "changes"}></cadder-changes>
       ${this.tab === "settings" ? this.renderSettings() : nothing}
+      ${renderFemDialog(store)}
     `;
   }
 

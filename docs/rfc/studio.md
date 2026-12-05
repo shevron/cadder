@@ -530,7 +530,7 @@ One panel for every part; what it shows follows the part's class (its `to_dict()
 | Selection | Shows |
 |---|---|
 | Any part instance | path; part name, class, description; volume, bbox; source module; handles (kind, size, position); connections (to which handle of which node, joint, value, limits); quantity in the current assembly |
-| … a printed part | + material, profile, build direction, mass estimate, FEM status, STL download |
+| … a printed part | + material, profile, build direction, mass estimate, STL download; its FEM check: verdict, fresh or stale, the latest result's criteria and pictures, a button that runs it ([FEM](../fem.md#running-a-check)) |
 | … a purchased part | + its fields (size, length, standard) |
 | Assembly | description, parameters, BOM (click a row to highlight those instances), exposed handles, check results, plates download |
 
