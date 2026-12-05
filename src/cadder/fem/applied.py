@@ -123,9 +123,27 @@ def rigid_load(tie: RigidTie, load: RigidLoad) -> dict[int, Vec3]:
 def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> list[Supports]:
     """The constrained node sets of a part's supports."""
     return [
-        Supports(frozenset(covered_nodes(_cover(mesh, s.region, f"support {s.name}"))), s.constrain, s.name, s.pushes)
+        Supports(
+            frozenset(covered_nodes(_cover(mesh, s.region, f"support {s.name}"))),
+            s.constrain,
+            s.name,
+            s.pushes,
+            s.preload,
+        )
         for s in supports
     ]
+
+
+def preload_forces(mesh: Mesh, supports: Sequence[Support]) -> dict[int, Vec3]:
+    """Nodal forces of the screws' preloads on their head seats (empty if no support has one)."""
+    forces: dict[int, Vec3] = {}
+    for s in supports:
+        if s.preload is None:
+            continue
+        for n, f in force_on_region(mesh, s.region, s.preload, f"preload of support {s.name}").items():
+            old = forces.get(n, (0.0, 0.0, 0.0))
+            forces[n] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
+    return forces
 
 
 def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: Sequence[RigidTie] = ()) -> Vec3:

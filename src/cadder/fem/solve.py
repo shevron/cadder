@@ -14,13 +14,13 @@ import numpy as np
 from cadder.fem import applied
 from cadder.fem.ccx import DEFAULT_SOLVER, Results, RigidTie, SolverMaterial, Supports, run_ccx, write_input
 from cadder.fem.mesh import Mesh
-from cadder.part import MaterialPart, push_axis
+from cadder.part import MaterialPart, force_axis, push_axis
 from cadder.types import Vec3
 
 #: Cores CalculiX may use in total (the performance cores of a laptop).
 MAX_THREADS = 8
 #: Solves a load case may take to find where its push-only supports stay in contact.
-MAX_CONTACT_SOLVES = 20
+MAX_CONTACT_SOLVES = 40
 #: A push-only face is released when it pulls more than this share of the largest face force, and
 #: taken back when it moves into its base by more than this share of the largest movement.
 PULL_TOL, PRESS_TOL = 1e-3, 1e-3
@@ -133,13 +133,19 @@ def _solve_case(
     inp_stem: Path,
     threads: int,
     log: Callable[[str], None],
+    start: Sequence[Supports] | None = None,
 ) -> tuple[Results, list[Supports], int]:
     """Write and solve one load case (its input file is ``<inp_stem>_<name>.inp``), again until
-    its push-only supports hold only nodes in contact; the results, those supports and the
-    number of solves."""
+    its push-only supports hold only nodes in contact (from those in ``start``, if given); the
+    results, those supports and the number of solves."""
     inp = inp_stem.with_name(f"{inp_stem.name}_{name}.inp")
     active = list(supports)
-    if held_without_contact(mesh, supports):
+    if start is not None:
+        active = [
+            s if s.pushes is None else dataclasses.replace(s, nodes=b.nodes)
+            for s, b in zip(supports, start, strict=True)
+        ]
+    elif held_without_contact(mesh, supports):
         # start out of contact: a face is taken back where the part presses into its base. Starting
         # in contact everywhere would peel a lifted part off its base a row of faces per solve.
         active = [
@@ -182,6 +188,13 @@ def solve_cases(
         body[case.name] = acceleration is not None
 
     push_only = any(s.pushes is not None for s in supports)
+    preload = applied.preload_forces(mesh, part.fem.supports)
+    settle_solves, start, clamped, notes = 0, None, None, []
+    if preload:
+        supports, start, clamped, settle_solves = _settle(
+            supports, preload, mesh, material, part.axis, ties, solver, work / tag, log
+        )
+        notes += _contact_notes("preload alone", supports, start)
     base_of: dict[str, tuple[str, float]] = {}
     bases: list[str] = []
     for case in part.fem.load_cases:
@@ -191,7 +204,8 @@ def solve_cases(
                 if accelerations[case.name] or accelerations[earlier]
                 else proportional(forces[earlier], forces[case.name])
             )
-            if k is not None and (k > 0 or not push_only):  # a reversed load changes the contact
+            # a reversed load changes the contact; a preload doesn't scale with the load
+            if k is not None and not preload and (k > 0 or not push_only):
                 base_of[case.name] = (earlier, k)
                 break
         else:
@@ -212,19 +226,74 @@ def solve_cases(
         inp_stem=work / tag,
         threads=threads,
         log=log,
+        start=start,
     )
     with ThreadPoolExecutor(max_workers=len(bases)) as pool:
         solved = dict(zip(bases, pool.map(run, bases), strict=True))
-    results, active, notes = {}, {}, []
+    results, active = {}, {}
     for case in part.fem.load_cases:
         base, k = base_of.get(case.name, (case.name, 1.0))
         if base != case.name:
             log(f"    {case.name}: {k:g} × {base} (linear, not solved again)")
         results[case.name] = solved[base][0].scaled(k) if base != case.name else solved[base][0]
+        if clamped is not None:  # the limits judge how the load moves the clamped part
+            results[case.name] = results[case.name].moved_from(clamped)
         active[case.name] = solved[base][1]
-        notes += [
-            f"{case.name}: {len(now.nodes) / len(whole.nodes):.0%} of push-only support {whole.name} in contact"
-            for whole, now in zip(supports, solved[base][1], strict=True)
-            if whole.pushes is not None
-        ]
-    return Solved(mesh, results, forces, body, sum(solves for _, _, solves in solved.values()), ties, active, notes)
+        notes += _contact_notes(case.name, supports, solved[base][1])
+    solves = settle_solves + sum(n for _, _, n in solved.values())
+    return Solved(mesh, results, forces, body, solves, ties, active, notes)
+
+
+def _contact_notes(name: str, supports: Sequence[Supports], active: Sequence[Supports]) -> list[str]:
+    """How much of each push-only support is in contact."""
+    return [
+        f"{name}: {len(now.nodes) / len(whole.nodes):.0%} of push-only support {whole.name} in contact"
+        for whole, now in zip(supports, active, strict=True)
+        if whole.pushes is not None
+    ]
+
+
+def _settle(
+    supports: list[Supports],
+    preload: Forces,
+    mesh: Mesh,
+    material: SolverMaterial,
+    axis: Vec3,
+    ties: Sequence[RigidTie],
+    solver: str,
+    inp_stem: Path,
+    log: Callable[[str], None],
+) -> tuple[list[Supports], list[Supports], Results, int]:
+    """Solve the screws' preloads alone, their head seats free along the screw: the supports with
+    each seat then held where it settled, the contact the preload made, its results and the
+    solves taken."""
+    loose = []
+    for s in supports:
+        if s.preload is not None:
+            free = force_axis(s.preload)
+            x, y, z = (c and i != free for i, c in enumerate(s.constrain))
+            s = dataclasses.replace(s, constrain=(x, y, z), preload=None)
+        loose.append(s)
+    name = "preload"
+    results, contact, solves = _solve_case(
+        name,
+        mesh,
+        material,
+        axis,
+        loose,
+        ties,
+        {name: preload},
+        {name: None},
+        solver,
+        inp_stem,
+        max(1, min(MAX_THREADS, os.cpu_count() or 1)),
+        log,
+    )
+    settled = []
+    for s in supports:
+        if s.preload is not None:
+            along = force_axis(s.preload)
+            assert along is not None
+            s = dataclasses.replace(s, settled=tuple((n, results.displacement[n][along]) for n in sorted(s.nodes)))
+        settled.append(s)
+    return settled, contact, results, solves

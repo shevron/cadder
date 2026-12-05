@@ -1,17 +1,14 @@
-"""FEM loads of belt drives (a stepper motor on its mount and the belt runs it pulls) and of the
-screws that clamp a part to its base.
+"""FEM loads of belt drives: a stepper motor on its mount and the belt runs it pulls.
 
 Forces in N, torques in N·mm, lengths in mm. A project states its own (usually ASSUMED) values
 once, as instances of these classes, and its parts' load cases read them.
 """
 
-import dataclasses
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from cadder.geometry import lever_couple
 from cadder.hardware import PULLEY_SPEC
-from cadder.part import Force, Load, LoadCase, Moment, RigidLoad
+from cadder.part import Force, Load, Moment, RigidLoad
 from cadder.regions import Region
 from cadder.types import Vec3
 
@@ -102,20 +99,3 @@ def motor_rigid_loads(
         torque = motor.stall_torque
         loads.append(RigidLoad(body, moment=(torque * shaft[0], torque * shaft[1], torque * shaft[2])))
     return loads
-
-
-def screw_preload(seat: Region, toward_base: Vec3, preload_n: float) -> Force:
-    """The preload of a screw that clamps a part to its base: ``preload_n`` (N) on the seat of
-    its head, pressing the part toward the base along the unit vector ``toward_base``.
-
-    The seat must be free along that axis (the screw's pull is this force; its stretch is not
-    modeled, so the head seat carries the preload and no more), and the base must be a push-only
-    support (``Support.pushes``). The preload then keeps the part on its base until a load lifts
-    it off, as a clamped joint does. Add it to every load case with :func:`preloaded`."""
-    return Force(seat, (toward_base[0] * preload_n, toward_base[1] * preload_n, toward_base[2] * preload_n))
-
-
-def preloaded(cases: Sequence[LoadCase], preloads: Sequence[Force]) -> tuple[LoadCase, ...]:
-    """``cases`` with the ``preloads`` (see :func:`screw_preload`) added to each: a screw clamps
-    in every case, and its preload acts continuously."""
-    return tuple(dataclasses.replace(case, loads=(*case.loads, *preloads)) for case in cases)

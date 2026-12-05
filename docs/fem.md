@@ -64,13 +64,17 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   solve instead of peeling off a row of faces per solve. The report notes how much of each
   push-only support stayed in contact. A foot clamped to its base by screws:
   - its underside is a push-only support;
-  - each screw's preload is a load on its head's seat (`loads.screw_preload`, added to every
-    case with `loads.preloaded`), and that seat is held only across the screw (free along it);
+  - each screw's head seat is a support with `preload` (the screw's pull on it, e.g.
+    `(0, 0, -150)`), held across the screw;
   - friction is a zone of radius `BOND_RADIUS` (8 mm) round the screw (`regions.bond_zone`),
     held only in the plane of the base.
 
-  The preload then keeps the foot down until a load lifts it off. The screw's stretch is not
-  modeled, so a head seat carries exactly its preload. The preload acts in every case, so
+  The check first solves the preloads alone, with the seats free along the screws, so they
+  squeeze the foot onto its base. In every load case each seat then stays where the preload left
+  it: a steel screw is far stiffer than a printed part. The foot stays down until a load lifts
+  it off the base round the screws, and the report notes the contact under the preload alone.
+  Displacements (and so the limits) count from the clamped part, not the unloaded one. The head
+  is not checked for lifting off its seat. The preload is in every case's stress, so
   sustained cases judge it against the creep-reduced strength. Where a stiff part holds a seat, the seat is a
   support in that direction, not a load.
 - **Rigid bodies** (`RigidBody`): a stiff body fastened to the part, such as a motor screwed to its

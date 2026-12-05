@@ -41,8 +41,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
 - **Sustained** load cases (belt tension, springs) are judged against the creep-reduced strength,
   so they can govern over a larger peak case.
 - **Modeling limits:** supports are fixed constraints without friction; push-only ones only
-  push, on the faces that stay in contact; a screw's preload, where given, is a load on its
-  head's seat in every case (`screw_preload`),
+  push, on the faces that stay in contact; a support with `preload` is a screw's head seat:
+  the preload alone squeezes the part onto its base first, then the seat is held where it
+  settled (a stiff screw),
   loads are spread over regions or act on a rigid body fastened to the part (its seats bonded:
   the part can't deform under it, and its limits are judged at its reference point), and the material values and infill knockdowns are assumptions
   (expect ±30-50 %).

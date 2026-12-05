@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cadder.fem.mesh import Mesh
+from cadder.part import force_axis
 from cadder.tools import find_ccx
 from cadder.types import Vec3
 
@@ -34,12 +35,16 @@ class SolverMaterial:
 @dataclass(frozen=True)
 class Supports:
     """Nodes held in the directions marked in ``constrain``; with ``pushes``, a resting contact
-    that may only push the part that way (see :class:`cadder.part.Support`)."""
+    that may only push the part that way; with ``preload``, a screw's head seat (see
+    :class:`cadder.part.Support`), held after the preload at the displacements in ``settled``
+    (node, displacement along the preload's axis)."""
 
     nodes: frozenset[int]
     constrain: tuple[bool, bool, bool]
     name: str = ""
     pushes: Vec3 | None = None
+    preload: Vec3 | None = None
+    settled: tuple[tuple[int, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,20 @@ class Results:
             {n: (s[0] * k, s[1] * k, s[2] * k, s[3] * k, s[4] * k, s[5] * k) for n, s in self.stress.items()},
             {n: (r[0] * k, r[1] * k, r[2] * k) for n, r in self.reaction.items()},
             {n: (u[0] * k, u[1] * k, u[2] * k) for n, u in self.tie_motion.items()},
+        )
+
+    def moved_from(self, start: Results) -> Results:
+        """These results with displacements counted from ``start`` (e.g. a part clamped by its
+        screws' preload) instead of from the unloaded part; stresses and reactions stay total."""
+
+        def less(u: Vec3, u0: Vec3) -> Vec3:
+            return (u[0] - u0[0], u[1] - u0[1], u[2] - u0[2])
+
+        return Results(
+            {n: less(u, start.displacement[n]) for n, u in self.displacement.items()},
+            self.stress,
+            self.reaction,
+            {n: less(u, start.tie_motion[n]) for n, u in self.tie_motion.items()},
         )
 
     def tie(self, tie: RigidTie) -> tuple[Vec3, Vec3]:
@@ -145,9 +164,12 @@ def write_input(
         out += ["*NSET, NSET=TIEPOINTS", ",".join(str(n) for tie in ties for n in _tie_nodes(tie))]
     out += ["*STEP", f"*STATIC, SOLVER={solver}" if solver else "*STATIC", "*BOUNDARY"]
     for index, support in enumerate(supports):
+        moved = force_axis(support.preload) if support.preload is not None and support.settled else None
         for dof, fixed in enumerate(support.constrain, start=1):
-            if fixed:
+            if fixed and dof - 1 != moved:
                 out.append(f"SUP{index},{dof},{dof}")
+        if moved is not None:
+            out += [f"{n},{moved + 1},{moved + 1},{u:.8g}" for n, u in support.settled]
     if forces:
         out.append("*CLOAD")
         for node, f in forces.items():

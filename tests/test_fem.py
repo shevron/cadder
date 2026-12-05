@@ -23,7 +23,6 @@ from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spe
 from cadder.fem.runner import RunOptions, analyze, criterion_key
 from cadder.fem.solve import proportional, update_contact
 from cadder.fem.stl import clean_stl
-from cadder.loads import preloaded, screw_preload
 from cadder.part import (
     DisplacementLimit,
     FemSpec,
@@ -233,17 +232,13 @@ def test_a_screw_preload_keeps_a_part_on_its_base_until_a_load_lifts_it(tmp_path
     lifted = resting_beam_part(LOAD_N)
     assert lifted.fem is not None
     head = Box((L - 10, -1, H - 0.5), (L, W + 1, H + 0.5), facing=(0, 0, 1))
-    clamped = dataclasses.replace(
-        lifted,
-        fem=dataclasses.replace(
-            lifted.fem, load_cases=preloaded(lifted.fem.load_cases, [screw_preload(head, (0, 0, -1), 5 * LOAD_N)])
-        ),
-    )
-    assert clamped.fem is not None and len(clamped.fem.load_cases[0].loads) == 2
+    screw = Support("screw", head, "a screw's head", constrain=(False, False, True), preload=(0, 0, -5 * LOAD_N))
+    clamped = dataclasses.replace(lifted, fem=dataclasses.replace(lifted.fem, supports=(*lifted.fem.supports, screw)))
     free = analyze(lifted, tmp_path / "free", options, lambda _: None, stl)
     held = analyze(clamped, tmp_path / "held", options, lambda _: None, stl)
     tip = {name: next(c.value for c in r.criteria if c.name == "tip") for name, r in (("free", free), ("held", held))}
     assert tip["held"] < 0.05 * tip["free"]
+    assert any(n.startswith("preload alone:") for n in held.notes)
     assert all(c.ok for c in held.checks), [c.detail for c in held.checks if not c.ok]
 
 
@@ -267,7 +262,12 @@ def test_a_support_pushes_along_a_constrained_axis_and_is_serialized_only_when_i
         Support("base", region, "", constrain=(False, False, True), pushes=(1, 0, 0))
     with pytest.raises(ValueError, match="pushes"):
         Support("base", region, "", pushes=(0, 1, 1))
+    with pytest.raises(ValueError, match="preload"):
+        Support("head", region, "", constrain=(True, True, False), preload=(0, 0, -100))
+    with pytest.raises(ValueError, match="preload"):
+        Support("head", region, "", preload=(0, 1, -100))
     assert "pushes" not in plain(Support("wall", region, ""))
+    assert "preload" not in plain(Support("wall", region, ""))
     assert plain(Support("base", region, "", pushes=(0, 0, 1)))["pushes"] == [0, 0, 1]
 
 

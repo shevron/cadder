@@ -179,6 +179,12 @@ class Support:
     support is a resting contact along that axis: it can only push the part that way. The check
     releases the nodes it would have to pull and solves again until every node it holds is pushed
     (and none it released is pressed into the base).
+
+    With ``preload`` (a force along one constrained axis, N, e.g. ``(0, 0, -150)``) the support is
+    the seat of a screw's head that clamps the part to a push-only base. First the preload alone
+    squeezes the part onto its base, with the seat free along that axis. Then, in every load case,
+    the seat stays where the preload left it along that axis: the screw is far stiffer than a
+    printed part, so its head barely moves once tightened.
     """
 
     name: str
@@ -186,14 +192,29 @@ class Support:
     description: str
     constrain: tuple[bool, bool, bool] = (True, True, True)
     pushes: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
+    preload: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
 
     def __post_init__(self) -> None:
-        """A push-only support pushes along one of its constrained axes."""
-        if self.pushes is None:
-            return
-        axis = push_axis(self.pushes)
-        if axis is None or not self.constrain[axis]:
-            raise ValueError(f"support {self.name}: pushes must be a constrained axis direction, got {self.pushes}")
+        """A push-only support pushes, and a preload acts, along one of the constrained axes."""
+        if self.pushes is not None:
+            axis = push_axis(self.pushes)
+            if axis is None or not self.constrain[axis]:
+                raise ValueError(
+                    f"support {self.name}: pushes must be a constrained axis direction, got {self.pushes}"
+                )
+        if self.preload is not None:
+            axis = force_axis(self.preload)
+            if axis is None or not self.constrain[axis] or self.pushes is not None:
+                raise ValueError(
+                    f"support {self.name}: preload must be a force along a constrained axis, not on a push-only "
+                    f"support, got {self.preload}"
+                )
+
+
+def force_axis(force: Vec3) -> int | None:
+    """The axis (0, 1, 2) a force acts along, if it has exactly one nonzero component."""
+    nonzero = [i for i, c in enumerate(force) if c]
+    return nonzero[0] if len(nonzero) == 1 else None
 
 
 def push_axis(direction: Vec3) -> int | None:
