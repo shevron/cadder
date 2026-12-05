@@ -41,7 +41,8 @@ the part's JSON (relative to the repository root), which describe its modeling c
 - **Sustained** load cases (belt tension, springs) are judged against the creep-reduced strength,
   so they can govern over a larger peak case.
 - **Modeling limits:** supports are fixed constraints (no contact, friction or bolt preload),
-  loads are spread over regions, and the material values and infill knockdowns are assumptions
+  loads are spread over regions or act on a rigid body fastened to the part (its seats bonded:
+  the part can't deform under it, and its limits are judged at its reference point), and the material values and infill knockdowns are assumptions
   (expect ±30-50 %).
 - **Results** stay in `fem/results/NAME/`: `report.md` (the verdict, the governing criterion,
   every criterion with details, the **change since the previous run** or, for a diagnostic run,
@@ -54,7 +55,7 @@ the part's JSON (relative to the repository root), which describe its modeling c
 
 1. **Look at the inputs:** `uv run cadder part NAME --json` (one call: frame, build direction,
    print profile, material with `assumed` flags, load cases with `source`/`assumed`/`sustained`,
-   supports, displacement limits, and the project's `notes`).
+   supports, displacement limits, rigid bodies and their limits, and the project's `notes`).
    - If the part has no material or FEM data (a plain `Part`), or `fem_status` is not
      `specified`, stop and report **needs input** with what is missing. Do not invent a spec.
 2. **Run the official check, in the foreground:** `uv run cadder fem NAME --viz` with the Bash

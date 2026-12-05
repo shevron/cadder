@@ -55,8 +55,23 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   screw can be modeled as a bonded zone of radius `BOND_RADIUS` (8 mm) round the screw
   (`regions.bond_zone`) on top of a z-only support for the rest of the foot. Where a stiff part
   holds a seat, the seat is a support in that direction, not a load.
+- **Rigid bodies** (`RigidBody`): a stiff body fastened to the part, such as a motor screwed to its
+  plate. The mesh nodes on its `seats` (the clamped areas) move with it as one rigid body, so the
+  part can't deform where the body holds it, as in the real joint; the body has a `reference`
+  point, such as a pulley's belt center. `regions.clamp_zone` gives a screw's clamped area: a ring
+  on the face out to where the pressure cone under the head (`CLAMP_CONE_DEG`, 30°, *assumed*)
+  meets it. Seating a bolted, preloaded joint this way is bonded, which holds while the loads stay
+  well below the screws' preload. `RigidLoad` puts a force (at its `point`, default the
+  reference) and a couple on the body; `cadder.loads.motor_rigid_loads` gives a belt-driving
+  motor's loads this way. Loading the body instead of spreading the loads over the face it sits
+  on puts each force where it really acts and leaves the face as stiff as the body makes it.
 - **Displacement limits** (`DisplacementLimit`): per region and direction; the default when a part
-  states none is 0.1 mm magnitude. Several limits on one region give directional budgets.
+  states none is 0.1 mm magnitude. Several limits on one region give directional budgets. A rigid
+  body's motion is judged at its reference: `RigidShiftLimit` (mm, a point carried by the body,
+  along a direction or as a magnitude) and `RigidTiltLimit` (degrees, how far the body turns a
+  given axis, such as a motor shaft: turning about the axis itself doesn't count). They say what
+  matters for the body (where a pulley goes, how far its shaft tilts) instead of the largest
+  movement over a face, which a tilt turns into a number that grows with the face's size.
 - **Safety factor:** `FemSpec.safety_factor` (default 3), overridable per load case.
 - **Parts that share a design** build their spec from one description placed in each part's
   frame with a `Placement` (`cadder.regions`); an exact mirror image is a part with `mirror_of`
@@ -160,7 +175,8 @@ from the recorded member results, and also after a `fem` of all its members. It 
 
 - FDM parts are not solid: the infill knockdown is a guess, and layer adhesion and under-extrusion
   vary. Expect ±30-50 % on stress and stiffness; hence the large safety factors.
-- No contact, friction, bolt preload or nonlinear material; bolted joints are supports.
+- No contact, friction, bolt preload or nonlinear material; bolted joints are supports or rigid
+  bodies bonded on their seats.
 - Loads are uniform traction over the covered area unless `bearing=True` (axle bores); a flat
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin

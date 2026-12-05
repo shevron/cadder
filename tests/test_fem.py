@@ -8,8 +8,8 @@ import pytest
 from demo.project import LIBRARY
 from pythonscad import cube, export
 
-from cadder.fem.applied import force_on_region, moment_on_region, net_force
-from cadder.fem.ccx import Supports, local_axes
+from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
+from cadder.fem.ccx import RigidTie, Supports, local_axes
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -28,9 +28,13 @@ from cadder.part import (
     Force,
     LoadCase,
     PrintedPart,
+    RigidBody,
+    RigidLoad,
+    RigidShiftLimit,
+    RigidTiltLimit,
     Support,
 )
-from cadder.regions import Box, Cylinder, Placement
+from cadder.regions import Box, Cylinder, Placement, clamp_zone
 from cadder.testing.plugin import needs_solvers
 
 L, W, H = 100.0, 10.0, 5.0
@@ -101,6 +105,83 @@ def test_cantilever_matches_timoshenko(tmp_path, build, modulus):
     tip = next(c for c in result.criteria if c.name == "tip")
     assert tip.value == pytest.approx(expected, rel=0.03)
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+
+
+TIP = (L, W / 2, H / 2)  #: the rigid block's reference: the middle of the beam's end face
+
+
+def rigid_tip_beam_part() -> PrintedPart:
+    """The cantilever of :func:`beam_part` with a rigid block on its end face, loaded through it."""
+    end_face = Box((L - 0.5, -1, -1), (L + 0.5, W + 1, H + 1), facing=(1, 0, 0))
+    spec = FemSpec(
+        load_cases=(LoadCase("tip", "", (RigidLoad("block", force=(0, 0, -LOAD_N)),), "test"),),
+        supports=(Support("wall", Box((-0.5, -1, -1), (0.5, W + 1, H + 1), facing=(-1, 0, 0)), ""),),
+        rigid_bodies=(RigidBody("block", (end_face,), TIP, "a stiff block on the end face"),),
+        rigid_limits=(
+            RigidShiftLimit("drop", "block", 5.0, (0, 0, 1)),
+            RigidTiltLimit("slope", "block", 5.0, (1, 0, 0)),
+        ),
+    )
+    profile = LIBRARY.profile()
+    return PrintedPart(
+        name="rigid_tip_beam",
+        description="test beam with a rigid block",
+        builder=lambda: cube([L, W, H]),
+        build_direction=(0, 0, 1),
+        profile=profile,
+        material=LIBRARY.material(profile.material),
+        fem=spec,
+    )
+
+
+@needs_solvers
+def test_a_rigid_body_moves_with_the_beam_end_it_is_fastened_to(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = rigid_tip_beam_part()
+    result = analyze(part, tmp_path, RunOptions(size=4.0, refine="always", graded=False), lambda _: None, stl)
+    properties = part.effective_properties()
+    slope = math.degrees(LOAD_N * L**2 / (2 * properties["e_transverse_mpa"] * W * H**3 / 12))
+    rows = {c.name: c for c in result.criteria}
+    drop = expected_tip(properties["e_transverse_mpa"], properties["g_axial_mpa"])
+    assert rows["drop"].value == pytest.approx(drop, rel=0.03)
+    assert rows["slope"].value == pytest.approx(slope, rel=0.03)
+    assert rows["slope"].unit == "°"
+    assert "default_displacement" not in rows
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+
+
+def test_a_rigid_load_away_from_the_reference_adds_its_couple():
+    tie = RigidTie("motor", frozenset({1, 2}), 10, 11, (0.0, 0.0, 0.0))
+    forces = rigid_load(tie, RigidLoad("motor", force=(2.0, 0.0, 0.0), moment=(0, 0, 1.0), point=(0.0, 3.0, 0.0)))
+    assert forces[10] == (2.0, 0.0, 0.0)
+    assert forces[11] == pytest.approx((0.0, 0.0, 1.0 - 6.0))
+    assert net_force(forces, ties=[tie]) == (2.0, 0.0, 0.0)
+
+
+def test_rigid_limits_judge_a_point_on_the_body_and_the_tilt_of_its_axis():
+    body = RigidBody("motor", (Box((0, 0, 0), (1, 1, 1)),), (0.0, 0.0, 0.0), "")
+    rotation = (0.0, 0.0, math.radians(1.0))
+    tip = RigidShiftLimit("tip", "motor", 1.0, (0, 1, 0), point=(10.0, 0.0, 0.0))
+    assert tip.value(body, (0.0, 0.5, 0.0), rotation) == pytest.approx(0.5 + 10 * math.radians(1.0))
+    assert RigidTiltLimit("tilt", "motor", 1.0, (1, 0, 0)).value(body, (0, 0, 0), rotation) == pytest.approx(1.0)
+    assert RigidTiltLimit("spin", "motor", 1.0, (0, 0, 1)).value(body, (0, 0, 0), rotation) == pytest.approx(0.0)
+
+
+def test_a_rigid_load_or_limit_must_name_a_rigid_body():
+    support = (Support("wall", Box((0, 0, 0), (1, 1, 1)), ""),)
+    with pytest.raises(ValueError, match="no rigid body"):
+        FemSpec((LoadCase("a", "", (RigidLoad("motor"),), "test"),), support)
+    tilt = RigidTiltLimit("t", "motor", 1, (1, 0, 0))
+    with pytest.raises(ValueError, match="rigid body"):
+        FemSpec((LoadCase("a", "", (), "test"),), support, rigid_limits=(tilt,))
+
+
+def test_a_clamp_zone_is_a_ring_on_the_face_under_the_pressure_cone():
+    zone = clamp_zone((0.0, 5.0, 0.0), (0, -1, 0), head_dia=5.5, grip=5.0, hole_dia=3.4)
+    assert zone.facing == (0, -1, 0)
+    assert zone.inner_radius == pytest.approx(1.7)
+    assert 2.75 < zone.radius < 2.75 + 5.0
 
 
 def test_read_msh_drops_nodes_left_in_no_element(tmp_path):

@@ -4,7 +4,7 @@ import math
 import os
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from cadder.fem.mesh import Mesh
@@ -40,12 +40,27 @@ class Supports:
 
 
 @dataclass(frozen=True)
+class RigidTie:
+    """Mesh nodes that move as one rigid body with two extra nodes at ``point``: the reference
+    node (its translation; forces on it act on the body) and the rotation node (its displacement
+    is the body's rotation in radians; forces on it are couples)."""
+
+    name: str
+    nodes: frozenset[int]
+    reference_node: int
+    rotation_node: int
+    point: Vec3
+
+
+@dataclass(frozen=True)
 class Results:
     """Nodal results of one run."""
 
-    displacement: dict[int, Vec3]
+    displacement: dict[int, Vec3]  #: mesh nodes
     stress: dict[int, Tensor]  #: global axes
     reaction: dict[int, Vec3]
+    #: the reference and rotation nodes of rigid ties (see :class:`RigidTie`)
+    tie_motion: dict[int, Vec3] = field(default_factory=dict)
 
     def scaled(self, k: float) -> Results:
         """The results of a load case ``k`` times as large (the analysis is linear)."""
@@ -53,7 +68,12 @@ class Results:
             {n: (u[0] * k, u[1] * k, u[2] * k) for n, u in self.displacement.items()},
             {n: (s[0] * k, s[1] * k, s[2] * k, s[3] * k, s[4] * k, s[5] * k) for n, s in self.stress.items()},
             {n: (r[0] * k, r[1] * k, r[2] * k) for n, r in self.reaction.items()},
+            {n: (u[0] * k, u[1] * k, u[2] * k) for n, u in self.tie_motion.items()},
         )
+
+    def tie(self, tie: RigidTie) -> tuple[Vec3, Vec3]:
+        """Translation (mm) and rotation (radians) of a rigid tie's body."""
+        return self.tie_motion[tie.reference_node], self.tie_motion[tie.rotation_node]
 
 
 def local_axes(axis: Vec3) -> tuple[Vec3, Vec3, Vec3]:
@@ -86,13 +106,17 @@ def write_input(
     forces: Mapping[int, Vec3],
     acceleration: Vec3 | None = None,
     solver: str = DEFAULT_SOLVER,
+    ties: Sequence[RigidTie] = (),
 ) -> None:
-    """Write a static analysis deck with the given supports, nodal forces and body acceleration."""
+    """Write a static analysis deck with the given supports, rigid ties, nodal forces (on mesh
+    nodes and on the ties' reference and rotation nodes) and body acceleration."""
     e1, e2, _ = local_axes(axis)
     m = material
     g_transverse = m.modulus_transverse / (2 * (1 + m.nu_transverse))
     out = ["*NODE, NSET=ALL"]
     out += [f"{n},{p[0]:.6g},{p[1]:.6g},{p[2]:.6g}" for n, p in mesh.nodes.items()]
+    for tie in ties:
+        out += [f"{n},{tie.point[0]:.6g},{tie.point[1]:.6g},{tie.point[2]:.6g}" for n in _tie_nodes(tie)]
     out.append("*ELEMENT, TYPE=C3D10, ELSET=EALL")
     out += [f"{i + 1}," + ",".join(map(str, tet)) for i, tet in enumerate(mesh.tets)]
     out += [
@@ -110,6 +134,12 @@ def write_input(
     for index, support in enumerate(supports):
         out.append(f"*NSET, NSET=SUP{index}")
         out += [str(n) for n in sorted(support.nodes)]
+    for index, tie in enumerate(ties):
+        out.append(f"*NSET, NSET=TIE{index}")
+        out += [str(n) for n in sorted(tie.nodes)]
+        out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
+    if ties:
+        out += ["*NSET, NSET=TIEPOINTS", ",".join(str(n) for tie in ties for n in _tie_nodes(tie))]
     out += ["*STEP", f"*STATIC, SOLVER={solver}" if solver else "*STATIC", "*BOUNDARY"]
     for index, support in enumerate(supports):
         for dof, fixed in enumerate(support.constrain, start=1):
@@ -123,8 +153,15 @@ def write_input(
         acceleration_magnitude = math.sqrt(sum(c * c for c in acceleration))
         direction = ",".join(f"{-c / acceleration_magnitude:.8g}" for c in acceleration)
         out += ["*DLOAD", f"EALL,GRAV,{acceleration_magnitude:.8g},{direction}"]
+    if ties:  # the extra nodes belong to no element, so the .frd leaves them out
+        out += ["*NODE PRINT, NSET=TIEPOINTS", "U"]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*END STEP"]
     path.write_text("\n".join(out) + "\n")
+
+
+def _tie_nodes(tie: RigidTie) -> tuple[int, int]:
+    """A tie's reference and rotation nodes."""
+    return tie.reference_node, tie.rotation_node
 
 
 def run_ccx(inp: Path, threads: int = 1) -> Results:
@@ -145,7 +182,11 @@ def run_ccx(inp: Path, threads: int = 1) -> Results:
         text = result.stdout + result.stderr
         errors = [ln.strip() for ln in text.splitlines() if "ERROR" in ln or "nonpositive" in ln]
         raise RuntimeError(f"CalculiX failed on {inp.name}: {'; '.join(errors[:3]) or text[-300:]}")
-    return read_frd(frd)
+    results = read_frd(frd)
+    dat = inp.with_suffix(".dat")
+    if not dat.is_file():
+        return results
+    return Results(results.displacement, results.stress, results.reaction, read_dat_displacements(dat))
 
 
 def _thread_env(threads: int) -> dict[str, str]:
@@ -158,6 +199,22 @@ def _thread_env(threads: int) -> dict[str, str]:
         "CCX_NPROC_EQUATION_SOLVER": thread_count,
         "CCX_NPROC_RESULTS": thread_count,
     }
+
+
+def read_dat_displacements(path: Path) -> dict[int, Vec3]:
+    """Nodal displacements printed to a .dat file (``*NODE PRINT``)."""
+    found: dict[int, Vec3] = {}
+    reading = False
+    for line in path.read_text().splitlines():
+        if line.lstrip().startswith("displacements"):
+            reading = True
+            continue
+        fields = line.split()
+        if reading and len(fields) == 4 and fields[0].isdigit():
+            found[int(fields[0])] = (float(fields[1]), float(fields[2]), float(fields[3]))
+        elif reading and fields:
+            reading = False
+    return found
 
 
 def read_frd(path: Path) -> Results:

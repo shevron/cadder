@@ -3,9 +3,10 @@
 import math
 from collections.abc import Sequence
 
-from cadder.fem.ccx import Supports
+from cadder.fem.ccx import RigidTie, Supports
 from cadder.fem.mesh import Cover, Mesh, TriFace, cover_region, covered_nodes, covered_weights
-from cadder.part import Acceleration, Force, Load, LoadCase, Moment, Support
+from cadder.geometry import lever_couple
+from cadder.part import Acceleration, Force, Load, LoadCase, Moment, RigidBody, RigidLoad, Support
 from cadder.regions import Region
 from cadder.types import Vec3
 
@@ -64,13 +65,31 @@ def moment_on_region(mesh: Mesh, region: Region, vector: Vec3, what: str) -> dic
     return forces
 
 
-def case_loads(mesh: Mesh, case: LoadCase) -> tuple[dict[int, Vec3], Vec3 | None]:
-    """Nodal forces and the body acceleration (if any) of a load case."""
+def rigid_ties(mesh: Mesh, bodies: Sequence[RigidBody]) -> list[RigidTie]:
+    """The rigid ties of a part's rigid bodies, with reference and rotation nodes numbered after
+    the mesh's."""
+    first = max(mesh.nodes) + 1
+    ties = []
+    claimed: set[int] = set()
+    for index, body in enumerate(bodies):
+        nodes: set[int] = set()
+        for seat in body.seats:
+            nodes |= covered_nodes(_cover(mesh, seat, f"rigid body {body.name}"))
+        if nodes & claimed:
+            raise SpecError(f"rigid body {body.name}: its seats share nodes with another rigid body")
+        claimed |= nodes
+        ties.append(RigidTie(body.name, frozenset(nodes), first + 2 * index, first + 2 * index + 1, body.reference))
+    return ties
+
+
+def case_loads(mesh: Mesh, case: LoadCase, ties: Sequence[RigidTie] = ()) -> tuple[dict[int, Vec3], Vec3 | None]:
+    """Nodal forces (rigid loads on their ties' reference and rotation nodes) and the body
+    acceleration (if any) of a load case."""
     forces: dict[int, Vec3] = {}
     acceleration: Vec3 | None = None
     for index, load in enumerate(case.loads):
         what = f"load case {case.name}, load {index + 1}"
-        part = _one_load(mesh, load, what)
+        part = _one_load(mesh, load, what, {tie.name: tie for tie in ties})
         if isinstance(part, tuple):
             acceleration = part
             continue
@@ -80,14 +99,25 @@ def case_loads(mesh: Mesh, case: LoadCase) -> tuple[dict[int, Vec3], Vec3 | None
     return forces, acceleration
 
 
-def _one_load(mesh: Mesh, load: Load, what: str) -> dict[int, Vec3] | Vec3:
+def _one_load(mesh: Mesh, load: Load, what: str, ties: dict[str, RigidTie]) -> dict[int, Vec3] | Vec3:
     """Nodal forces of one load, or the acceleration vector for a body load."""
     if isinstance(load, Force):
         return force_on_region(mesh, load.region, load.vector, what, load.bearing)
     if isinstance(load, Moment):
         return moment_on_region(mesh, load.region, load.vector, what)
+    if isinstance(load, RigidLoad):
+        return rigid_load(ties[load.body], load)
     assert isinstance(load, Acceleration)
     return load.vector
+
+
+def rigid_load(tie: RigidTie, load: RigidLoad) -> dict[int, Vec3]:
+    """A rigid load as a force on the tie's reference node and a couple on its rotation node
+    (with the couple of moving the force there from where it acts)."""
+    point = load.point or tie.point
+    shift = lever_couple([point[i] - tie.point[i] for i in range(3)], load.force)
+    couple = (load.moment[0] + shift[0], load.moment[1] + shift[1], load.moment[2] + shift[2])
+    return {tie.reference_node: load.force, tie.rotation_node: couple}
 
 
 def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> list[Supports]:
@@ -97,8 +127,11 @@ def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> list[Supports]:
     ]
 
 
-def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = ()) -> Vec3:
-    """Sum of the nodal forces on free directions (supports carry the rest directly)."""
+def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: Sequence[RigidTie] = ()) -> Vec3:
+    """Sum of the nodal forces on free directions (supports carry the rest directly; the couples
+    on rigid ties' rotation nodes are not forces)."""
+    couples = {tie.rotation_node for tie in ties}
+    forces = {n: f for n, f in forces.items() if n not in couples}
     fixed: dict[int, list[bool]] = {}
     for support in supports:
         for n in support.nodes:

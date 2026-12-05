@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from cadder.geometry import lever_couple
 from cadder.hardware import PULLEY_SPEC
-from cadder.part import Force, Load, Moment
+from cadder.part import Force, Load, Moment, RigidLoad
 from cadder.regions import Region
 from cadder.types import Vec3
 
@@ -74,4 +74,28 @@ def motor_loads(
     if jam and couples:
         torque = motor.stall_torque
         loads.append(Moment(region, (torque * shaft[0], torque * shaft[1], torque * shaft[2])))
+    return loads
+
+
+def motor_rigid_loads(
+    body: str,
+    motor: MotorLoads,
+    belt: BeltLoads,
+    jam: bool,
+    pull: Vec3,
+    shaft: Vec3,
+    mass_center: Vec3,
+) -> list[Load]:
+    """Loads of a belt-driving motor modeled as a :class:`~cadder.part.RigidBody` (``body``) whose
+    reference is the pulley's belt center: the radial pull of two belt runs there (a unit vector
+    ``pull`` toward the idler), the motor's weight (down, -z) at ``mass_center``, and at a jam the
+    stall torque about the unit vector ``shaft``."""
+    run = belt.peak_n if jam else belt.preload_n
+    loads: list[Load] = [
+        RigidLoad(body, force=(2 * run * pull[0], 2 * run * pull[1], 2 * run * pull[2])),
+        RigidLoad(body, force=(0.0, 0.0, -motor.weight), point=mass_center),
+    ]
+    if jam:
+        torque = motor.stall_torque
+        loads.append(RigidLoad(body, moment=(torque * shaft[0], torque * shaft[1], torque * shaft[2])))
     return loads

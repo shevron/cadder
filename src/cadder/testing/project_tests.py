@@ -37,6 +37,8 @@ def _regions(part: MaterialPart) -> Iterator[tuple[str, Region]]:
         yield from ((f"{case.name}/load", load.region) for load in case.loads if hasattr(load, "region"))
     yield from ((f"support/{s.name}", s.region) for s in spec.supports)
     yield from ((f"limit/{limit.name}", limit.region) for limit in spec.displacement_limits)
+    for body in spec.rigid_bodies:
+        yield from ((f"rigid/{body.name}/{index}", seat) for index, seat in enumerate(body.seats, start=1))
 
 
 #: Which parts a test of parts runs on, by a word in its name (the first that matches)

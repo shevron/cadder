@@ -195,6 +195,8 @@ def _named_regions(part: MaterialPart) -> list[tuple[str, Region]]:
     """Labeled regions of the part's supports and loads (where the mesh needs to be fine)."""
     assert part.fem is not None
     named = [(f"support {sup.name}", sup.region) for sup in part.fem.supports]
+    for body in part.fem.rigid_bodies:
+        named += [(f"rigid body {body.name} seat #{index}", seat) for index, seat in enumerate(body.seats, start=1)]
     for case in part.fem.load_cases:
         for index, load in enumerate(case.loads, start=1):
             region = getattr(load, "region", None)
@@ -239,8 +241,10 @@ def _nearest_patch(mesh: Mesh, node: int, edges: dict[str, set[int]]) -> tuple[s
 
 
 def _external_work(forces: Forces, results: Results) -> float:
-    """Work of the applied nodal forces on the computed displacements (twice the strain energy)."""
-    return sum(sum(f[i] * results.displacement[n][i] for i in range(3)) for n, f in forces.items())
+    """Work of the applied nodal forces on the computed displacements (twice the strain energy;
+    the couples on rigid ties work on their rotation)."""
+    moved = {**results.displacement, **results.tie_motion}
+    return sum(sum(f[i] * moved[n][i] for i in range(3)) for n, f in forces.items())
 
 
 def _max_displacement(results: Results) -> float:
@@ -333,7 +337,7 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
             )
         )
         limits = spec.displacement_limits
-        if not limits and spec.default_displacement_limit_mm is not None:
+        if not spec.has_limits and spec.default_displacement_limit_mm is not None:
             value, node = displacement_value(run.displacement, list(mesh.nodes), None)
             rows.append(
                 _displacement_row(
@@ -353,6 +357,25 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
                 raise applied.SpecError(f"limit {lim.name}: the region contains no mesh nodes")
             value, node = displacement_value(run.displacement, nodes, lim.direction)
             rows.append(_displacement_row(lim.name, case.name, value, lim.limit_mm, node, mesh))
+        ties = {tie.name: tie for tie in solved.ties}
+        for rigid in spec.rigid_limits:
+            if rigid.load_cases and case.name not in rigid.load_cases:
+                continue
+            translation, rotation = run.tie(ties[rigid.body])
+            value = rigid.value(spec.rigid_body(rigid.body), translation, rotation)
+            util = value / rigid.limit
+            rows.append(
+                Criterion(
+                    rigid.name,
+                    case.name,
+                    round(value, 4),
+                    rigid.limit,
+                    rigid.unit,
+                    round(util, 3),
+                    status_for(util),
+                    f"motion of rigid body {rigid.body}",
+                )
+            )
     return rows
 
 
@@ -364,7 +387,7 @@ def _equilibrium(part: MaterialPart, solved: Solved) -> list[Check]:
     checks = []
     for case in part.fem.load_cases:
         run, forces = solved.results[case.name], solved.forces[case.name]
-        total = applied.net_force(forces, supports)
+        total = applied.net_force(forces, supports, solved.ties)
         reaction = [0.0, 0.0, 0.0]
         for n in support_set:
             support_reaction = run.reaction.get(n, (0.0, 0.0, 0.0))
@@ -604,6 +627,7 @@ def _assumed_inputs(part: MaterialPart) -> list[str]:
     items = part.assumed_inputs()
     items += [f"load case {c.name}: {c.source}" for c in part.fem.load_cases if c.assumed]
     items += [f"limit {lim.name}" for lim in part.fem.displacement_limits if lim.assumed]
+    items += [f"limit {rigid.name}" for rigid in part.fem.rigid_limits if rigid.assumed]
     return items
 
 

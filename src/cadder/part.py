@@ -8,7 +8,8 @@
 * :class:`PurchasedPart`: bought, not made (no STL); :mod:`cadder.hardware` subclasses it.
 * :class:`MaterialPart`: a concrete part of a known material (a plywood or metal plate, a tube
   cut to length, a purchased part, a print; its ``kind`` says which), with an optional
-  :class:`FemSpec`: load cases, supports and allowed deflections.
+  :class:`FemSpec`: load cases, supports, allowed deflections and the stiff bodies fastened to it
+  (:class:`RigidBody`, such as a motor on its plate).
 * :class:`PrintedPart`: an FDM print, adding the print profile and the build direction (layer
   normal), which is also the material's axis.
 
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, ClassVar, Self
 import numpy as np
 
 from cadder.component import Component, transform_handles
+from cadder.geometry import lever_couple
 from cadder.handles import compose, mirror_matrix
 from cadder.materials import Material, PrintProfile
 from cadder.regions import Region
@@ -119,7 +121,38 @@ class Acceleration:
     vector: Vec3
 
 
-Load = Force | Moment | Acceleration
+@dataclass(frozen=True)
+class RigidBody:
+    """A stiff body fastened to the part, such as a motor screwed to its plate: the mesh nodes on
+    its ``seats`` (the clamped areas, e.g. :func:`cadder.regions.clamp_zone`) move with it as one
+    rigid body. Its loads (:class:`RigidLoad`) act on it, and its limits
+    (:class:`RigidShiftLimit`, :class:`RigidTiltLimit`) judge its motion, at ``reference``: the
+    point that matters, such as a pulley's belt center."""
+
+    name: str
+    seats: tuple[Region, ...]
+    reference: Vec3
+    description: str
+
+
+@dataclass(frozen=True)
+class RigidLoad:
+    """A force (N) acting at ``point`` (default: the body's reference) and a couple (N·mm) on a
+    :class:`RigidBody`; the body carries them to its seats."""
+
+    body: str
+    force: Vec3 = (0.0, 0.0, 0.0)
+    moment: Vec3 = (0.0, 0.0, 0.0)
+    point: Vec3 | None = None
+
+
+Load = Force | Moment | Acceleration | RigidLoad
+
+
+def _unit(vector: Sequence[float]) -> Vec3:
+    """``vector`` scaled to length 1."""
+    length = math.sqrt(sum(c * c for c in vector))
+    return vector[0] / length, vector[1] / length, vector[2] / length
 
 
 @dataclass(frozen=True)
@@ -162,6 +195,57 @@ class DisplacementLimit:
 
 
 @dataclass(frozen=True)
+class RigidShiftLimit:
+    """Allowed displacement (mm) of a point carried by a :class:`RigidBody` (default: its
+    reference), along ``direction`` (absolute value) or as a magnitude."""
+
+    name: str
+    body: str
+    limit: float
+    direction: Vec3 | None = None
+    point: Vec3 | None = None
+    load_cases: tuple[str, ...] = ()  #: empty: all load cases
+    assumed: bool = True
+    unit: ClassVar[str] = "mm"
+
+    def value(self, body: RigidBody, translation: Vec3, rotation: Vec3) -> float:
+        """The displacement of the point, from the body's motion at its reference (a small
+        rotation in radians)."""
+        point = self.point or body.reference
+        arm = tuple(point[i] - body.reference[i] for i in range(3))
+        turn = lever_couple(rotation, arm)
+        moved = [translation[i] + turn[i] for i in range(3)]
+        if self.direction is None:
+            return math.sqrt(sum(c * c for c in moved))
+        unit = _unit(self.direction)
+        return abs(sum(moved[i] * unit[i] for i in range(3)))
+
+
+@dataclass(frozen=True)
+class RigidTiltLimit:
+    """Allowed angle (degrees) through which a :class:`RigidBody` turns its ``axis`` (such as a
+    motor shaft): the rotation across the axis; turning about the axis itself doesn't count."""
+
+    name: str
+    body: str
+    limit: float
+    axis: Vec3
+    load_cases: tuple[str, ...] = ()  #: empty: all load cases
+    assumed: bool = True
+    unit: ClassVar[str] = "°"
+
+    def value(self, body: RigidBody, translation: Vec3, rotation: Vec3) -> float:
+        """The tilt of the axis, from the body's rotation (small, in radians)."""
+        unit = _unit(self.axis)
+        along = sum(rotation[i] * unit[i] for i in range(3))
+        across = [rotation[i] - along * unit[i] for i in range(3)]
+        return math.degrees(math.sqrt(sum(c * c for c in across)))
+
+
+RigidLimit = RigidShiftLimit | RigidTiltLimit
+
+
+@dataclass(frozen=True)
 class FemSpec:
     """What the FEM check needs besides geometry and material."""
 
@@ -172,6 +256,9 @@ class FemSpec:
     #: Allowed displacement (mm) of the whole part when no limits are given; ``None``: strength
     #: only (parts that carry only abuse loads, where deflection doesn't matter)
     default_displacement_limit_mm: float | None = DEFAULT_DISPLACEMENT_LIMIT_MM
+    #: Stiff bodies fastened to the part, and the limits on their motion
+    rigid_bodies: tuple[RigidBody, ...] = ()
+    rigid_limits: tuple[RigidLimit, ...] = ()
 
     def __post_init__(self) -> None:
         """Check names, supports and references between the pieces."""
@@ -184,6 +271,20 @@ class FemSpec:
         for limit in self.displacement_limits:
             if limit.limit_mm <= 0 or not set(limit.load_cases) <= known:
                 raise ValueError(f"displacement limit {limit.name}: bad limit or load case name")
+        bodies = [b.name for b in self.rigid_bodies]
+        if len(set(bodies)) != len(bodies) or any(not b.seats for b in self.rigid_bodies):
+            raise ValueError("rigid body names must be unique, and each body needs a seat")
+        for rigid in self.rigid_limits:
+            if rigid.limit <= 0 or rigid.body not in bodies or not set(rigid.load_cases) <= known:
+                raise ValueError(f"limit {rigid.name}: bad limit, rigid body or load case name")
+        for case in self.load_cases:
+            for load in case.loads:
+                if isinstance(load, RigidLoad) and load.body not in bodies:
+                    raise ValueError(f"load case {case.name}: no rigid body {load.body!r}")
+
+    def rigid_body(self, name: str) -> RigidBody:
+        """The rigid body called ``name``."""
+        return next(b for b in self.rigid_bodies if b.name == name)
 
     def describe(self) -> list[str]:
         """Its lines in a part's summary."""
@@ -195,18 +296,29 @@ class FemSpec:
         for limit in self.displacement_limits:
             along = f"along {limit.direction}" if limit.direction else "magnitude"
             lines.append(f"  limit {limit.name}: {limit.limit_mm:g} mm {along}")
+        lines += [f"  rigid body {b.name} (reference {b.reference}): {b.description}" for b in self.rigid_bodies]
+        lines += [f"  limit {r.name}: {r.limit:g} {r.unit} of rigid body {r.body}" for r in self.rigid_limits]
         return lines
 
     def to_dict(self) -> dict[str, object]:
         """The specification as JSON-ready data."""
         limits = self.displacement_limits
-        return {
+        data: dict[str, object] = {
             "safety_factor": self.safety_factor,
             "load_cases": plain(self.load_cases),
             "supports": plain(self.supports),
             "displacement_limits": plain(limits),
-            "default_displacement_limit_mm": None if limits else self.default_displacement_limit_mm,
+            "default_displacement_limit_mm": None if self.has_limits else self.default_displacement_limit_mm,
         }
+        if self.rigid_bodies:  # only when used, so the spec hashes of other parts don't change
+            data["rigid_bodies"] = plain(self.rigid_bodies)
+            data["rigid_limits"] = plain(self.rigid_limits)
+        return data
+
+    @property
+    def has_limits(self) -> bool:
+        """The part states its own displacement limits (so the default one doesn't apply)."""
+        return bool(self.displacement_limits or self.rigid_limits)
 
 
 @dataclass(frozen=True, kw_only=True)

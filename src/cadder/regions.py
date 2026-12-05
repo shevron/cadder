@@ -246,3 +246,17 @@ def bond_zone(centre: Vec3, radius: float = BOND_RADIUS) -> Cylinder:
     """The underside of a foot (facing down) within ``radius`` of a clamping screw at ``centre``
     (x, y and the z of the underside)."""
     return Cylinder(centre, (0, 0, 1), radius, 0.3, facing=(0, 0, -1))
+
+
+#: ASSUMED: half-angle of the pressure cone under a screw head (VDI 2230 gives about 25-35° for a
+#: joint of one material): the clamped area widens by this from the head through the clamped plate.
+CLAMP_CONE_DEG = 30.0
+
+
+def clamp_zone(centre: Vec3, normal: Vec3, head_dia: float, grip: float, hole_dia: float) -> Cylinder:
+    """The area of a face that a screw clamps to what it holds: a ring at ``centre`` on the face
+    (outward ``normal``, an axis direction), from the hole out to where the pressure cone under
+    the head (``head_dia``, through ``grip`` mm of the part) meets the face."""
+    radius = head_dia / 2 + grip * math.tan(math.radians(CLAMP_CONE_DEG))
+    axis = (abs(normal[0]), abs(normal[1]), abs(normal[2]))
+    return Cylinder(centre, axis, radius, 0.3, inner_radius=hole_dia / 2, facing=normal)
