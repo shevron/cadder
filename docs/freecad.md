@@ -53,13 +53,15 @@ MACHINE = FreeCadAssembly(
 - **Components** are the objects of the assembly: a part, a purchased part, or a group of
   fasteners (a list of solids is united), placed in the assembly frame, each in one rigid
   **body**.
-- **Bodies:** every component is held to its body's root by a Fixed joint, which the builder adds
-  itself; one body is grounded.
+- **Bodies:** each rigid body is built as one `App::Part` in the assembly holding its components,
+  so the solver moves one part per body (no joint per component: a drag stays fast with hundreds
+  of components); one body is grounded.
 - **Joints** give the motion: `Slider`, `Revolute`, `Cylindrical`, `Ball` or `Fixed`, between two
   components, with a frame (`origin`, `direction` = the joint's z axis) in the assembly frame and
   optional `limits` (length or angle from the modeled pose). A joint between bodies carries one
-  body on another; a joint inside a body (a wheel on its axle) frees its second end (`b`) from the
-  body's Fixed joint. Don't close loops (two sliders on parallel shafts): the solver
+  body on another; a joint inside a body (a wheel on its axle) takes its second end (`b`) out of
+  the body, as a part of the assembly by itself (a `Fixed` joint inside a body is left out: the
+  body holds both ends already). Don't close loops (two sliders on parallel shafts): the solver
   over-constrains.
 - `Components` is a list with an `add(name, solid, body, color, ...)` shorthand.
 - `assembly.check()` (run by the export) catches duplicate component names, a ground count other
@@ -77,8 +79,8 @@ MACHINE = FreeCadAssembly(
 2. **Build** (`cadder.freecad.build`, run by `freecadcmd` with the manifest path in
    `CADDER_FREECAD_MANIFEST`; no GUI or display needed, so it runs in CI): one `App::Part` (mesh)
    per distinct shape (shared ones are hidden masters in a hidden "Parts" group, the assembly
-   holds an `App::Link` per use), the grounded body, the Fixed joints, the explicit joints, then
-   `solve()`. It writes `GuiDocument.xml` into the file itself (visibility, colors and the
+   holds an `App::Link` per use), an `App::Part` per rigid body holding its components, the
+   grounded body, the explicit joints, then `solve()`. It writes `GuiDocument.xml` into the file itself (visibility, colors and the
    joints' Python view providers, from the prototypes in `gui_document.xml`), which FreeCAD
    otherwise only stores when saving from the GUI: without it the file opens with everything
    hidden and the joints fail to recompute.

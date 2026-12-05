@@ -10,10 +10,13 @@ GUI or display needed::
 Every component becomes an ``App::Part`` holding its STL mesh, with the part origin at the
 mesh's bounding-box center (or, for a component with a ``placement``, at the mesh's own
 origin). A shape used several times (wheels, motors, ...) is one hidden
-master part outside the assembly, and the assembly holds an ``App::Link`` per use. The grounded
-body's root gets a Grounded joint; every component is Fixed to its body's root, except the
-second end of an explicit joint inside its own body; then the explicit joints (Slider,
-Revolute, ...) are added, with their limits.
+master part outside the assembly, and an ``App::Link`` per use stands in for it.
+
+Each rigid body is one ``App::Part`` in the assembly holding its components, so the solver (on
+every drag) moves one part per body, however many components it holds, with no joint inside
+it. The second end of an explicit joint inside its own body is a part
+of the assembly by itself. The grounded body gets a Grounded joint, then the explicit joints
+(Slider, Revolute, ...) are added, with their limits.
 
 The GUI-only part of the file (``GuiDocument.xml``: visibility, colors, the joints' Python view
 providers) is written by :func:`add_gui_state` from the prototypes in ``gui_document.xml``.
@@ -107,10 +110,9 @@ def main():
     stl_dir = os.path.join(os.path.dirname(path), "stl")
     out = manifest["output"]
     label = manifest["label"]
-    roots = {b["name"]: b["root"] for b in manifest["bodies"]}
-    grounded = next(b["root"] for b in manifest["bodies"] if b["grounded"])
+    grounded = next(b["name"] for b in manifest["bodies"] if b["grounded"])
     body_of = {c["name"]: c["body"] for c in manifest["components"]}
-    #: second ends of explicit joints inside their own body: they move, so they are not Fixed
+    #: second ends of explicit joints inside their own body: they move, so they are not in it
     moving = {j["b"] for j in manifest["joints"] if j["kind"] != "Fixed" and body_of[j["a"]] == body_of[j["b"]]}
 
     doc = App.newDocument(manifest["name"])
@@ -131,35 +133,40 @@ def main():
         if len(entries) > 1
     }
 
-    parts = {}
-    bodies = {}
+    # One App::Part per rigid body: the solver moves it as a whole. A component that moves
+    # inside its own body is a part of the assembly by itself.
+    body_parts = {}
+    for body in manifest["bodies"]:
+        if all(c in moving for c, b in body_of.items() if b == body["name"]):
+            continue
+        body_part = asm.newObject("App::Part", f"{body['name']}_body")
+        body_part.Label = body["name"]
+        body_parts[body["name"]] = body_part
+
+    parts = {}  # component name -> its object
+    solver_part = {}  # component name -> the assembly part the solver moves it with
     for entry in manifest["components"]:
         name = entry["name"]
+        container = asm if name in moving else body_parts[entry["body"]]
         if entry["stl"] in masters:
-            part = asm.newObject("App::Link", name)
+            part = container.newObject("App::Link", name)
             part.LinkedObject = masters[entry["stl"]]
         else:
-            part = _make_part(doc, asm, name, entry, stl_dir, label)
+            part = _make_part(doc, container, name, entry, stl_dir, label)
         part.Label = entry.get("label", name)
         part.Placement = _placement_of(entry)
         part.addProperty("App::PropertyString", "RigidBody", label, "Rigid body it moves with")
         part.RigidBody = entry["body"]
         parts[name] = part
-        bodies.setdefault(entry["body"], []).append(name)
+        solver_part[name] = part if name in moving else body_parts[entry["body"]]
 
     ground = joints.newObject("App::FeaturePython", f"Ground {grounded}")
-    JointObject.GroundedJoint(ground, parts[grounded])
-
-    # Fixed joints inside each rigid body.
-    for body, names in bodies.items():
-        root = parts[roots[body]]
-        for name in names:
-            if name == roots[body] or name in moving:
-                continue
-            _make_joint(joints, "Fixed", root, parts[name], parts[name].Placement, f"Fixed {name}")
+    JointObject.GroundedJoint(ground, body_parts[grounded])
 
     # The joints that give the assembly its motion, with limits relative to the modeled pose.
     for j in manifest["joints"]:
+        if solver_part[j["a"]] is solver_part[j["b"]]:
+            continue  # a Fixed joint inside a body: the body holds them already
         props = {}
         if j["limits"] is not None:
             low, high = j["limits"]
@@ -173,8 +180,8 @@ def main():
         _make_joint(
             joints,
             j["kind"],
-            parts[j["a"]],
-            parts[j["b"]],
+            solver_part[j["a"]],
+            solver_part[j["b"]],
             _joint_frame(j["origin"], j["direction"]),
             j["label"],
             **props,
@@ -182,7 +189,10 @@ def main():
 
     doc.recompute()
     status = asm.solve()
-    print(f"solve() -> {status}; {len(parts)} components ({len(masters)} shared shapes), {len(joints.Group)} joints")
+    print(
+        f"solve() -> {status}; {len(parts)} components ({len(masters)} shared shapes) "
+        f"in {len(body_parts)} bodies, {len(joints.Group)} joints"
+    )
 
     doc.saveAs(out)
     add_gui_state(out, doc, masters)
@@ -225,15 +235,24 @@ def isometric_camera(corners):
 def assembly_corners(asm):
     """Bounding-box corners (world frame) of every component in the assembly."""
     corners = []
-    for item in asm.Group:
-        if item.TypeId not in ("App::Part", "App::Link"):
-            continue
-        source = item.LinkedObject if item.TypeId == "App::Link" else item
-        box = source.Group[0].Mesh.BoundBox
-        for x in (box.XMin, box.XMax):
-            for y in (box.YMin, box.YMax):
-                for z in (box.ZMin, box.ZMax):
-                    corners.append(item.Placement.multVec(App.Vector(x, y, z)))
+
+    def visit(group, placement):
+        for item in group:
+            if item.TypeId not in ("App::Part", "App::Link"):
+                continue
+            source = item.LinkedObject if item.TypeId == "App::Link" else item
+            meshes = [o for o in source.Group if o.TypeId == "Mesh::Feature"]
+            if not meshes:  # a rigid body: its components
+                visit(item.Group, placement * item.Placement)
+                continue
+            box = meshes[0].Mesh.BoundBox
+            world = placement * item.Placement
+            for x in (box.XMin, box.XMax):
+                for y in (box.YMin, box.YMax):
+                    for z in (box.ZMin, box.ZMax):
+                        corners.append(world.multVec(App.Vector(x, y, z)))
+
+    visit(asm.Group, App.Placement())
     return corners
 
 

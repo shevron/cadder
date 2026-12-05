@@ -1,6 +1,8 @@
 """FreeCAD assemblies: export (shared shapes, manifest) and, with FreeCAD, the build."""
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -62,8 +64,77 @@ def test_build_makes_an_fcstd_that_solves(tmp_path: Path) -> None:
     manifest = export_assembly(SLIDE, tmp_path, log=lambda _: None)
     out = build_assembly(manifest, log=lines.append)
     assert out.is_file()
-    # ground + Fixed block_1 + the slider
-    assert lines[0] == "solve() -> 0; 3 components (1 shared shapes), 3 joints", lines
+    # the ground and the slider; block_1 rides in block_0's body, with no joint of its own
+    assert lines[0] == "solve() -> 0; 3 components (1 shared shapes) in 2 bodies, 2 joints", lines
+    assert _structure(out) == {
+        "assembly": ["Joints", "base_body", "slider_body"],
+        "base_body": ["plate"],
+        "slider_body": ["block_0", "block_1"],
+        "joints": ["Block slides", "Ground_base"],
+    }
+
+
+_STRUCTURE_SCRIPT = """
+import json, os, FreeCAD as App
+doc = App.openDocument(os.environ["FCSTD"])
+asm = doc.getObject("Assembly")
+kinds = ("App::Part", "App::Link", "Assembly::JointGroup")
+found = {"assembly": sorted(o.Name for o in asm.Group if o.TypeId in kinds)}
+for o in asm.Group:
+    if o.TypeId == "Assembly::JointGroup":
+        found["joints"] = sorted(j.Label for j in o.Group)
+    elif o.TypeId == "App::Part" and o.Name.endswith("_body"):
+        found[o.Name] = sorted(c.Name for c in o.Group if c.TypeId in ("App::Part", "App::Link"))
+with open(os.environ["OUT"], "w") as handle:
+    json.dump(found, handle)
+"""
+
+
+def _structure(fcstd: Path) -> dict[str, list[str]]:
+    """The assembly's objects, its bodies' components and its joints, read by FreeCAD."""
+    script, out = fcstd.with_name("structure.py"), fcstd.with_name("structure.json")
+    script.write_text(_STRUCTURE_SCRIPT)
+    env = {**os.environ, "FCSTD": str(fcstd), "OUT": str(out)}
+    subprocess.run([str(find_tool("freecadcmd")), str(script)], env=env, capture_output=True, check=True)
+    return json.loads(out.read_text())
+
+
+def _turning_wheel() -> FreeCadAssembly:
+    """A wheel turning on its plate inside one body, a cap Fixed to it, and a slide."""
+
+    def components() -> list[Component]:
+        return [
+            Component("plate", cube([40, 20, 2]), "base", (0, 0, 0)),
+            Component("wheel", cube([4, 4, 4]).translate([5, 5, 2]), "base", (0, 0, 0)),
+            Component("cap", cube([2, 2, 2]).translate([30, 5, 2]), "base", (0, 0, 0)),
+            Component("block", cube([5, 5, 5]).translate([0, 10, 2]), "slide", (0, 0, 0)),
+        ]
+
+    return FreeCadAssembly(
+        name="Wheel",
+        label="",
+        description="",
+        components=components,
+        bodies=(Body("base", "plate", grounded=True), Body("slide", "block")),
+        joints=lambda: [
+            Joint("Revolute", "plate", "wheel", (7, 7, 2), (0, 0, 1), "wheel turns"),
+            Joint("Fixed", "plate", "cap", (31, 6, 2), (0, 0, 1), "cap"),
+            Joint("Slider", "plate", "block", (0, 10, 2), (1, 0, 0), "block slides", (0, 10)),
+        ],
+    )
+
+
+@pytest.mark.skipif(not _has_freecad(), reason="FreeCAD not installed")
+def test_a_part_moving_inside_its_body_is_a_part_of_the_assembly(tmp_path: Path) -> None:
+    lines: list[str] = []
+    out = build_assembly(export_assembly(_turning_wheel(), tmp_path, log=lambda _: None), log=lines.append)
+    assert lines[0] == "solve() -> 0; 4 components (0 shared shapes) in 2 bodies, 3 joints", lines
+    assert _structure(out) == {
+        "assembly": ["Joints", "base_body", "slide_body", "wheel"],
+        "base_body": ["cap", "plate"],
+        "slide_body": ["block"],
+        "joints": ["Ground_base", "block slides", "wheel turns"],
+    }
 
 
 def _two_sleds() -> Assembly:
@@ -127,3 +198,4 @@ def test_assembly_from_a_model_builds_and_solves(tmp_path: Path) -> None:
     manifest = export_assembly(from_assembly(_two_sleds(), name="Sleds"), tmp_path, log=lambda _: None)
     assert build_assembly(manifest, log=lines.append).is_file()
     assert lines[0].startswith("solve() -> 0; 8 components"), lines
+    assert lines[0].endswith("in 2 bodies, 2 joints"), lines

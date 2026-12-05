@@ -4,10 +4,10 @@ A project builds these in plain Python (no FreeCAD needed), or derives one from 
 model (:func:`cadder.freecad.from_model.from_assembly`); :mod:`cadder.freecad.export` writes
 them out and :mod:`cadder.freecad.build` turns them into a FreeCAD 1.x Assembly.
 
-Inside each rigid body every component is held to the body's root by a Fixed joint, which the
-builder adds itself. The explicit :class:`Joint`\\ s give the assembly its motion: between
-bodies (a slider that carries one body on another) or inside a body (a wheel that turns on its
-axle); a component that is the second end (``b``) of a joint inside its own body is not fixed.
+The builder makes each rigid body one part of the FreeCAD assembly, holding its components. The
+explicit :class:`Joint`\\ s give the assembly its motion: between bodies (a slider that carries
+one body on another) or inside a body (a wheel that turns on its axle); a component that is the
+second end (``b``) of a joint inside its own body moves by itself, out of the body.
 """
 
 from collections.abc import Callable, Mapping, Sequence
