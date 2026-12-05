@@ -35,7 +35,9 @@ parts, loads, layout) → the project. cadder never imports a project.
 | `cadder plates ASSEMBLY` | Printed parts laid out on print beds |
 | `cadder studio` | The project in the browser |
 
-A project may wrap them (`python -m <package> COMMAND`, `make` targets) and add its own commands.
+| `cadder drilling [NAMES]` | Drilling templates of the project's boards |
+
+A project may wrap them in `make` targets; `cadder` is its only command line.
 
 ## Conventions in brief
 

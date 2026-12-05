@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     import typer
 
     from cadder.assembly import Assembly, AssemblyCheck
+    from cadder.drilling import DrilledBoard
     from cadder.freecad.model import FreeCadAssembly
     from cadder.part import MaterialPart, Part
 
@@ -66,6 +67,18 @@ def _import(spec: str) -> Any:
     return getattr(importlib.import_module(module_name), attribute)
 
 
+#: Where each kind of output goes by default, relative to the project's root
+DEFAULT_OUTPUTS: Mapping[str, str] = {
+    "stl": "stl",
+    "plates": "plates",
+    "renders": "renders",
+    "fem": "fem/results",
+    "freecad": "freecad",
+    "drilling": "drawings",
+    "build": "build",
+}
+
+
 @dataclass(frozen=True, kw_only=True)
 class Project:
     """Everything cadder's commands need to know about a project."""
@@ -84,6 +97,8 @@ class Project:
     assembly_checks: _Registry[AssemblyCheck] = _Registry(dict)
     #: FreeCAD assemblies with rigid bodies and joints (the ``freecad`` command)
     freecad_assemblies: _Registry[FreeCadAssembly] = _Registry(dict)
+    #: boards with drilling templates (the ``drilling`` command; ``all`` writes them too)
+    drilled_boards: _Registry[DrilledBoard] = _Registry(dict)
     #: design rules as ``(ok, message)`` pairs (``check`` and every export run them first)
     design_checks: Callable[[], Iterable[tuple[bool, str]]] | None = None
     #: key numbers printed by ``check``
@@ -106,19 +121,12 @@ class Project:
     #: ``("module:PARTS", "module:ASSEMBLIES")`` registries tried, in order, when the design
     #: diff builds a revision from before this project used cadder (dicts of build functions)
     legacy_specs: tuple[tuple[str, str], ...] = ()
-    outputs: Mapping[str, str] = field(
-        default_factory=lambda: {
-            "stl": "stl",
-            "plates": "plates",
-            "renders": "renders",
-            "fem": "fem/results",
-            "freecad": "freecad",
-            "build": "build",
-        }
-    )
+    #: output folders by kind, relative to ``root``; a project changes some with
+    #: ``outputs={**DEFAULT_OUTPUTS, "drilling": "docs"}``
+    outputs: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_OUTPUTS))
 
     def path(self, output: str) -> Path:
-        """Folder of an output kind: ``stl``, ``plates``, ``renders``, ``fem``, ``freecad`` or ``build``."""
+        """Folder of an output kind (a key of :data:`DEFAULT_OUTPUTS`)."""
         return self.root / self.outputs[output]
 
     @property

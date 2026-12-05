@@ -1,10 +1,12 @@
-"""The demo project: a block printed on a plate, an assembly and a FreeCAD assembly."""
+"""The demo project: a block printed on a plate, an assembly, a FreeCAD assembly and the
+plate's drilling template."""
 
 from collections.abc import Iterator
 
 from pythonscad import cube
 
 from cadder.assembly import Assembly, AssemblyBuilder
+from cadder.drilling import DrilledBoard, Hole
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
 from cadder.handles import Handle, face_handle
 from cadder.part import FemSpec, Force, LoadCase, MaterialPart, Part, PrintedPart, Support
@@ -87,6 +89,15 @@ SLIDE = FreeCadAssembly(
 )
 
 
+#: The plate's holes, drilled from a template
+PLATE_HOLES = DrilledBoard(
+    name="Plate",
+    size=(40, 20, 2),
+    holes=(Hole("Mount", 5, 10, 4, note="M3 screw"), Hole("Mount", 35, 10, 4)),
+    source="`project.py`",
+)
+
+
 def _checks() -> Iterator[tuple[bool, str]]:
     yield PLATE.builder is not None, "the plate exists"
     yield BLOCK.fem is not None, "the block has an FEM spec"
@@ -99,6 +110,7 @@ PROJECT = Project(
     parts="demo.project:PARTS",
     assemblies="demo.project:ASSEMBLIES",
     freecad_assemblies=lambda: {SLIDE.name: SLIDE},
+    drilled_boards=lambda: {"plate": PLATE_HOLES},
     design_checks=_checks,
     report=lambda: "block: 20 × 10 × 10",
     notes={"fem": "docs/fem.md"},

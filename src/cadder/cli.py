@@ -14,7 +14,8 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder fem NAME...           # FEM check of parts → fem/results/, fem/verdicts.toml
     cadder fem-setup             # install CalculiX for the FEM checks, show the tools in use
     cadder diff [A [B]]          # parts changed between git revisions
-    cadder all                   # check, stl, the project's extra outputs, render
+    cadder drilling [NAMES]      # drilling templates of the project's boards → drawings/
+    cadder all                   # check, stl, drilling, the project's extra outputs, render
     cadder photo COMMAND         # measure parts from photos (docs/photo.md; the photo extra)
     cadder init PATH             # start a new project (needs no project)
 
@@ -391,11 +392,41 @@ def _freecad_command(
             build_assembly(manifest, log=typer.echo)
 
 
+def write_drilling(project: Project, names: Iterable[str] | None = None, out: Path | None = None) -> list[Path]:
+    """Write the drilling templates of the project's boards (default: all) into ``out`` (default:
+    the project's ``drilling`` folder); returns the paths."""
+    from dataclasses import replace
+
+    boards = project.drilled_boards()
+    folder = out or project.path("drilling")
+    written: list[Path] = []
+    for name in select(names, boards):
+        board = boards[name]
+        if not board.command:
+            board = replace(board, command=f"`cadder drilling {name}`")
+        for path in board.write(folder):
+            typer.echo(f"wrote {shown(project, path)}")
+            written.append(path)
+    return written
+
+
+def _drilling_command(
+    ctx: typer.Context,
+    names: Annotated[list[str] | None, typer.Argument(help="Board names (default: all).")] = None,
+    out: OutDir = None,
+) -> None:
+    """Write drilling templates of the project's boards (1:1 SVG and A0 PDF, A4 sheets, hole table)."""
+    project: Project = ctx.obj
+    project.check_design()
+    write_drilling(project, names, out)
+
+
 def _all_command(ctx: typer.Context, pythonscad: PythonscadBinary = None) -> None:
-    """Run check, stl, the project's extra outputs and render."""
+    """Run check, stl, drilling, the project's extra outputs and render."""
     project: Project = ctx.obj
     check(project)
     export_stls(project, log=typer.echo)
+    write_drilling(project)
     for step in project.all_steps:
         step()
     render_pngs(project, binary=pythonscad, log=typer.echo)
@@ -415,6 +446,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("plates", _plates_command),
     ("studio", _studio_command),
     ("freecad", _freecad_command),
+    ("drilling", _drilling_command),
     ("all", _all_command),
 )
 

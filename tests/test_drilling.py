@@ -1,6 +1,7 @@
 """Drilling templates: the cutters match the holes, and the drawings and table list them."""
 
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 
 import pytest
 from pythonscad import cube
@@ -62,3 +63,9 @@ def test_dimension_sheets_are_a4(sheet):
     page = BOARD.dimension_sheets()[sheet]
     root = ET.fromstring(page.to_svg())
     assert (root.get("width"), root.get("height")) == ("210mm", "297mm")
+
+
+def test_board_draws_its_own_outlines(tmp_path):
+    drawn = []
+    replace(BOARD, outlines=drawn.append).write(tmp_path)
+    assert len(drawn) == 2  # the SVG and the A0 PDF

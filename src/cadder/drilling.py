@@ -62,7 +62,8 @@ class DrilledBoard:
     name: str  #: as the sheets name it: "Baseboard"
     size: tuple[float, float, float]  #: x × y × thickness
     holes: tuple[Hole, ...]  #: in the order of the drilling procedure (their numbers)
-    #: how the files are made ("`make layout`"), and from what ("`params.py`"), for their notes
+    #: how the files are made, and from what ("`params.py`"), for their notes; ``cadder
+    #: drilling`` fills in the command (``"`cadder drilling baseboard`"``) when it is empty
     command: str = ""
     source: str = ""
     #: holes drilled from the top that the underside sheet shows in gray, to orient the board
@@ -70,6 +71,8 @@ class DrilledBoard:
     landmark_note: str = "Gray: holes drilled from the top, to check which way round the board is."
     sheet_ratio: float = 5  #: the A4 dimension sheets are drawn at 1 : ``sheet_ratio``
     sheet_origin: tuple[float, float] = (35.0, 62.0)  #: the board's front-left corner on them
+    #: draws what sits on the board (in board coordinates) under the holes of the 1:1 template
+    outlines: Callable[[SvgDrawing], None] | None = None
 
     @property
     def file_stem(self) -> str:
@@ -95,11 +98,12 @@ class DrilledBoard:
         self, paper: tuple[float, float] | None = None, outlines: Callable[[SvgDrawing], None] | None = None
     ) -> SvgDrawing:
         """The layout at 1 : 1, on a sheet the size of the board or centered on ``paper``.
-        ``outlines`` draws what sits on the board (in board coordinates) under the holes."""
+        ``outlines`` draws what sits on the board under the holes (default: the board's own)."""
         board_x, board_y, board_thickness = self.size
         width, height = paper or (board_x, board_y)
         drawing = SvgDrawing(width, height, origin=((width - board_x) / 2, (height - board_y) / 2))
         drawing.rect(0, 0, board_x, board_y, stroke("#000", 0.8, fill="#fff"))
+        outlines = outlines or self.outlines
         if outlines is not None:
             outlines(drawing)
         for i, hole in enumerate(self.holes, 1):
@@ -132,7 +136,7 @@ class DrilledBoard:
 
     def write(self, out_dir: Path, outlines: Callable[[SvgDrawing], None] | None = None) -> list[Path]:
         """Write the 1:1 template (SVG, and a PDF on A0), the A4 dimension sheets and the hole
-        table into ``out_dir``; returns their paths."""
+        table into ``out_dir``; returns their paths. ``outlines`` as in :meth:`template`."""
         out_dir.mkdir(parents=True, exist_ok=True)
         stem = self.file_stem
         svg = out_dir / f"{stem}-layout.svg"

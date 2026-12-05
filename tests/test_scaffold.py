@@ -23,6 +23,7 @@ def test_init_writes_a_project_that_passes_its_own_tests(tmp_path: Path) -> None
     names = {path.relative_to(project).as_posix() for path in written}
     assert {"pyproject.toml", ".gitignore", ".claude/settings.json", "src/widget/project.py"} <= names
     assert not any("__PACKAGE__" in path.read_text() or path.name.endswith(".tmpl") for path in written)
+    assert "src/widget/__main__.py" not in names  # `cadder` is the project's command line
 
     config = tomllib.loads((project / "pyproject.toml").read_text())
     assert config["tool"]["cadder"]["project"] == "widget.project:PROJECT"

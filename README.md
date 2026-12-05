@@ -84,6 +84,7 @@ complete small example.
 | `cadder.regions` | `Box` / `Cylinder` regions that select faces and nodes for loads, supports and limits; `Placement` |
 | `cadder.checks` | `DesignError`, `run_design_checks` |
 | `cadder.drawing` | `SvgDrawing` (sheets in mm with y up, 1:1 or scaled, with dimension labels: drilling templates, cutting layouts), `write_pdf` and `markdown_table` |
+| `cadder.drilling` | `DrilledBoard` and `Hole`: a flat board's holes (from the project's parameters), the cutters that drill them in the model, and its drilling template (`write`: 1:1 SVG, A0 PDF, A4 dimension sheets, hole table); registered in `Project.drilled_boards` for `cadder drilling` |
 | `cadder.fem` | The FEM check (the `fem` extra; CalculiX from `cadder fem-setup`): STL cleaning, meshing, CalculiX, failure index, verdicts with spec and geometry hashes, reports and pictures |
 | `cadder.diff` | The design diff between git revisions: per-revision snapshots, part and assembly comparison (instances by node path, or by geometry for revisions without assembly models), `run_diff`, the report data and a self-contained HTML report (the studio's Changes tab built into one file) |
 | `cadder.render` | STL export and PythonSCAD renders (normal and all-sides inspection views). The geometry is built in the project's Python and handed to the PythonSCAD app as an OpenSCAD CSG file: the signed app can't load native extensions such as numpy |
@@ -111,7 +112,8 @@ complete small example.
 | `studio [--port 8766] [--no-open]` | Browse the project's assemblies and parts at http://127.0.0.1:8766/ (needs the `studio` extra and `make studio` once) |
 | `diff [A [B]]` | What changed between two git revisions (default `HEAD` → working tree) |
 | `freecad [NAMES] [--export-only]` | Build the project's FreeCAD assemblies into `freecad/<name>.FCStd` |
-| `all` | `check`, `stl`, the project's extra outputs (`Project.all_steps`), `render` |
+| `drilling [NAMES] [--out DIR]` | Drilling templates of the project's boards (`Project.drilled_boards`, `cadder.drilling.DrilledBoard`): a 1:1 SVG and a PDF centered on A0, A4 dimension sheets and a hole table, in `drawings/` |
+| `all` | `check`, `stl`, `drilling`, the project's extra outputs (`Project.all_steps`), `render` |
 | `init PATH [--name] [--cadder-path]` | Start a new project (no project needed; see "Starting a project") |
 | `photo COMMAND` | Measure parts from photos: `target`, `info`, `convert`, `rectify`, `crop`, `edges`, `holes`, `point`, `overlay`, `table` (also `python -m cadder.photo`; needs the `photo` extra) |
 
@@ -120,8 +122,12 @@ Guides: [FEM checks](docs/fem.md), [design diff](docs/diff.md), [photos](docs/ph
 [CPSK FreeCAD addon](freecad-addon/CPSK/README.md); background:
 [decisions](docs/decisions.md), [parametric sketch formats](docs/sketch-formats.md), [CPSK RFC](docs/rfc/parametric-sketch-format.md); plan: [assemblies by connected handles and cadder studio](docs/rfc/studio.md).
 
-A project adds its own commands through `Project.commands`, and can offer its own entry point
-(`python -m mypackage`) with `cadder.cli.run(PROJECT)`.
+`cadder` is the one command line of every project: it finds the project through
+`[tool.cadder] project` in the nearest `pyproject.toml`. What a project produces goes through
+its registries (parts, assemblies, FreeCAD assemblies, drilled boards); a one-off output can
+still be added as a command (`Project.commands`) and to `all` (`Project.all_steps`), and it
+shows under `cadder` too. Output folders: `Project.outputs` (defaults:
+`cadder.project.DEFAULT_OUTPUTS`).
 
 Environment: `CADDER_FN` lowers the facet count (the FEM export uses 20);
 `CADDER_CCX` picks the CalculiX binary for the FEM checks, `CADDER_TOOLS_DIR` where
