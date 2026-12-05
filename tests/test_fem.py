@@ -23,6 +23,7 @@ from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spe
 from cadder.fem.runner import RunOptions, analyze, criterion_key
 from cadder.fem.solve import proportional, update_contact
 from cadder.fem.stl import clean_stl
+from cadder.loads import preloaded, screw_preload
 from cadder.part import (
     DisplacementLimit,
     FemSpec,
@@ -222,6 +223,28 @@ def test_a_push_only_support_lets_go_where_the_part_lifts_and_holds_where_it_pre
     assert pressed.mesh["solves"] > 1  # and takes back the faces it presses into the base
     assert any("push-only support base in contact" in n for n in lifted.notes)
     assert all(c.ok for c in lifted.checks + pressed.checks)
+
+
+@needs_solvers
+def test_a_screw_preload_keeps_a_part_on_its_base_until_a_load_lifts_it(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    lifted = resting_beam_part(LOAD_N)
+    assert lifted.fem is not None
+    head = Box((L - 10, -1, H - 0.5), (L, W + 1, H + 0.5), facing=(0, 0, 1))
+    clamped = dataclasses.replace(
+        lifted,
+        fem=dataclasses.replace(
+            lifted.fem, load_cases=preloaded(lifted.fem.load_cases, [screw_preload(head, (0, 0, -1), 5 * LOAD_N)])
+        ),
+    )
+    assert clamped.fem is not None and len(clamped.fem.load_cases[0].loads) == 2
+    free = analyze(lifted, tmp_path / "free", options, lambda _: None, stl)
+    held = analyze(clamped, tmp_path / "held", options, lambda _: None, stl)
+    tip = {name: next(c.value for c in r.criteria if c.name == "tip") for name, r in (("free", free), ("held", held))}
+    assert tip["held"] < 0.05 * tip["free"]
+    assert all(c.ok for c in held.checks), [c.detail for c in held.checks if not c.ok]
 
 
 def test_contact_is_judged_per_face_and_takes_back_faces_pressed_into_the_base():

@@ -62,9 +62,16 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   face's corner and mid-edge nodes carry forces of opposite sign. When the fixed supports hold
   the part on their own, the search starts out of contact. A lifted part then lets go in one
   solve instead of peeling off a row of faces per solve. The report notes how much of each
-  push-only support stayed in contact. Friction of a foot clamped by a screw can be modeled as
-  a bonded zone of radius `BOND_RADIUS` (8 mm) round the screw (`regions.bond_zone`), with a
-  push-only z support for the rest of the foot. Where a stiff part holds a seat, the seat is a
+  push-only support stayed in contact. A foot clamped to its base by screws:
+  - its underside is a push-only support;
+  - each screw's preload is a load on its head's seat (`loads.screw_preload`, added to every
+    case with `loads.preloaded`), and that seat is held only across the screw (free along it);
+  - friction is a zone of radius `BOND_RADIUS` (8 mm) round the screw (`regions.bond_zone`),
+    held only in the plane of the base.
+
+  The preload then keeps the foot down until a load lifts it off. The screw's stretch is not
+  modeled, so a head seat carries exactly its preload. The preload acts in every case, so
+  sustained cases judge it against the creep-reduced strength. Where a stiff part holds a seat, the seat is a
   support in that direction, not a load.
 - **Rigid bodies** (`RigidBody`): a stiff body fastened to the part, such as a motor screwed to its
   plate. The mesh nodes on its `seats` (the clamped areas) move with it as one rigid body, so the
@@ -201,8 +208,8 @@ from the recorded member results, and also after a `fem` of all its members. It 
 
 - FDM parts are not solid: the infill knockdown is a guess, and layer adhesion and under-extrusion
   vary. Expect ±30-50 % on stress and stiffness; hence the large safety factors.
-- No friction, bolt preload or nonlinear material; bolted joints are supports or rigid bodies
-  bonded on their seats. Contact is only the push-only supports: frictionless, against a rigid
+- No friction or nonlinear material; bolted joints are supports, rigid bodies bonded on their
+  seats, or preloads on a push-only base. Contact is only the push-only supports: frictionless, against a rigid
   base, with no gap at the start.
 - Loads are uniform traction over the covered area unless `bearing=True` (axle bores); a flat
   patch can put a stress step at its edge.
