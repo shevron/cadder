@@ -385,10 +385,10 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
 def _equilibrium(part: MaterialPart, solved: Solved) -> list[Check]:
     """Reactions must balance the loads on the free directions."""
     assert part.fem is not None
-    supports = applied.support_nodes(solved.mesh, part.fem.supports)
-    support_set = set().union(*(s.nodes for s in supports))
     checks = []
     for case in part.fem.load_cases:
+        supports = solved.supports[case.name]
+        support_set = set().union(*(s.nodes for s in supports))
         run, forces = solved.results[case.name], solved.forces[case.name]
         total = applied.net_force(forces, supports, solved.ties)
         reaction = [0.0, 0.0, 0.0]
@@ -564,6 +564,7 @@ def analyze(
             "limit, so refinement would not change a verdict"
         )
     result.criteria = criteria
+    result.notes += final.notes
     result.checks += _equilibrium(part, final)
     vol = final.mesh.volume()
     result.checks.append(
@@ -582,7 +583,8 @@ def analyze(
     }
     result.assumed = _assumed_inputs(part)
     result.notes.append(
-        "Supports are fixed constraints (no contact), loads are spread over regions; "
+        "Supports are fixed constraints (push-only ones keep only the nodes in contact; no friction "
+        "or preload), loads are spread over regions; "
         f"strength is judged away from the edges of loaded and supported patches "
         f"({1.5 * final.mesh.size:.1f} mm)"
     )

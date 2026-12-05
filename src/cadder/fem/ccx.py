@@ -33,10 +33,13 @@ class SolverMaterial:
 
 @dataclass(frozen=True)
 class Supports:
-    """Nodes held in the directions marked in ``constrain``."""
+    """Nodes held in the directions marked in ``constrain``; with ``pushes``, a resting contact
+    that may only push the part that way (see :class:`cadder.part.Support`)."""
 
     nodes: frozenset[int]
     constrain: tuple[bool, bool, bool]
+    name: str = ""
+    pushes: Vec3 | None = None
 
 
 @dataclass(frozen=True)

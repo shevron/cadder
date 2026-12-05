@@ -40,7 +40,8 @@ the part's JSON (relative to the repository root), which describe its modeling c
   meshes, mesh volume within 2 % of the STL.
 - **Sustained** load cases (belt tension, springs) are judged against the creep-reduced strength,
   so they can govern over a larger peak case.
-- **Modeling limits:** supports are fixed constraints (no contact, friction or bolt preload),
+- **Modeling limits:** supports are fixed constraints (no friction or bolt preload; push-only
+  ones only push, on the faces that stay in contact),
   loads are spread over regions or act on a rigid body fastened to the part (its seats bonded:
   the part can't deform under it, and its limits are judged at its reference point), and the material values and infill knockdowns are assumptions
   (expect ±30-50 %).
@@ -96,8 +97,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
 - **Singularities and artifacts.** Treat a result with care if any of these apply, and say so:
   stress changed more than ~25 % between the two meshes (a fillet would lower the real stress);
   the governing point is at the edge of a loaded or supported patch; supports are fixed
-  constraints without contact or friction (conservative, e.g. a clamped foot would really
-  resist sliding); a couple applied as forces on a thin surface can ripple and overstate local
+  constraints without friction (conservative, e.g. a clamped foot would really resist sliding),
+  and a fixed support that pulls the part where it would lift off its base overstates the
+  stiffness (a push-only support is the fix); a couple applied as forces on a thin surface can ripple and overstate local
   stress.
 - **Displacements** are checked per direction. Say which direction limits are exceeded and by
   how much, and whether that direction matters for the function (along a belt or load versus

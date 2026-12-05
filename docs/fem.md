@@ -54,10 +54,18 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   strength. Keep magnitudes shared between parts in one project module, not repeated per part.
 - **Supports:** a region held fixed in the directions marked in `constrain`. Make the set
   statically determinate (no rigid-body motion) and say in the description what it stands for.
-  Supports are fixed constraints: no contact, no bolt preload. Friction of a foot clamped by a
-  screw can be modeled as a bonded zone of radius `BOND_RADIUS` (8 mm) round the screw
-  (`regions.bond_zone`) on top of a z-only support for the rest of the foot. Where a stiff part
-  holds a seat, the seat is a support in that direction, not a load.
+  Supports are fixed constraints, with no bolt preload. A support with `pushes` (an axis
+  direction, e.g. `(0, 0, 1)` for a foot resting on a base) is a **push-only** resting contact:
+  it can push the part that way but never pull it. Each load case is solved again until it is
+  known which faces stay in contact. The faces the support pulls are let go, and the faces the
+  part presses into its base are taken back. Contact is judged per face, because a quadratic
+  face's corner and mid-edge nodes carry forces of opposite sign. When the fixed supports hold
+  the part on their own, the search starts out of contact. A lifted part then lets go in one
+  solve instead of peeling off a row of faces per solve. The report notes how much of each
+  push-only support stayed in contact. Friction of a foot clamped by a screw can be modeled as
+  a bonded zone of radius `BOND_RADIUS` (8 mm) round the screw (`regions.bond_zone`), with a
+  push-only z support for the rest of the foot. Where a stiff part holds a seat, the seat is a
+  support in that direction, not a load.
 - **Rigid bodies** (`RigidBody`): a stiff body fastened to the part, such as a motor screwed to its
   plate. The mesh nodes on its `seats` (the clamped areas) move with it as one rigid body, so the
   part can't deform where the body holds it, as in the real joint; the body has a `reference`
@@ -193,8 +201,9 @@ from the recorded member results, and also after a `fem` of all its members. It 
 
 - FDM parts are not solid: the infill knockdown is a guess, and layer adhesion and under-extrusion
   vary. Expect ±30-50 % on stress and stiffness; hence the large safety factors.
-- No contact, friction, bolt preload or nonlinear material; bolted joints are supports or rigid
-  bodies bonded on their seats.
+- No friction, bolt preload or nonlinear material; bolted joints are supports or rigid bodies
+  bonded on their seats. Contact is only the push-only supports: frictionless, against a rigid
+  base, with no gap at the start.
 - Loads are uniform traction over the covered area unless `bearing=True` (axle bores); a flat
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin

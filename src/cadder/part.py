@@ -42,6 +42,9 @@ if TYPE_CHECKING:
 DEFAULT_SAFETY_FACTOR = 3.0
 #: Allowed displacement when a part states no limits (mm).
 DEFAULT_DISPLACEMENT_LIMIT_MM = 0.1
+#: Field metadata: :func:`plain` leaves the field out while it has its default, so adding such
+#: a field doesn't change the spec hashes (and verdicts) of parts that don't use it.
+OMIT_DEFAULT = "omit_default"
 
 
 class PartKind(StrEnum):
@@ -170,12 +173,33 @@ class LoadCase:
 
 @dataclass(frozen=True)
 class Support:
-    """Faces of a region held fixed in the directions marked in ``constrain`` (x, y, z)."""
+    """Faces of a region held fixed in the directions marked in ``constrain`` (x, y, z).
+
+    With ``pushes`` (an axis direction, e.g. ``(0, 0, 1)`` for a foot resting on a base) the
+    support is a resting contact along that axis: it can only push the part that way. The check
+    releases the nodes it would have to pull and solves again until every node it holds is pushed
+    (and none it released is pressed into the base).
+    """
 
     name: str
     region: Region
     description: str
     constrain: tuple[bool, bool, bool] = (True, True, True)
+    pushes: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
+
+    def __post_init__(self) -> None:
+        """A push-only support pushes along one of its constrained axes."""
+        if self.pushes is None:
+            return
+        axis = push_axis(self.pushes)
+        if axis is None or not self.constrain[axis]:
+            raise ValueError(f"support {self.name}: pushes must be a constrained axis direction, got {self.pushes}")
+
+
+def push_axis(direction: Vec3) -> int | None:
+    """The axis (0, 1, 2) of an axis direction such as ``(0, 0, -1)``, or ``None``."""
+    nonzero = [i for i, c in enumerate(direction) if c]
+    return nonzero[0] if len(nonzero) == 1 and abs(direction[nonzero[0]]) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -675,7 +699,11 @@ def plain(obj: object) -> object:
     """Dataclasses, tuples and dicts as JSON-ready dicts and lists. A dataclass gets a ``type``:
     its class's ``SERIAL_NAME``, or the lower-case class name."""
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        data = {f.name: plain(getattr(obj, f.name)) for f in dataclasses.fields(obj)}
+        data = {
+            f.name: plain(getattr(obj, f.name))
+            for f in dataclasses.fields(obj)
+            if not (f.metadata.get(OMIT_DEFAULT) and getattr(obj, f.name) == f.default)
+        }
         kind = getattr(type(obj), "SERIAL_NAME", type(obj).__name__.lower())
         return {"type": kind, **data}
     if isinstance(obj, tuple | list):

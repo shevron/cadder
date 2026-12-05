@@ -123,7 +123,8 @@ def rigid_load(tie: RigidTie, load: RigidLoad) -> dict[int, Vec3]:
 def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> list[Supports]:
     """The constrained node sets of a part's supports."""
     return [
-        Supports(frozenset(covered_nodes(_cover(mesh, s.region, f"support {s.name}"))), s.constrain) for s in supports
+        Supports(frozenset(covered_nodes(_cover(mesh, s.region, f"support {s.name}"))), s.constrain, s.name, s.pushes)
+        for s in supports
     ]
 
 

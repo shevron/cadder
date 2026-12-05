@@ -1,5 +1,6 @@
 """The FEM runner against closed-form results, and its building blocks."""
 
+import dataclasses
 import json
 import math
 
@@ -9,7 +10,7 @@ from demo.project import LIBRARY
 from pythonscad import cube, export
 
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
-from cadder.fem.ccx import RigidTie, Supports, local_axes
+from cadder.fem.ccx import Results, RigidTie, Supports, local_axes
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -20,7 +21,7 @@ from cadder.fem.evaluate import (
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
 from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spec_hash, status_lines
 from cadder.fem.runner import RunOptions, analyze, criterion_key
-from cadder.fem.solve import proportional
+from cadder.fem.solve import proportional, update_contact
 from cadder.fem.stl import clean_stl
 from cadder.part import (
     DisplacementLimit,
@@ -33,6 +34,7 @@ from cadder.part import (
     RigidShiftLimit,
     RigidTiltLimit,
     Support,
+    plain,
 )
 from cadder.regions import Box, Cylinder, Placement, clamp_zone
 from cadder.testing.plugin import needs_solvers
@@ -182,6 +184,68 @@ def test_a_clamp_zone_is_a_ring_on_the_face_under_the_pressure_cone():
     assert zone.facing == (0, -1, 0)
     assert zone.inner_radius == pytest.approx(1.7)
     assert 2.75 < zone.radius < 2.75 + 5.0
+
+
+def resting_beam_part(load_z: float) -> PrintedPart:
+    """The cantilever of :func:`beam_part`, its bottom face resting on a base (a push-only
+    support), loaded at the free end by ``load_z`` (up > 0)."""
+    beam = beam_part((0, 0, 1))
+    assert beam.fem is not None
+    tip_face = Box((L - 0.5, -1, -1), (L + 0.5, W + 1, H + 1), facing=(1, 0, 0))
+    bottom = Box((-1, -1, -0.5), (L + 1, W + 1, 0.5), facing=(0, 0, -1))
+    spec = dataclasses.replace(
+        beam.fem,
+        load_cases=(LoadCase("tip", "", (Force(tip_face, (0, 0, load_z)),), "test"),),
+        supports=(
+            *beam.fem.supports,
+            Support("base", bottom, "resting on a base", constrain=(False, False, True), pushes=(0, 0, 1)),
+        ),
+    )
+    return dataclasses.replace(beam, fem=spec)
+
+
+@needs_solvers
+def test_a_push_only_support_lets_go_where_the_part_lifts_and_holds_where_it_presses(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    lifted = analyze(resting_beam_part(LOAD_N), tmp_path / "up", options, lambda _: None, stl)
+    pressed = analyze(resting_beam_part(-LOAD_N), tmp_path / "down", options, lambda _: None, stl)
+    free = analyze(beam_part((0, 0, 1)), tmp_path / "free", options, lambda _: None, stl)
+    tip = {
+        name: next(c.value for c in r.criteria if c.name == "tip")
+        for name, r in (("lifted", lifted), ("pressed", pressed), ("free", free))
+    }
+    assert tip["lifted"] == pytest.approx(tip["free"], rel=1e-3)
+    assert tip["pressed"] < 0.01 * tip["free"]
+    assert lifted.mesh["solves"] == 1  # the wall holds it, so it starts out of contact
+    assert pressed.mesh["solves"] > 1  # and takes back the faces it presses into the base
+    assert any("push-only support base in contact" in n for n in lifted.notes)
+    assert all(c.ok for c in lifted.checks + pressed.checks)
+
+
+def test_contact_is_judged_per_face_and_takes_back_faces_pressed_into_the_base():
+    mesh = _plate_mesh()  # face A (1, 2, 3, 5, 6, 7) and face B (1, 3, 4, 7, 9, 8)
+    wall = Supports(frozenset({4}), (True, True, True), "wall")
+    base = Supports(frozenset(range(1, 10)), (False, False, True), "base", (0, 0, 1))
+    pushes = {1: -1.0, 2: -1.0, 3: -1.0, 5: 3.0, 6: 3.0, 7: 2.0, 4: -50.0, 8: -2.0, 9: -2.0}
+    still = {n: (0.0, 0.0, 0.0) for n in mesh.nodes}
+    first = Results(still, {}, {n: (0.0, 0.0, f) for n, f in pushes.items()})
+    updated = update_contact(mesh, [wall, base], [wall, base], first)
+    # A pushes as a whole though its corner node 2 pulls; B pulls and goes; the wall keeps node 4
+    assert updated == [wall, dataclasses.replace(base, nodes=frozenset({1, 2, 3, 4, 5, 6, 7}))]
+    pressed = Results({**still, 8: (0.0, 0.0, -0.1), 9: (0.0, 0.0, -0.1)}, {}, {5: (0.0, 0.0, 1.0)})
+    assert update_contact(mesh, [wall, base], updated, pressed)[1].nodes == base.nodes
+
+
+def test_a_support_pushes_along_a_constrained_axis_and_is_serialized_only_when_it_does():
+    region = Box((0, 0, 0), (1, 1, 1))
+    with pytest.raises(ValueError, match="pushes"):
+        Support("base", region, "", constrain=(False, False, True), pushes=(1, 0, 0))
+    with pytest.raises(ValueError, match="pushes"):
+        Support("base", region, "", pushes=(0, 1, 1))
+    assert "pushes" not in plain(Support("wall", region, ""))
+    assert plain(Support("base", region, "", pushes=(0, 0, 1)))["pushes"] == [0, 0, 1]
 
 
 def test_read_msh_drops_nodes_left_in_no_element(tmp_path):
