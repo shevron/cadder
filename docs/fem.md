@@ -65,7 +65,16 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   push-only support stayed in contact. Its stress peaks at the edge of that contact, not at the edge of the
   region, so strength is judged away from the contact's outline (as from any patch edge). With
   `clearance_mm` the support has play: its base is that far from the part, which touches it only
-  after moving that far toward it (a tread in a housing, a slide in its guide). On a coarse mesh
+  after moving that far toward it (a tread in a housing, a slide in its guide). A rigid base's
+  sharp edge puts a stress peak in the part that grows as the mesh gets finer; where the base is
+  wood, a printed part or anything else that gives, set `stiffness_n_mm3` to make it an elastic
+  seat. It pushes back with that pressure (MPa) per mm the part sinks into it, as a spring on each
+  node in contact. A seat of thickness `t` (or, for a large block, about the bearing's width) and
+  modulus `E` across its face has a stiffness of about `E / t`: 370 MPa across the grain of C24
+  timber over a 25 mm bearing is ~15 N/mm³. Any support takes a stiffness, which makes it hold
+  through springs along each axis it constrains: a screw held as a small rigid patch also stops
+  the face under it from turning or stretching, and puts a peak there; give it its slip modulus
+  (N/mm, e.g. EN 1995's K_ser) over the patch's area. On a coarse mesh
   the contact can cycle (a face pulls when held and sinks into the base when let go); the check
   then keeps the cycle's state that its own solve contradicts least (the fewest nodes it would
   change). A foot clamped to its base by screws:

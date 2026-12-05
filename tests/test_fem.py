@@ -663,3 +663,63 @@ def test_a_support_with_play_starts_off_the_part_even_when_the_others_start_in_c
     assert lidded.mesh["solves"] == alone.mesh["solves"]
     tip = {name: next(c.value for c in r.criteria if c.name == "tip") for name, r in (("a", alone), ("l", lidded))}
     assert tip["l"] == pytest.approx(tip["a"], rel=1e-3)
+
+
+def test_a_stiffness_is_positive_not_on_a_preloaded_seat_and_serialized_only_when_set():
+    region = Box((0, 0, 0), (1, 1, 1))
+    with pytest.raises(ValueError, match="stiffness"):
+        Support("head", region, "", preload=(0, 0, -100), stiffness_n_mm3=10)
+    with pytest.raises(ValueError, match="stiffness"):
+        Support("base", region, "", constrain=(False, False, True), pushes=(0, 0, 1), stiffness_n_mm3=-1)
+    base = Support("base", region, "", constrain=(False, False, True), pushes=(0, 0, 1))
+    assert "stiffness_n_mm3" not in plain(base)
+    assert plain(dataclasses.replace(base, stiffness_n_mm3=10))["stiffness_n_mm3"] == 10
+
+
+@needs_solvers
+@pytest.mark.parametrize("clearance", [0.0, 0.5])
+def test_a_part_sinks_into_an_elastic_seat_by_its_load_over_the_seat_stiffness(tmp_path, clearance):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    beam = resting_beam_part(-LOAD_N)
+    assert beam.fem is not None
+    wall, base = beam.fem.supports
+    stiffness = LOAD_N / (L * W)  # 1 mm of sinking under the load spread over the whole underside
+    top = Box((-1, -1, H - 0.5), (L + 1, W + 1, H + 0.5), facing=(0, 0, 1))
+    spec = dataclasses.replace(
+        beam.fem,
+        load_cases=(LoadCase("tip", "", (Force(top, (0, 0, -LOAD_N)),), "test"),),
+        # the wall holds it only along and across: the seat alone carries it
+        supports=(
+            dataclasses.replace(wall, constrain=(True, True, False)),
+            dataclasses.replace(base, stiffness_n_mm3=stiffness, clearance_mm=clearance),
+        ),
+    )
+    result = analyze(dataclasses.replace(beam, fem=spec), tmp_path / "seat", options, lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]  # the seat balances it
+    sink = next(c.value for c in result.criteria if c.name == "tip")
+    assert sink == pytest.approx(1.0 + clearance, rel=0.02)
+    assert any("100% of push-only support base in contact" in n for n in result.notes)
+
+
+@needs_solvers
+def test_a_part_held_by_an_elastic_support_moves_by_its_load_over_the_stiffness(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    beam = beam_part((0, 0, 1))
+    assert beam.fem is not None
+    (wall,) = beam.fem.supports
+    tip = Box((L - 0.5, -1, -1), (L + 0.5, W + 1, H + 1), facing=(1, 0, 0))
+    spec = dataclasses.replace(
+        beam.fem,
+        load_cases=(LoadCase("pull", "", (Force(tip, (LOAD_N, 0, 0)),), "test"),),
+        # 1 mm of stretch under the pull spread over the wall's face
+        supports=(dataclasses.replace(wall, stiffness_n_mm3=LOAD_N / (W * H)),),
+        displacement_limits=(DisplacementLimit("tip", tip, 5.0, (1, 0, 0)),),
+    )
+    result = analyze(dataclasses.replace(beam, fem=spec), tmp_path / "pull", options, lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]  # the springs balance it
+    stretch = next(c.value for c in result.criteria if c.name == "tip")
+    assert stretch == pytest.approx(1.0, rel=0.02)

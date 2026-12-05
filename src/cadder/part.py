@@ -188,6 +188,14 @@ class Support:
 
     A push-only support with ``clearance_mm`` has play: its base is that far from the part, which
     touches it only after moving that far toward it.
+
+    With ``stiffness_n_mm3`` the support gives instead of holding rigidly: along each axis it
+    holds, it pushes back with that pressure (MPa) per mm the part moves. A push-only one is an
+    elastic seat. A rigid support's sharp edge puts a stress peak in the part that grows as the
+    mesh gets finer, and a small rigid patch (a screw) also stops the part's face from turning or
+    stretching under it; a real seat or screw gives a little. A seat of thickness ``t`` (or, for
+    a large block, the width of the bearing) in a material of modulus ``E`` across its face has a
+    stiffness of about ``E / t``; a screw, about its slip modulus (N/mm) over the patch's area.
     """
 
     name: str
@@ -199,6 +207,8 @@ class Support:
     #: a push-only support's play (mm): the part touches its base only after moving this far toward
     #: it (a tread in a housing with clearance, a stage in its guide)
     clearance_mm: float = field(default=0.0, metadata={OMIT_DEFAULT: True})
+    #: the support's stiffness (N/mm³: pressure per mm the part moves); 0 is rigid
+    stiffness_n_mm3: float = field(default=0.0, metadata={OMIT_DEFAULT: True})
 
     def __post_init__(self) -> None:
         """A push-only support pushes, and a preload acts, along one of the constrained axes."""
@@ -210,6 +220,8 @@ class Support:
                 )
         if self.clearance_mm and (self.pushes is None or self.clearance_mm < 0):
             raise ValueError(f"support {self.name}: clearance_mm needs a push-only support and must be >= 0")
+        if self.stiffness_n_mm3 and (self.preload is not None or self.stiffness_n_mm3 < 0):
+            raise ValueError(f"support {self.name}: stiffness_n_mm3 must be >= 0, and not on a screw's preloaded seat")
         if self.preload is not None:
             axis = force_axis(self.preload)
             if axis is None or not self.constrain[axis] or self.pushes is not None:

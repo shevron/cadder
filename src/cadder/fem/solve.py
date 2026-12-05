@@ -12,7 +12,16 @@ from pathlib import Path
 import numpy as np
 
 from cadder.fem import applied
-from cadder.fem.ccx import DEFAULT_SOLVER, Results, RigidTie, SolverMaterial, Supports, run_ccx, write_input
+from cadder.fem.ccx import (
+    DEFAULT_SOLVER,
+    Results,
+    RigidTie,
+    SolverMaterial,
+    Supports,
+    run_ccx,
+    with_spring_reactions,
+    write_input,
+)
 from cadder.fem.mesh import Mesh
 from cadder.part import MaterialPart, force_axis, push_axis
 from cadder.types import Vec3
@@ -104,7 +113,7 @@ def update_contact(
             < -support.clearance - PRESS_TOL * largest_move
         ]
         nodes = {n for face in kept + pressed for n in face} | (current.nodes & held)
-        if support.clearance:  # held at its base, off by the play: the nodes a fixed support holds stay its
+        if support.clearance or support.stiffness:  # the nodes a fixed support holds stay its alone
             nodes -= held
         updated.append(dataclasses.replace(current, nodes=frozenset(nodes)))
     return updated
@@ -154,7 +163,9 @@ def _solve_case(
         # start out of contact: a face is taken back where the part presses into its base. Starting
         # in contact everywhere would peel a lifted part off its base a row of faces per solve.
         active = [
-            s if s.pushes is None else dataclasses.replace(s, nodes=s.nodes & held_along(s, supports))
+            s
+            if s.pushes is None
+            else dataclasses.replace(s, nodes=frozenset() if s.stiffness else s.nodes & held_along(s, supports))
             for s in supports
         ]
     # a support with play starts off the part, whatever the others do: in contact, its nodes would
@@ -169,7 +180,7 @@ def _solve_case(
             f"    solving {name} on {len(mesh.tets)} tets ({threads} threads)"
             + (f", contact pass {solves}" if solves > 1 else "")
         )
-        results = run_ccx(inp, threads)
+        results = with_spring_reactions(run_ccx(inp, threads), mesh, active)
         if settle_on is not None:
             return results, active, solves
         updated = update_contact(mesh, supports, active, results)

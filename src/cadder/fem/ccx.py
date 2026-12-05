@@ -1,5 +1,6 @@
 """CalculiX: write the input deck for one load case, run it and read the .frd results."""
 
+import dataclasses
 import math
 import os
 import subprocess
@@ -46,6 +47,7 @@ class Supports:
     preload: Vec3 | None = None
     settled: tuple[tuple[int, float], ...] = ()
     clearance: float = 0.0  #: a push-only support's play: nodes in contact are held this far along it
+    stiffness: float = 0.0  #: N/mm³: held through springs (see :class:`cadder.part.Support`); 0 is rigid
 
     @property
     def base_shift(self) -> float | None:
@@ -55,6 +57,80 @@ class Supports:
         axis = push_axis(self.pushes)
         assert axis is not None
         return -self.clearance * self.pushes[axis]
+
+
+def spring_axes(support: Supports) -> tuple[int, ...]:
+    """The axes an elastic support holds through springs: a push-only one along its push, any
+    other along each axis it constrains. None for a rigid support."""
+    if not support.stiffness:
+        return ()
+    if support.pushes is not None:
+        axis = push_axis(support.pushes)
+        assert axis is not None
+        return (axis,)
+    return tuple(i for i in range(3) if support.constrain[i])
+
+
+@dataclass(frozen=True)
+class Spring:
+    """A grounded spring on a node along one axis (N/mm); its far end sits ``offset`` along it."""
+
+    node: int
+    axis: int
+    stiffness: float
+    offset: float = 0.0
+
+
+def springs(mesh: Mesh, supports: Sequence[Supports]) -> list[Spring]:
+    """The springs of the elastic supports: on each node they hold, along each of their spring
+    axes, their stiffness times the area the node carries, shared as an even pressure is (a 6-node
+    face's mid-edge nodes take a third of its area each, its corners none). A node a rigid support
+    holds along an axis gets no spring along it."""
+    rigid = {
+        (n, axis)
+        for s in supports
+        for axis in range(3)
+        if s.constrain[axis] and axis not in spring_axes(s)
+        for n in s.nodes
+    }
+    found = []
+    for support in supports:
+        axes = spring_axes(support)
+        if not axes or not support.nodes:
+            continue
+        area: dict[int, float] = {}
+        for face in mesh.faces:
+            if support.nodes.issuperset(face.nodes):
+                for n in face.nodes[3:]:
+                    area[n] = area.get(n, 0.0) + face.area / 3
+        offset = support.base_shift or 0.0
+        found += [
+            Spring(n, axis, support.stiffness * a, offset if support.pushes is not None else 0.0)
+            for n, a in sorted(area.items())
+            for axis in axes
+            if (n, axis) not in rigid
+        ]
+    return found
+
+
+def with_spring_reactions(results: Results, mesh: Mesh, supports: Sequence[Supports]) -> Results:
+    """``results`` with the springs' forces as the reactions of their nodes along their axes.
+    CalculiX reports there no spring force, only the nodal forces the deck applied (a seat's
+    play), which are not reactions."""
+    force: dict[tuple[int, int], float] = {}
+    for spring in springs(mesh, supports):
+        key = (spring.node, spring.axis)
+        force[key] = force.get(key, 0.0) - spring.stiffness * (
+            results.displacement[spring.node][spring.axis] - spring.offset
+        )
+    if not force:
+        return results
+    reaction = dict(results.reaction)
+    for (n, axis), f in force.items():
+        r = list(reaction.get(n, (0.0, 0.0, 0.0)))
+        r[axis] = f
+        reaction[n] = (r[0], r[1], r[2])
+    return dataclasses.replace(results, reaction=reaction)
 
 
 @dataclass(frozen=True)
@@ -172,21 +248,35 @@ def write_input(
         out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
     if ties:
         out += ["*NSET, NSET=TIEPOINTS", ",".join(str(n) for tie in ties for n in _tie_nodes(tie))]
+    # elastic supports: grounded springs; a seat with play has their far ends that far off (a force
+    # k * offset on the node)
+    loads = {n: list(f) for n, f in forces.items()}
+    for element, spring in enumerate(springs(mesh, supports), start=len(mesh.tets) + 1):
+        out += [
+            f"*ELEMENT, TYPE=SPRING1, ELSET=SPR{element}",
+            f"{element},{spring.node}",
+            f"*SPRING, ELSET=SPR{element}",
+            str(spring.axis + 1),
+            f"{spring.stiffness:.8g}",
+        ]
+        if spring.offset:
+            loads.setdefault(spring.node, [0.0, 0.0, 0.0])[spring.axis] += spring.stiffness * spring.offset
     out += ["*STEP", f"*STATIC, SOLVER={solver}" if solver else "*STATIC", "*BOUNDARY"]
     for index, support in enumerate(supports):
         moved = force_axis(support.preload) if support.preload is not None and support.settled else None
-        shift = support.base_shift if support.nodes else None
-        shifted = push_axis(support.pushes) if shift is not None and support.pushes is not None else None
+        elastic = spring_axes(support)
+        shift = support.base_shift if support.nodes and not elastic else None
+        seat = push_axis(support.pushes) if support.pushes is not None and shift is not None else None
         for dof, fixed in enumerate(support.constrain, start=1):
-            if fixed and dof - 1 not in (moved, shifted):
+            if fixed and dof - 1 not in (moved, seat, *elastic):
                 out.append(f"SUP{index},{dof},{dof}")
         if moved is not None:
             out += [f"{n},{moved + 1},{moved + 1},{u:.8g}" for n, u in support.settled]
-        if shifted is not None:
-            out.append(f"SUP{index},{shifted + 1},{shifted + 1},{shift:.8g}")
-    if forces:
+        if shift is not None and seat is not None:
+            out.append(f"SUP{index},{seat + 1},{seat + 1},{shift:.8g}")
+    if loads:
         out.append("*CLOAD")
-        for node, f in forces.items():
+        for node, f in loads.items():
             out += [f"{node},{d},{c:.8g}" for d, c in enumerate(f, start=1) if c]
     if acceleration is not None and any(acceleration):
         acceleration_magnitude = math.sqrt(sum(c * c for c in acceleration))

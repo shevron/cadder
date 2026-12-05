@@ -594,7 +594,8 @@ def analyze(
     }
     result.assumed = _assumed_inputs(part)
     result.notes.append(
-        "Supports are fixed constraints (push-only ones keep only the nodes in contact; no friction "
+        "Supports are fixed constraints (push-only ones keep only the nodes in contact, elastic ones are "
+        "springs; no friction "
         "or preload), loads are spread over regions; "
         f"strength is judged away from the edges of loaded and supported patches "
         f"({1.5 * final.mesh.size:.1f} mm)"
