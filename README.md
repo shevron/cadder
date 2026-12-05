@@ -160,7 +160,7 @@ in the project's `.claude/settings.local.json`. `claude plugin validate .` check
 
 ```bash
 make develop                         # .venv on pyenv's Python 3.14, all extras, CalculiX
-make check test                      # strict types, lint, tests (on the fixture project)
+make check test                      # strict types, lint, dependencies (deptry), tests (on the fixture project)
 make test-cpsk-core                  # cpsk_core's tests on FreeCAD's Python 3.11
 make freecad-addon                   # link the CPSK addon into FreeCAD's Mod folder
 make studio                          # build the studio's page (needs Node.js)

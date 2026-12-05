@@ -71,6 +71,12 @@ process is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
   built-in and library types, and for picking out members of a mixed collection.
 - Don't give a function the same name as its module inside a package `__init__`
   (`from .bracket import bracket` shadows the submodule); import modules there.
+- Dependencies in `pyproject.toml`: list every package the code imports, and nothing it
+  doesn't; a package that only comes with another (a transitive dependency) is not listed unless
+  the code imports it. A project takes cadder's optional features as extras of the cadder
+  dependency (`cadder[diff,fem,studio]`), not as extras of its own; development tools go in the
+  `dev` dependency group. `deptry` checks this (part of `make check`); an exception goes in
+  `[tool.deptry]` with its reason.
 
 ## 3. Type annotations
 

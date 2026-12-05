@@ -3,21 +3,22 @@
 .DEFAULT_GOAL := help
 .PHONY: help develop clean check typecheck format lint test stl render render-inspect plates fem fem-status diff studio-run
 
-UV_RUN := uv run --extra dev --extra diff --extra fem --extra studio
+UV_RUN := uv run
 
 help:  ## List the available commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
 
 develop:  ## Set up the development environment (.venv, all dependencies, CalculiX for the FEM checks)
-	uv sync --extra dev --extra diff --extra fem --extra studio
+	uv sync
 	$(UV_RUN) cadder fem-setup
 
 clean:  ## Remove generated files and caches; keeps .venv
 	rm -rf stl plates renders fem/results freecad build dist .pytest_cache .ruff_cache .mypy_cache
 
-check: typecheck  ## Static checks (ruff lint + formatting, mypy)
+check: typecheck  ## Static checks (ruff lint + formatting, mypy, deptry)
 	$(UV_RUN) ruff check .
 	$(UV_RUN) ruff format --check .
+	$(UV_RUN) deptry .
 
 typecheck:  ## Type checks (mypy)
 	$(UV_RUN) mypy

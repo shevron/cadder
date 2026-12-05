@@ -3,7 +3,7 @@
 Tools for turning photos of a physical part into dimensions: a printed calibration target,
 rectification onto it, measuring in millimeters, and a feature file that is drawn back onto
 the photo to check it. Module: `cadder.photo`. Needs the `photo` extra (OpenCV, Pillow,
-pillow-heif): `uv sync --extra photo`. Run as `cadder photo COMMAND` (in a project) or
+pillow-heif): a project depends on `cadder[photo]`. Run as `cadder photo COMMAND` (in a project) or
 `python -m cadder.photo COMMAND` (anywhere).
 
 ## Workflow

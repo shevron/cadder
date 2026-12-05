@@ -4,7 +4,7 @@
 .PHONY: help develop clean check typecheck format lint test test-cpsk-core freecad-addon studio studio-run
 
 PYTHON_VERSION := $(shell cat .python-version)
-UV_RUN := uv run --extra dev --extra diff --extra fem --extra photo --extra studio
+UV_RUN := uv run --all-extras
 FREECAD_PYTHON ?= $(or $(CADDER_FREECAD_BIN_DIR),/Applications/FreeCAD.app/Contents/Resources/bin)/python
 FREECAD_MOD ?= $(HOME)/Library/Application Support/FreeCAD/v1-1/Mod
 
@@ -14,16 +14,17 @@ help:  ## List the available commands
 develop:  ## Set up the development environment (.venv on pyenv's Python, all extras, CalculiX)
 	pyenv install --skip-existing $(PYTHON_VERSION)
 	test -d .venv || uv venv --python "$$(pyenv which python)"
-	uv sync --extra dev --extra diff --extra fem --extra photo --extra studio
-	uv run --extra fem cadder fem-setup
+	uv sync --all-extras
+	$(UV_RUN) cadder fem-setup
 
 clean:  ## Remove caches and build output; keeps .venv
 	rm -rf build dist .pytest_cache .ruff_cache .mypy_cache
 	find . -path ./.venv -prune -o -path ./studio-app/node_modules -prune -o -name __pycache__ -type d -exec rm -rf {} +
 
-check: typecheck  ## Run the static code checks (ruff lint + formatting, mypy)
+check: typecheck  ## Run the static code checks (ruff lint + formatting, mypy, deptry)
 	$(UV_RUN) ruff check .
 	$(UV_RUN) ruff format --check .
+	$(UV_RUN) deptry .
 
 typecheck:  ## Run the type checks (mypy)
 	$(UV_RUN) mypy

@@ -53,6 +53,10 @@ def test_init_writes_a_project_that_passes_its_own_tests(tmp_path: Path) -> None
         [sys.executable, "-m", "ruff", "check", "--no-cache", "."], cwd=project, capture_output=True, text=True
     )
     assert lint.returncode == 0, lint.stdout
+    deps = subprocess.run(
+        [sys.executable, "-m", "deptry", "--no-ansi", "."], cwd=project, capture_output=True, text=True
+    )
+    assert deps.returncode == 0, deps.stdout + deps.stderr  # the template declares what it imports
 
 
 def test_init_without_a_checkout_uses_github(tmp_path: Path) -> None:

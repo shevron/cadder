@@ -28,17 +28,20 @@ diff = ["manifold3d>=3.0"]
 # cadder.fem: the mesher, the picture renderer and the installer of CalculiX (``cadder fem-setup``)
 fem = ["gmsh>=4.15", "py-rattler>=0.29", "vtk>=9.7"]
 photo = ["opencv-python-headless>=4.10", "pillow>=11", "pillow-heif>=0.20"]  # cadder.photo
-dev = [
-    "httpx2>=2.17",  # FastAPI's test client
-    "mypy>=1.10",
-    "pytest>=8",
-    "ruff>=0.6",
-]
 # cadder studio (``cadder studio``): the web app's server, and the watcher of the sources
 studio = [
     "fastapi>=0.165.0",
     "uvicorn>=0.55.0",
     "watchfiles>=1.3.0",
+]
+
+[dependency-groups]
+dev = [
+    "deptry>=0.23",
+    "httpx2>=2.17",  # FastAPI's test client (studio's tests)
+    "mypy>=1.10",
+    "pytest>=8",
+    "ruff>=0.6",
 ]
 
 [project.scripts]
@@ -92,3 +95,14 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["manifold3d", "FreeCAD", "Part", "Sketcher", "pillow_heif", "rectpack", "reportlab.*", "svglib.*"]  # no type stubs (FreeCAD's: the CPSK addon)
 ignore_missing_imports = true
+
+# deptry (`make check`): every import is a declared dependency, every dependency is imported
+[tool.deptry]
+known_first_party = ["cadder", "cpsk_core", "cpsk_freecad"]
+# run in FreeCAD's own Python (its modules, and lxml it ships), not in this environment
+extend_exclude = ["freecad-addon", "src/cadder/freecad/build\\.py"]
+
+[tool.deptry.per_rule_ignores]
+DEP002 = ["gmsh"]  # run as a subprocess (``python -c "import gmsh"``, cadder.tools.gmsh_command)
+# cadder.testing is a pytest plugin: pytest imports it, so pytest is there whenever it runs
+DEP004 = ["pytest"]
