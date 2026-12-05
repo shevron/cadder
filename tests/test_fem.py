@@ -240,6 +240,18 @@ def test_failure_index_of_simple_states():
     assert (fi, mode) == (pytest.approx(0.8), "axial")  # shear in a plane containing the axis
 
 
+def test_compression_across_the_axis_has_its_own_strength():
+    wood = Strengths(axial=10.0, transverse=0.5, shear=5.0, transverse_compression=4.0)
+    fi, mode = failure_index((-2, 0, 0, 0, 0, 0), (0, 0, 1), wood)
+    assert (fi, mode) == (pytest.approx(0.5), "transverse")  # crushing: 2 of 4
+    fi, _ = failure_index((0.25, 0, 0, 0, 0, 0), (0, 0, 1), wood)
+    assert fi == pytest.approx(0.5)  # splitting: 0.25 of 0.5
+    fi, _ = failure_index((0.25, -2, 0, 0, 0, 0), (0, 0, 1), wood)
+    assert fi == pytest.approx(0.5)  # both at once: the worse of the two
+    same = Strengths(axial=10.0, transverse=4.0, shear=5.0)
+    assert failure_index((-2, 0, 0, 0, 0, 0), (0, 0, 1), same)[0] == pytest.approx(0.5)  # default: as tension
+
+
 def test_isotropic_material_is_judged_by_von_mises():
     allow = Strengths(axial=250.0, transverse=250.0, shear=250 / math.sqrt(3), isotropic=True)
     fi, mode = failure_index((0, 0, -125, 0, 0, 0), (0, 0, 1), allow)
@@ -452,3 +464,20 @@ def test_parallel_runs_keep_every_verdict(tmp_path):
         worker.join()
     assert sorted(verdicts.read(path)) == [f"part_{i:03}" for i in range(80)]
     assert [p.name for p in path.parent.iterdir()] == ["verdicts.toml"]  # no temp files left
+
+
+def test_a_large_part_sets_its_own_mesh_size():
+    import dataclasses
+
+    from cadder.fem.runner import GRADING, MAX_FAR_SIZE, RunOptions, _size_field
+
+    part = beam_part((0, 0, 1))
+    default = _size_field(part, 2000, RunOptions())
+    assert default.far <= MAX_FAR_SIZE
+    assert part.fem is not None
+    large = dataclasses.replace(part, fem=dataclasses.replace(part.fem, mesh_size_mm=8))
+    sized = _size_field(large, 2000, RunOptions())
+    assert (sized.near, sized.far) == (8, GRADING * 8)
+    assert _size_field(large, 2000, RunOptions(size=3)).near == 3  # a diagnostic --size still wins
+    with pytest.raises(ValueError, match="mesh_size_mm"):
+        dataclasses.replace(part.fem, mesh_size_mm=0)

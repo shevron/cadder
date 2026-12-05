@@ -176,6 +176,7 @@ def _strengths(part: MaterialPart, sustained: bool) -> Strengths:
         eff[f"{prefix}strength_transverse_mpa"],
         eff[f"{prefix}shear_strength_mpa"],
         part.material.is_isotropic,
+        eff[f"{prefix}strength_transverse_compression_mpa"],
     )
 
 
@@ -185,7 +186,7 @@ def _stress_detail(stress: Tensor, axis: Vec3, allow: Strengths) -> str:
     if allow.isotropic:
         return f"von Mises {equivalent:.1f} MPa (allowable {allow.transverse:.1f})"
     return (
-        f"transverse principal {principal:.1f} MPa (allowable {allow.transverse:.1f}), along the "
+        f"transverse principal {principal:.1f} MPa (allowable {allow.across(principal):.1f}), along the "
         f"material axis {along:+.1f} MPa (allowable {allow.axial:.1f} in tension) and shear "
         f"{shear:.1f} MPa (allowable {allow.shear:.1f})"
     )
@@ -270,10 +271,12 @@ class RunOptions:
 
 def _size_field(part: MaterialPart, extent: float, options: RunOptions) -> SizeField:
     """Element sizes: fine near the loads and supports, coarser elsewhere."""
-    near = options.size or (SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE)
+    spec_size = part.fem.mesh_size_mm if part.fem is not None else None
+    default = SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE
+    near = options.size or spec_size or default
     if not options.graded:
         return SizeField(near, near)
-    far = min(GRADING * near, MAX_FAR_SIZE)
+    far = GRADING * near if spec_size else min(GRADING * near, MAX_FAR_SIZE)
     margin = 2 * near
     boxes = []
     for region in _load_regions(part):

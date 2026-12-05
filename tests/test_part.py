@@ -63,6 +63,32 @@ def test_material_rejects_impossible_values():
         )
 
 
+def test_material_rejects_a_poisson_ratio_its_moduli_cannot_have():
+    wood = {
+        "name": "wood",
+        "description": "",
+        "density_g_cm3": 0.5,
+        "e_axial_mpa": 11000,
+        "e_transverse_mpa": 370,
+        "nu_transverse": 0.3,
+        "g_axial_mpa": 690,
+        "strength_axial_mpa": 14,
+        "strength_transverse_mpa": 0.4,
+        "shear_strength_mpa": 4,
+        "sustained_factor": 0.6,
+        "assumed": True,
+        "source": "",
+    }
+    with pytest.raises(ValueError, match=r"nu_axial 0\.4 is too large"):
+        Material(nu_axial=0.4, **wood)  # wood's ν_LT, given where ν_TL belongs
+    assert Material(nu_axial=0.013, **wood).nu_axial == 0.013
+    assert Material(nu_axial=0.013, **wood).compression_transverse_mpa == 0.4  # as in tension
+    crushing = Material(nu_axial=0.013, strength_transverse_compression_mpa=2.5, **wood)
+    assert crushing.compression_transverse_mpa == 2.5
+    with pytest.raises(ValueError, match="must be > 0"):
+        Material(nu_axial=0.013, strength_transverse_compression_mpa=0, **wood)
+
+
 def test_load_cases_are_unique_and_a_support_is_required():
     case = LoadCase("a", "", (), "test")
     support = Support("s", Box((0, 0, 0), (1, 1, 1)), "")

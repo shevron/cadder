@@ -50,15 +50,27 @@ class Material:
     density_g_cm3: float
     e_axial_mpa: float  #: Young's modulus along the axis (across a print's layers)
     e_transverse_mpa: float  #: Young's modulus across the axis (within a print's layers)
-    nu_axial: float  #: Poisson ratio between the transverse plane and the axis
+    #: Poisson ratio of contraction along the axis under a stress across it (CalculiX's ν13, the
+    #: axis being 3). For wood this is ν_TL ≈ ν_LT · E_T / E_L, about 0.02, not ν_LT ≈ 0.4
+    nu_axial: float
     nu_transverse: float  #: Poisson ratio within the transverse plane
     g_axial_mpa: float  #: shear modulus in planes that contain the axis
     strength_axial_mpa: float  #: tensile strength along the axis (a print's interlayer strength)
-    strength_transverse_mpa: float  #: strength across the axis, in tension or compression
+    strength_transverse_mpa: float  #: strength across the axis in tension (and compression, by default)
     shear_strength_mpa: float  #: shear strength in planes that contain the axis (between layers)
     sustained_factor: float  #: share of the strength allowed for continuous loads
     assumed: bool
     source: str
+    #: strength across the axis in compression, when it differs from the tension one (wood:
+    #: f_c,90 is several times f_t,90); ``None``: the same as :attr:`strength_transverse_mpa`
+    strength_transverse_compression_mpa: float | None = None
+
+    @property
+    def compression_transverse_mpa(self) -> float:
+        """Strength across the axis in compression."""
+        if self.strength_transverse_compression_mpa is None:
+            return self.strength_transverse_mpa
+        return self.strength_transverse_compression_mpa
 
     def __post_init__(self) -> None:
         """Reject values that cannot be a real material."""
@@ -70,11 +82,21 @@ class Material:
             self.strength_axial_mpa,
             self.strength_transverse_mpa,
             self.shear_strength_mpa,
+            self.compression_transverse_mpa,
         )
         if min(positive) <= 0:
             raise ValueError(f"material {self.name}: moduli, strengths and density must be > 0")
         if not (0 < self.nu_axial < 0.5 and 0 < self.nu_transverse < 0.5):
             raise ValueError(f"material {self.name}: Poisson ratios must be in (0, 0.5)")
+        # the compliance of the normal stresses must be positive definite: along the axis,
+        # ν31 = ν13 · E_axial / E_transverse
+        nu_31 = self.nu_axial * self.e_axial_mpa / self.e_transverse_mpa
+        if 1 - self.nu_transverse**2 - 2 * self.nu_axial * nu_31 * (1 + self.nu_transverse) <= 0:
+            raise ValueError(
+                f"material {self.name}: nu_axial {self.nu_axial:g} is too large for its moduli (no real "
+                f"material): it is the contraction along the axis under a stress across it, about "
+                f"nu_LT · E_transverse / E_axial = {0.4 * self.e_transverse_mpa / self.e_axial_mpa:.3g} for ν_LT = 0.4"
+            )
         if not 0 < self.sustained_factor <= 1:
             raise ValueError(f"material {self.name}: sustained_factor must be in (0, 1]")
 

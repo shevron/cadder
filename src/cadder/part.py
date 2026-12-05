@@ -259,9 +259,15 @@ class FemSpec:
     #: Stiff bodies fastened to the part, and the limits on their motion
     rigid_bodies: tuple[RigidBody, ...] = ()
     rigid_limits: tuple[RigidLimit, ...] = ()
+    #: Element size (mm) near loads and supports, for a part too large for cadder's default (sized
+    #: for printed parts): elsewhere elements are ``GRADING`` times as large. About a third of
+    #: the thinnest wall that carries load; ``None``: the default
+    mesh_size_mm: float | None = None
 
     def __post_init__(self) -> None:
         """Check names, supports and references between the pieces."""
+        if self.mesh_size_mm is not None and self.mesh_size_mm <= 0:
+            raise ValueError("mesh_size_mm must be > 0")
         names = [c.name for c in self.load_cases]
         if not names or len(set(names)) != len(names):
             raise ValueError("load case names must be unique and there must be at least one")
@@ -498,6 +504,7 @@ class MaterialPart(Part):
             "strength_axial_mpa": material.strength_axial_mpa * strength,
             "strength_transverse_mpa": material.strength_transverse_mpa * strength,
             "shear_strength_mpa": material.shear_strength_mpa * strength,
+            "strength_transverse_compression_mpa": material.compression_transverse_mpa * strength,
         }
         return {
             "e_axial_mpa": material.e_axial_mpa * stiffness,

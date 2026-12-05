@@ -28,10 +28,13 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   it (`material_axis`).
 - **Material** (C10). A `Material` is transversely isotropic about its axis, the part's
   `material_axis` (a print's build direction, wood's grain, a profile's extrusion direction, a
-  panel's normal): `e_axial_mpa` / `e_transverse_mpa`, `nu_axial` (between the transverse plane
-  and the axis) / `nu_transverse`, `g_axial_mpa` (shear in planes containing the axis),
+  panel's normal): `e_axial_mpa` / `e_transverse_mpa`, `nu_axial` (contraction along the axis
+  under a stress across it, CalculiX's ν13: for wood ν_TL ≈ ν_LT · E_T / E_L, about 0.02; a value
+  the moduli can't have is rejected) / `nu_transverse`, `g_axial_mpa` (shear in planes containing the axis),
   `strength_axial_mpa` (tension along the axis: a print's interlayer strength),
-  `strength_transverse_mpa`, `shear_strength_mpa` (shear in planes containing the axis: between
+  `strength_transverse_mpa` (in tension, and in compression unless
+  `strength_transverse_compression_mpa` is given: wood's f_c,90 is several times its f_t,90),
+  `shear_strength_mpa` (shear in planes containing the axis: between
   a print's layers), `sustained_factor`. `Material.isotropic(e_mpa=, nu=, strength_mpa=, ...)`
   (in TOML: a table with `e_mpa`, `nu`, `strength_mpa`) makes a metal; its shear strength
   defaults to `strength_mpa / √3` and its sustained factor to 1.
@@ -72,6 +75,12 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   given axis, such as a motor shaft: turning about the axis itself doesn't count). They say what
   matters for the body (where a pulley goes, how far its shaft tilts) instead of the largest
   movement over a face, which a tilt turns into a number that grows with the face's size.
+- **Mesh size:** cadder's default suits printed parts (about 2 mm near loads and supports, at
+  most 6 mm elsewhere). A large part (a beam, a panel) sets `FemSpec.mesh_size_mm`, about a third
+  of its thinnest load-carrying wall; elsewhere elements grow to `GRADING` (2.5) times that. It is
+  part of the spec, so the official check uses it and a change makes the verdict stale. A load
+  spread over a whole part (its weight) is better an `Acceleration` than a `Force` on a face:
+  only load and support regions are meshed finely.
 - **Safety factor:** `FemSpec.safety_factor` (default 3), overridable per load case.
 - **Parts that share a design** build their spec from one description placed in each part's
   frame with a `Placement` (`cadder.regions`); an exact mirror image is a part with `mirror_of`
@@ -138,8 +147,9 @@ after editing them, Reload.
 ## Reading a result
 
 - **Criteria.** Strength: **utilization** = failure index × safety factor, 1.0 at the allowable.
-  The failure index is the larger of a `transverse` mode (largest principal stress across the
-  material axis, tension or compression, over the transverse strength) and an `axial` mode
+  The failure index is the larger of a `transverse` mode (principal stresses across the
+  material axis: tension over the transverse strength, compression over the transverse compression
+  strength) and an `axial` mode
   (tension along the axis over the axial strength and shear in planes containing it over the
   shear strength, combined quadratically: a print's delamination). Compression along the axis is
   not a failure mode there (it isn't for a print's layers; for wood along the grain, check it by

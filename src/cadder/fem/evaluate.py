@@ -44,10 +44,20 @@ class Strengths:
     :class:`~cadder.materials.Material` for the axial and transverse directions)."""
 
     axial: float  #: tension along the material axis (across a print's layers)
-    transverse: float  #: across the axis, tension or compression
+    transverse: float  #: across the axis, in tension (and compression unless given below)
     shear: float  #: in planes that contain the axis (between a print's layers)
     #: judge by the von Mises stress over ``transverse`` (an isotropic material) instead
     isotropic: bool = False
+    transverse_compression: float | None = None  #: across the axis in compression
+
+    @property
+    def compression(self) -> float:
+        """Allowable compression across the axis."""
+        return self.transverse if self.transverse_compression is None else self.transverse_compression
+
+    def across(self, principal: float) -> float:
+        """The allowable of a principal stress across the axis (by its sign)."""
+        return self.compression if principal < 0 else self.transverse
 
 
 #: Failure modes, by the index :func:`failure_indices` gives them
@@ -78,17 +88,19 @@ def failure_indices(
     """Failure index of every stress row (1 = at the allowable), and the mode that governs it (an
     index into :data:`MODES`).
 
-    Modes: ``transverse`` (largest principal stress in the transverse plane, tension or
-    compression, over the transverse strength) and ``axial`` (tension along the axis and shear in
-    planes that contain it, combined quadratically: a print's delamination); an isotropic material
-    has one, ``von Mises``.
+    Modes: ``transverse`` (the principal stresses in the transverse plane, tension over the
+    transverse strength and compression over the transverse compression strength) and ``axial``
+    (tension along the axis and shear in planes that contain it, combined quadratically: a
+    print's delamination); an isotropic material has one, ``von Mises``.
     """
     if allow.isotropic:
         return von_mises(stresses) / allow.transverse, np.full(len(stresses), MODES.index("von Mises"))
     local_stress = to_local(stresses, axis)
     mean = (local_stress[:, 0, 0] + local_stress[:, 1, 1]) / 2
     radius = np.hypot((local_stress[:, 0, 0] - local_stress[:, 1, 1]) / 2, local_stress[:, 0, 1])
-    transverse = (np.abs(mean) + radius) / allow.transverse
+    tension_across = np.maximum(mean + radius, 0.0) / allow.transverse
+    compression_across = np.maximum(radius - mean, 0.0) / allow.compression
+    transverse = np.maximum(tension_across, compression_across)
     tension = np.maximum(local_stress[:, 2, 2], 0.0) / allow.axial
     shear = np.hypot(local_stress[:, 0, 2], local_stress[:, 1, 2]) / allow.shear
     axial = np.hypot(tension, shear)
