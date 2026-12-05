@@ -12,10 +12,13 @@ export interface ParameterData {
   value?: number;
 }
 
+/** How a part is made (cadder.part.PartKind): what lists it and what the viewer colors it by. */
+export type PartKind = "printed" | "cut" | "sheet" | "purchased" | "reference";
+
 export interface PartLabel {
   name: string;
   class: string;
-  kind: "printed" | "purchased" | "made" | "other";
+  kind: PartKind;
   description: string;
   fields: Record<string, unknown>;
 }

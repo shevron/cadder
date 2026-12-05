@@ -1,7 +1,7 @@
 # Common development commands. Setup: README.
 
 .DEFAULT_GOAL := help
-.PHONY: help develop clean check typecheck format lint test stl render render-inspect plates fem fem-status diff studio-run
+.PHONY: help develop clean check typecheck format lint test stl render render-inspect plates cutlist fem fem-status diff studio-run
 
 UV_RUN := uv run
 
@@ -13,7 +13,7 @@ develop:  ## Set up the development environment (.venv, all dependencies, Calcul
 	$(UV_RUN) cadder fem-setup
 
 clean:  ## Remove generated files and caches; keeps .venv
-	rm -rf stl plates renders fem/results freecad build dist .pytest_cache .ruff_cache .mypy_cache
+	rm -rf stl plates cutlist renders fem/results freecad build dist .pytest_cache .ruff_cache .mypy_cache
 
 check: typecheck  ## Static checks (ruff lint + formatting, mypy, deptry)
 	$(UV_RUN) ruff check .
@@ -44,6 +44,9 @@ render-inspect:  ## Every view into renders/inspect/; NAMES="bracket" limits it
 ASSEMBLIES ?= stand
 plates:  ## Printed parts laid out on print beds into plates/<assembly>/
 	for name in $(ASSEMBLIES); do $(UV_RUN) cadder plates $$name || exit 1; done
+
+cutlist:  ## Parts cut from stock and sheet into cutlist/<assembly>.csv and .txt
+	for name in $(ASSEMBLIES); do $(UV_RUN) cadder cutlist $$name || exit 1; done
 
 fem:  ## FEM check of parts; NAMES="bracket"
 	$(UV_RUN) cadder fem $(NAMES)

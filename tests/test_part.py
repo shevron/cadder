@@ -8,6 +8,7 @@ from demo.project import BLOCK, LIBRARY, PLATE
 from pythonscad import cube
 
 from cadder.handles import Handle, face_handle, handle
+from cadder.materials import Material
 from cadder.part import (
     FemSpec,
     LoadCase,
@@ -38,10 +39,28 @@ def test_effective_properties_apply_the_knockdowns():
         build_direction=(0, 0, 1),
     )
     eff = part.effective_properties()
-    assert eff["e_in_plane_mpa"] == pytest.approx(material.e_in_plane_mpa * profile.stiffness_factor)
-    assert eff["sustained_strength_build_mpa"] == pytest.approx(
-        material.strength_build_mpa * profile.strength_factor * material.sustained_factor
+    assert eff["e_transverse_mpa"] == pytest.approx(material.e_transverse_mpa * profile.stiffness_factor)
+    assert eff["sustained_strength_axial_mpa"] == pytest.approx(
+        material.strength_axial_mpa * profile.strength_factor * material.sustained_factor
     )
+    assert eff["shear_strength_mpa"] == pytest.approx(material.shear_strength_mpa * profile.strength_factor)
+
+
+def test_material_library_reads_transversely_isotropic_and_isotropic_tables():
+    petg, steel = LIBRARY.material("petg"), LIBRARY.material("steel")
+    assert not petg.is_isotropic
+    assert steel.is_isotropic
+    assert steel.e_axial_mpa == steel.e_transverse_mpa
+    assert steel.g_axial_mpa == pytest.approx(steel.e_axial_mpa / 2.6)
+    assert steel.shear_strength_mpa == pytest.approx(steel.strength_axial_mpa / 3**0.5)
+    assert steel.sustained_factor == 1.0
+
+
+def test_material_rejects_impossible_values():
+    with pytest.raises(ValueError, match="Poisson"):
+        Material.isotropic(
+            name="m", description="", density_g_cm3=1, e_mpa=1, nu=0.6, strength_mpa=1, assumed=True, source=""
+        )
 
 
 def test_load_cases_are_unique_and_a_support_is_required():

@@ -46,7 +46,7 @@ def test_material_part_without_profile_uses_the_solid_values() -> None:
     data = PLATE.to_dict()
     assert "profile" not in data and data["material_axis"] is None
     steel = LIBRARY.material("steel")
-    assert data["effective_properties"]["e_in_plane_mpa"] == steel.e_in_plane_mpa  # type: ignore[index]
+    assert data["effective_properties"]["e_transverse_mpa"] == steel.e_transverse_mpa  # type: ignore[index]
     assert PLATE.axis == (0.0, 0.0, 1.0)
 
 
@@ -54,6 +54,7 @@ def test_plain_part_has_no_fem_data() -> None:
     assert TAG.to_dict() == {
         "name": "tag",
         "description": "A printed tag",
+        "kind": "printed",
         "units": "mm, N, MPa, degrees, mm/s²; displacement and loads in the analysis frame",
         "fem_status": "no material or FEM data yet",
     }

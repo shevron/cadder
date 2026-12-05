@@ -1,16 +1,29 @@
 # Materials of the project. Generic PETG datasheet values, marked assumed: replace them with your own.
+#
+# A material is transversely isotropic about its axis: a print's build direction (layer normal),
+# wood's grain, a profile's extrusion direction. "axial" values are along the axis, "transverse"
+# ones across it. An isotropic material (steel, aluminum) needs only e_mpa, nu and strength_mpa:
+#
+#   [steel]
+#   description = "Structural steel S235"
+#   density_g_cm3 = 7.85
+#   e_mpa = 210000
+#   nu = 0.3
+#   strength_mpa = 235
+#   assumed = false
+#   source = "EN 10025-2, yield"
 
 [petg]
 description = "3D-printed PETG (FDM)"
 density_g_cm3 = 1.27
-e_in_plane_mpa = 2000
-e_build_mpa = 1600
-nu_in_plane = 0.38
-nu_build = 0.38
-g_build_mpa = 600
-strength_in_plane_mpa = 40
-strength_build_mpa = 20
+e_axial_mpa = 1600
+e_transverse_mpa = 2000
+nu_axial = 0.38
+nu_transverse = 0.38
+g_axial_mpa = 600
+strength_axial_mpa = 20
+strength_transverse_mpa = 40
+shear_strength_mpa = 20
 sustained_factor = 0.5
 assumed = true
 source = "Generic PETG datasheet ranges"
-

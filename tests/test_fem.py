@@ -82,7 +82,7 @@ def expected_tip(modulus_along_beam: float, shear_modulus: float) -> float:
 @needs_solvers
 @pytest.mark.parametrize(
     ("build", "modulus"),
-    [((0, 0, 1), "e_in_plane_mpa"), ((1, 0, 0), "e_build_mpa")],
+    [((0, 0, 1), "e_transverse_mpa"), ((1, 0, 0), "e_axial_mpa")],
     ids=["layers flat", "layers across the beam"],
 )
 def test_cantilever_matches_timoshenko(tmp_path, build, modulus):
@@ -96,7 +96,7 @@ def test_cantilever_matches_timoshenko(tmp_path, build, modulus):
         stl=stl,
     )
     eff = beam_part(build).effective_properties()
-    expected = expected_tip(eff[modulus], eff["g_build_mpa"])
+    expected = expected_tip(eff[modulus], eff["g_axial_mpa"])
     tip = next(c for c in result.criteria if c.name == "tip")
     assert tip.value == pytest.approx(expected, rel=0.03)
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
@@ -135,7 +135,7 @@ def test_clean_stl_drops_slivers_and_makes_normals_outward(tmp_path):
     assert clean.volume_mm3 == pytest.approx(1000)
 
 
-def test_local_axes_are_orthonormal_with_the_build_direction_last():
+def test_local_axes_are_orthonormal_with_the_material_axis_last():
     for build in [(0, 0, 1), (1, 0, 0), (0.3, -0.5, 0.8)]:
         e1, e2, e3 = local_axes(build)
         for a, b in [(e1, e2), (e1, e3), (e2, e3)]:
@@ -145,15 +145,25 @@ def test_local_axes_are_orthonormal_with_the_build_direction_last():
 
 
 def test_failure_index_of_simple_states():
-    allow = Strengths(in_plane=20.0, build=10.0, shear_build=10.0)
+    allow = Strengths(axial=10.0, transverse=20.0, shear=5.0)
     fi, mode = failure_index((10, 0, 0, 0, 0, 0), (0, 0, 1), allow)
-    assert (fi, mode) == (pytest.approx(0.5), "in-plane")
+    assert (fi, mode) == (pytest.approx(0.5), "transverse")
     fi, mode = failure_index((0, 0, 8, 0, 0, 0), (0, 0, 1), allow)
-    assert (fi, mode) == (pytest.approx(0.8), "interlayer")
+    assert (fi, mode) == (pytest.approx(0.8), "axial")
     fi, _ = failure_index((0, 0, -8, 0, 0, 0), (0, 0, 1), allow)
-    assert fi == pytest.approx(0.0)  # compression across the layers is not an interlayer failure
+    assert fi == pytest.approx(0.0)  # compression along the axis is not a delamination
     fi, mode = failure_index((8, 0, 0, 0, 0, 0), (1, 0, 0), allow)
-    assert (fi, mode) == (pytest.approx(0.8), "interlayer")  # x is the build direction here
+    assert (fi, mode) == (pytest.approx(0.8), "axial")  # x is the material axis here
+    fi, mode = failure_index((0, 0, 0, 0, 4, 0), (0, 0, 1), allow)
+    assert (fi, mode) == (pytest.approx(0.8), "axial")  # shear in a plane containing the axis
+
+
+def test_isotropic_material_is_judged_by_von_mises():
+    allow = Strengths(axial=250.0, transverse=250.0, shear=250 / math.sqrt(3), isotropic=True)
+    fi, mode = failure_index((0, 0, -125, 0, 0, 0), (0, 0, 1), allow)
+    assert (fi, mode) == (pytest.approx(0.5), "von Mises")  # compression counts too
+    fi, _ = failure_index((0, 0, 0, 100, 0, 0), (0, 0, 1), allow)
+    assert fi == pytest.approx(100 * math.sqrt(3) / 250)
 
 
 def test_status_thresholds_and_worst():

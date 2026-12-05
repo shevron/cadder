@@ -90,8 +90,8 @@ class Layout:
 
 
 def printed_parts(model: AssemblyModel) -> list[tuple[Part, int]]:
-    """The parts of an assembly that are printed (``stl`` set), and how many of each."""
-    return [(part, count) for part, count in model.bom() if part.stl]
+    """The parts of an assembly that are printed, and how many of each."""
+    return [(part, count) for part, count in model.bom() if part.kind.printed]
 
 
 def pack(

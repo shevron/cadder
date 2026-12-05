@@ -34,10 +34,11 @@ def run_on_fixture(pytester: pytest.Pytester, *args: str) -> pytest.RunResult:
 
 def test_the_plugin_tests_the_fixture_project(pytester: pytest.Pytester) -> None:
     result = run_on_fixture(pytester, "-v")
-    result.assert_outcomes(passed=33, skipped=1)  # the fixture has no assembly checks
+    result.assert_outcomes(passed=34, skipped=1)  # the fixture has no assembly checks
     result.stdout.fnmatch_lines(
         [
             "*cadder::test_part_is_printable?block? PASSED*",
+            "*cadder::test_cut_part_is_one_piece_with_a_size?plate? PASSED*",
             "*cadder::test_part_handles_sit_on_its_faces?plate? PASSED*",
             "*cadder::test_material_part_is_registered_and_serializes?block? PASSED*",
             "*cadder::test_fem_region_touches_the_part?block-support/wall? PASSED*",
@@ -46,6 +47,13 @@ def test_the_plugin_tests_the_fixture_project(pytester: pytest.Pytester) -> None
         ],
         consecutive=False,
     )
+
+
+def test_printing_tests_leave_parts_that_are_not_printed_alone(pytester: pytest.Pytester) -> None:
+    result = run_on_fixture(pytester, "-v", "-k", "printable or cut_part")
+    result.stdout.no_fnmatch_line("*test_part_is_printable?plate?*")  # cut from sheet
+    result.stdout.no_fnmatch_line("*test_part_is_printable?floor?*")  # reference geometry
+    result.stdout.no_fnmatch_line("*test_cut_part_is_one_piece_with_a_size?floor?*")
 
 
 def test_cadder_skip_turns_it_off(pytester: pytest.Pytester) -> None:
@@ -68,7 +76,7 @@ def test_it_catches_a_part_off_the_print_bed(pytester: pytest.Pytester) -> None:
     )
     pytester.makepyfile(broken=BROKEN_PROJECT)
     result = pytester.runpytest_subprocess("-p", "no:cacheprovider")
-    result.assert_outcomes(failed=1, passed=4, skipped=5)
+    result.assert_outcomes(failed=1, passed=4, skipped=6)
     result.stdout.fnmatch_lines(["E * print face must lie on z = 0", "FAILED *cadder::test_part_is_printable?f?*"])
 
 

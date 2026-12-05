@@ -1,14 +1,17 @@
-"""The tests :mod:`cadder.testing.plugin` runs on a project: its parts are sane printable solids
-that fit the bed, their handles and FEM specs agree with their geometry, its assemblies build,
-its design rules pass and its code follows the rules no linter checks.
+"""The tests :mod:`cadder.testing.plugin` runs on a project: its printed parts are sane printable
+solids that fit the bed, its cut parts are sane solids with a size for the cut list, their
+handles and FEM specs agree with their geometry, its assemblies build, its design rules pass and
+its code follows the rules no linter checks. Purchased parts and reference geometry are checked
+for their handles only.
 
 Each test names what it runs on by its parameter (``part``, ``assembly``, ``check``, ``region``);
-:func:`pytest_generate_tests` fills them in from the project's registries.
+:func:`pytest_generate_tests` fills them in from the project's registries, and a test of parts
+names the ones it checks in its name (:data:`PART_TESTS`).
 """
 
 import json
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -36,6 +39,15 @@ def _regions(part: MaterialPart) -> Iterator[tuple[str, Region]]:
     yield from ((f"limit/{limit.name}", limit.region) for limit in spec.displacement_limits)
 
 
+#: Which parts a test of parts runs on, by a word in its name (the first that matches)
+PART_TESTS: tuple[tuple[str, Callable[[Part], bool]], ...] = (
+    ("handles", lambda part: bool(part.handles)),
+    ("cut_part", lambda part: part.kind.cut),
+    ("material_part", lambda part: isinstance(part, MaterialPart)),
+    ("", lambda part: part.kind.printed),
+)
+
+
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """Parametrize each test over the project's parts, assemblies, assembly checks or FEM regions."""
     project = metafunc.config.stash[PROJECT_KEY]
@@ -49,12 +61,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         ]
         metafunc.parametrize(("part", "region"), params)
     elif "part" in metafunc.fixturenames:
-        if "handles" in function:
-            names = [n for n, p in parts.items() if p.handles]
-        elif "material" in function:
-            names = list(project.material_parts())
-        else:
-            names = [n for n, p in parts.items() if p.stl]
+        selected = next(test for word, test in PART_TESTS if word in function)
+        names = [name for name, part in parts.items() if selected(part)]
         metafunc.parametrize("part", [parts[n] for n in names], ids=names)
     if "assembly" in metafunc.fixturenames:
         assemblies = project.assemblies()
@@ -65,7 +73,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
 
 
 def test_part_is_printable(part: Part) -> None:
-    """One piece with no enclosed voids, resting on the print bed, with real volume."""
+    """A printed part: one piece with no enclosed voids, resting on the print bed, with real
+    volume."""
     solid = part.print_solid()
     low, high = bounding_box(solid)
     assert shell_count(solid) == 1, "loose pieces or enclosed voids"
@@ -81,9 +90,18 @@ def test_part_fits_the_bed(part: Part, cadder_project: Project) -> None:
 
 def test_stl_export_writes_every_part(cadder_project: Project, tmp_path: Path) -> None:
     written = export_stls(cadder_project, out_dir=tmp_path, log=lambda _: None)
-    expected = [f"{name}.stl" for name, part in cadder_project.parts().items() if part.stl]
+    expected = [f"{name}.stl" for name, part in cadder_project.parts().items() if part.kind.printed]
     assert sorted(path.name for path in written) == sorted(expected)
     assert all(path.stat().st_size > 0 for path in written)
+
+
+def test_cut_part_is_one_piece_with_a_size(part: Part) -> None:
+    """A part cut from stock or sheet: one piece with real volume, and a size on the cut list."""
+    solid = part.print_solid()
+    assert shell_count(solid) == 1, "loose pieces or enclosed voids"
+    assert volume(solid) > 0
+    piece = part.cut_piece()
+    assert piece.length_mm > 0 and (piece.width_mm is None or piece.width_mm > 0)
 
 
 def test_part_handles_sit_on_its_faces(part: Part) -> None:

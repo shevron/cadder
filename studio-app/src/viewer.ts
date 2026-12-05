@@ -5,14 +5,24 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { ViewHelper } from "three/addons/helpers/ViewHelper.js";
-import { api, type ConnectionData, type HandleData, type Matrix, type MeshData, type NodeData, type SceneData } from "./api";
+import {
+  api,
+  type ConnectionData,
+  type HandleData,
+  type Matrix,
+  type MeshData,
+  type NodeData,
+  type PartKind,
+  type SceneData,
+} from "./api";
 
-/** Colors for parts that nobody colored, by kind. */
-const DEFAULT_COLORS: Record<string, string> = {
+/** Colors for parts that nobody colored, by kind (cadder.part.PartKind). */
+const DEFAULT_COLORS: Record<PartKind, string> = {
   printed: "#e8902a",
+  cut: "#c8a878",
+  sheet: "#b8a070",
   purchased: "#a8acb2",
-  made: "#c8a878",
-  other: "#b8b8c0",
+  reference: "#d4d4cc",
 };
 const JOINT_COLORS: Record<string, number> = { Fixed: 0x7a7a7a, Revolute: 0x2a9d8f, Slider: 0xd1495b };
 const SELECTED_EMISSIVE = new THREE.Color(0x2266ff).multiplyScalar(0.45);
@@ -143,7 +153,7 @@ export class Viewer {
       mesh.userData.path = node.path;
       this.model.add(mesh);
       this.meshes.set(node.path, mesh);
-      const kind = data.parts[node.part!]?.kind ?? "other";
+      const kind = data.parts[node.part!]?.kind ?? "purchased";
       const base = node.color ?? null;
       pending.push(
         this.geometry(node.part!, base, DEFAULT_COLORS[kind]).then((geometry) => {

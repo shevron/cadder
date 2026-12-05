@@ -275,8 +275,8 @@ class AssemblyModel:
 
     def bom(self) -> list[tuple[Part, int]]:
         """The bill of materials: each distinct part (equal parts are one line) and how many,
-        by name."""
-        counts = Counter(placed.part for placed in self.walk())
+        by name. Reference geometry (:attr:`~cadder.part.PartKind.REFERENCE`) is not in it."""
+        counts = Counter(placed.part for placed in self.walk() if placed.part.kind.listed)
         return sorted(counts.items(), key=lambda item: item[0].name)
 
     def to_dict(self) -> dict[str, object]:

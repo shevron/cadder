@@ -24,9 +24,13 @@ the part's JSON (relative to the repository root), which describe its modeling c
 
 - **Status bands:** PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. The verdict is
   the worst criterion, or **INCONCLUSIVE** if a sanity check failed.
-- **Strength:** utilization = failure index × safety factor (1.0 = at the allowable). Modes:
-  `in-plane` (largest in-plane principal stress over the in-plane strength) and `interlayer`
-  (tension across the layers plus shear between them, i.e. delamination). Strength is judged away
+- **Strength:** utilization = failure index × safety factor (1.0 = at the allowable). The
+  material is transversely isotropic about its axis (the part's `material_axis`; a print's build
+  direction, wood's grain, a profile's extrusion direction). Modes: `transverse` (largest
+  principal stress across the axis over the transverse strength) and `axial` (tension along the
+  axis plus shear in planes that contain it; for a print: across and between the layers, i.e.
+  delamination). An isotropic material (metals; equal axial and transverse values) has one mode,
+  `von Mises` (von Mises stress over the strength). Strength is judged away
   from the edges of loaded and supported patches (1.5 element sizes); the report gives the raw
   peak when it exceeds the limit there.
 - **Second mesh:** solved automatically when a criterion is between 0.6 and 1.6 of its limit;
@@ -83,9 +87,11 @@ the part's JSON (relative to the repository root), which describe its modeling c
   rule of thumb: up to ~2 means "over the harsh criterion; check the assumptions before
   redesigning", 2-4 means "weak, a design change is probably worth it", above ~4 means
   "redesign". Say this is your judgment, not a rule of the project.
-- **Failure modes.** For an interlayer failure say how the layers run (the part's build
-  direction, in the part's frame) and which orientation or geometry change would help (loads
-  along the layers, thicker section, rib, fillet).
+- **Failure modes.** For an `axial` failure of a print (delamination) say how the layers run
+  (the part's build direction, in the part's frame) and which orientation or geometry change
+  would help (loads along the layers, thicker section, rib, fillet); for wood or another
+  material with an axis, say how the axis runs relative to the load. Compression along the axis
+  is not checked for an anisotropic material: mention it when it is the main load.
 - **Singularities and artifacts.** Treat a result with care if any of these apply, and say so:
   stress changed more than ~25 % between the two meshes (a fillet would lower the real stress);
   the governing point is at the edge of a loaded or supported patch; supports are fixed
@@ -105,7 +111,7 @@ the part's JSON (relative to the repository root), which describe its modeling c
 
 ```
 FEM check: <part> — <PASS | MARGINAL | FAIL | INCONCLUSIVE | NEEDS INPUT>
-Inputs: frame, build direction, profile/material, load cases (sustained/peak), assumed items.
+Inputs: kind, frame, material axis (build direction), profile/material, load cases (sustained/peak), assumed items.
 Results: one line per failing or marginal criterion (value vs limit, status); say how many pass.
 Change: since the previous run (from the report), in one or two lines.
 How it fails: where, which mode, what the picture shows (file names).

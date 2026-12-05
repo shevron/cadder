@@ -21,13 +21,13 @@ G_CM3_TO_T_MM3 = 1e-9
 
 @dataclass(frozen=True)
 class SolverMaterial:
-    """Transversely isotropic material (MPa, g/cm³); material axis 3 is the build direction."""
+    """Transversely isotropic material (MPa, g/cm³); material axis 3 is the material's axis."""
 
-    modulus_in_plane: float
-    modulus_build: float
-    nu_in_plane: float
-    nu_build: float
-    shear_modulus_build: float
+    modulus_axial: float
+    modulus_transverse: float
+    nu_axial: float
+    nu_transverse: float
+    shear_modulus_axial: float
     density_g_cm3: float
 
 
@@ -56,10 +56,10 @@ class Results:
         )
 
 
-def local_axes(build: Vec3) -> tuple[Vec3, Vec3, Vec3]:
-    """Material axes: 1 and 2 span the layer plane, 3 is the build direction (right-handed)."""
-    build_length = math.sqrt(sum(c * c for c in build))
-    e3 = (build[0] / build_length, build[1] / build_length, build[2] / build_length)
+def local_axes(axis: Vec3) -> tuple[Vec3, Vec3, Vec3]:
+    """Material axes: 1 and 2 span the transverse plane, 3 is the material axis (right-handed)."""
+    axis_length = math.sqrt(sum(c * c for c in axis))
+    e3 = (axis[0] / axis_length, axis[1] / axis_length, axis[2] / axis_length)
     helper = (1.0, 0.0, 0.0) if abs(e3[0]) < 0.9 else (0.0, 1.0, 0.0)
     projection = sum(h * c for h, c in zip(helper, e3, strict=True))
     e1 = (helper[0] - projection * e3[0], helper[1] - projection * e3[1], helper[2] - projection * e3[2])
@@ -81,16 +81,16 @@ def write_input(
     path: Path,
     mesh: Mesh,
     material: SolverMaterial,
-    build: Vec3,
+    axis: Vec3,
     supports: Sequence[Supports],
     forces: Mapping[int, Vec3],
     acceleration: Vec3 | None = None,
     solver: str = DEFAULT_SOLVER,
 ) -> None:
     """Write a static analysis deck with the given supports, nodal forces and body acceleration."""
-    e1, e2, _ = local_axes(build)
+    e1, e2, _ = local_axes(axis)
     m = material
-    g_in_plane = m.modulus_in_plane / (2 * (1 + m.nu_in_plane))
+    g_transverse = m.modulus_transverse / (2 * (1 + m.nu_transverse))
     out = ["*NODE, NSET=ALL"]
     out += [f"{n},{p[0]:.6g},{p[1]:.6g},{p[2]:.6g}" for n, p in mesh.nodes.items()]
     out.append("*ELEMENT, TYPE=C3D10, ELSET=EALL")
@@ -98,9 +98,9 @@ def write_input(
     out += [
         "*MATERIAL, NAME=MAT",
         "*ELASTIC, TYPE=ENGINEERING CONSTANTS",
-        f"{m.modulus_in_plane:g},{m.modulus_in_plane:g},{m.modulus_build:g},{m.nu_in_plane:g},{m.nu_build:g},"
-        f"{m.nu_build:g},{g_in_plane:g},{m.shear_modulus_build:g},",
-        f"{m.shear_modulus_build:g}",
+        f"{m.modulus_transverse:g},{m.modulus_transverse:g},{m.modulus_axial:g},{m.nu_transverse:g},"
+        f"{m.nu_axial:g},{m.nu_axial:g},{g_transverse:g},{m.shear_modulus_axial:g},",
+        f"{m.shear_modulus_axial:g}",
         "*DENSITY",
         f"{m.density_g_cm3 * G_CM3_TO_T_MM3:g}",
         "*ORIENTATION, NAME=OR, SYSTEM=RECTANGULAR",

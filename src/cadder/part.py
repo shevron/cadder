@@ -2,13 +2,15 @@
 
 * :class:`Part`: a :class:`~cadder.component.Component` with geometry. ``part.solid()`` is the
   geometry in the part's model frame (where its handles are, and where assemblies place it);
-  ``part.print_solid()`` turns it onto the print bed or cutting sheet by ``print_pose``.
+  ``part.print_solid()`` turns it onto the print bed or cutting sheet by ``print_pose``. Its
+  :class:`PartKind` (printed, cut, sheet, purchased, reference) decides which outputs list it and
+  which of the project tests check it.
 * :class:`PurchasedPart`: bought, not made (no STL); :mod:`cadder.hardware` subclasses it.
-* :class:`MaterialPart`: a concrete part of a known material (a plywood or metal plate, a
-  purchased part, a print), with an optional :class:`FemSpec`: load cases, supports and allowed
-  deflections.
+* :class:`MaterialPart`: a concrete part of a known material (a plywood or metal plate, a tube
+  cut to length, a purchased part, a print; its ``kind`` says which), with an optional
+  :class:`FemSpec`: load cases, supports and allowed deflections.
 * :class:`PrintedPart`: an FDM print, adding the print profile and the build direction (layer
-  normal), which is also the axis of the material's layered properties.
+  normal), which is also the material's axis.
 
 Units: mm, N, MPa, degrees, mm/s². Loads, supports and limits are given in the part's analysis
 frame (:attr:`MaterialPart.frame`): its output frame (the STL) or the installed frame (its model
@@ -19,6 +21,7 @@ import dataclasses
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Self
 
 import numpy as np
@@ -37,6 +40,57 @@ if TYPE_CHECKING:
 DEFAULT_SAFETY_FACTOR = 3.0
 #: Allowed displacement when a part states no limits (mm).
 DEFAULT_DISPLACEMENT_LIMIT_MM = 0.1
+
+
+class PartKind(StrEnum):
+    """How a part comes to be: what lists it and what the project tests check on it."""
+
+    #: 3D-printed: an STL, print plates, and the printing tests (one piece, on the bed, fits it)
+    PRINTED = "printed"
+    #: cut to length from stock (tube, bar, lumber): the cut list gives its length
+    CUT = "cut"
+    #: cut from sheet or plate (plywood, sheet metal): the cut list gives its outline
+    SHEET = "sheet"
+    #: bought ready-made: the bill of materials only
+    PURCHASED = "purchased"
+    #: existing geometry modeled for context (a wall, a floor): shown in assemblies and the
+    #: studio, but in no bill of materials, cut list or print plate
+    REFERENCE = "reference"
+
+    @property
+    def printed(self) -> bool:
+        """It is printed: exported as STL and laid out on print plates."""
+        return self is PartKind.PRINTED
+
+    @property
+    def cut(self) -> bool:
+        """It is on the cut list (cut stock or sheet)."""
+        return self in (PartKind.CUT, PartKind.SHEET)
+
+    @property
+    def made(self) -> bool:
+        """The project makes it (printed or cut): its registered part is the one it makes."""
+        return self.printed or self.cut
+
+    @property
+    def listed(self) -> bool:
+        """It is in the bill of materials (everything but reference geometry)."""
+        return self is not PartKind.REFERENCE
+
+
+@dataclass(frozen=True)
+class CutPiece:
+    """A cut part as the cut list gives it: what it is cut from and its size (mm)."""
+
+    stock: str  #: what it is cut from: "Square tube 40×40×2", "Plywood 18 mm"
+    material: str  #: "" if the part names none
+    length_mm: float  #: a cut part's length; a sheet part's longer side
+    width_mm: float | None = None  #: a sheet part's shorter side (None: cut to length)
+
+    @property
+    def size(self) -> str:
+        """``"600"`` or ``"400 × 300"``."""
+        return _mm(self.length_mm) + ("" if self.width_mm is None else f" × {_mm(self.width_mm)}")
 
 
 @dataclass(frozen=True)
@@ -169,7 +223,11 @@ class Part(Component):
     builder: Callable[[], Solid] | None = None
     #: turns the model frame onto the print bed or cutting sheet (``None``: it already is)
     print_pose: Matrix | None = field(default=None, compare=False)
-    stl: bool = True  #: exported by the ``stl`` command (False: e.g. a purchased part)
+    #: how it comes to be: what lists it (STL, plates, cut list, bill of materials) and checks it
+    kind: PartKind = PartKind.PRINTED
+    #: what a cut or sheet part is cut from ("Plywood 18 mm"); "": the cut list gives its section
+    #: or thickness as measured
+    stock: str = ""
 
     def build(self) -> Solid:
         """Make the geometry in the model frame (called once, by :meth:`solid`)."""
@@ -225,6 +283,23 @@ class Part(Component):
         """The part in its analysis frame."""
         return self.print_solid()
 
+    def cut_piece(self) -> CutPiece:
+        """The part on the cut list, measured on its output geometry (:meth:`print_solid`, which
+        should lie along the axes): a cut part's length is its longest side, a sheet part's
+        outline its two longest sides and its thickness the shortest."""
+        if not self.kind.cut:
+            raise ValueError(f"part {self.name} is {self.kind}, not cut: it is on no cut list")
+        points, _ = self.print_solid().mesh()
+        extent = np.ptp(np.asarray(points, dtype=float), axis=0) if points else np.zeros(3)
+        small, middle, large = sorted(float(v) for v in extent)
+        if self.kind is PartKind.SHEET:
+            return CutPiece(self.stock or f"Sheet {_mm(small)} mm", self._cut_material(), large, middle)
+        return CutPiece(self.stock or f"Section {_mm(middle)} × {_mm(small)}", self._cut_material(), large)
+
+    def _cut_material(self) -> str:
+        """The material the cut list names."""
+        return ""
+
     @property
     def fem_status(self) -> str:
         """FEM state for listings: a part without a material has no data for a check."""
@@ -236,11 +311,11 @@ class Part(Component):
 
     def listing(self) -> str:
         """Its line in the list of parts."""
-        return f"{self.name:<28} ({self.fem_status})"
+        return f"{self.name:<28} {self.kind:<9} ({self.fem_status})"
 
     def describe(self) -> list[str]:
         """A readable summary, line by line."""
-        return [f"{self.name}: {self.description}", f"  {self.fem_status}"]
+        return [f"{self.name}: {self.description}", f"  {self.kind}", f"  {self.fem_status}"]
 
     def to_dict(self) -> dict[str, object]:
         """Everything an FEM check (or its reviewer) needs about the part, as JSON-ready data.
@@ -253,6 +328,7 @@ class Part(Component):
         return {
             "name": self.name,
             "description": self.description,
+            "kind": self.kind.value,
             "units": "mm, N, MPa, degrees, mm/s²; displacement and loads in the analysis frame",
         }
 
@@ -302,22 +378,29 @@ class MaterialPart(Part):
         return self.material_axis or (0.0, 0.0, 1.0)
 
     def effective_properties(self) -> dict[str, float]:
-        """Material values of the real part: the solid values, scaled by its knockdowns."""
+        """Material values of the real part: the solid values, scaled by its knockdowns (axial:
+        along :attr:`axis`, transverse: across it)."""
         stiffness, strength = self._knockdowns()
         material = self.material
+        strengths = {
+            "strength_axial_mpa": material.strength_axial_mpa * strength,
+            "strength_transverse_mpa": material.strength_transverse_mpa * strength,
+            "shear_strength_mpa": material.shear_strength_mpa * strength,
+        }
         return {
-            "e_in_plane_mpa": material.e_in_plane_mpa * stiffness,
-            "e_build_mpa": material.e_build_mpa * stiffness,
-            "g_build_mpa": material.g_build_mpa * stiffness,
-            "strength_in_plane_mpa": material.strength_in_plane_mpa * strength,
-            "strength_build_mpa": material.strength_build_mpa * strength,
-            "sustained_strength_in_plane_mpa": material.strength_in_plane_mpa * strength * material.sustained_factor,
-            "sustained_strength_build_mpa": material.strength_build_mpa * strength * material.sustained_factor,
+            "e_axial_mpa": material.e_axial_mpa * stiffness,
+            "e_transverse_mpa": material.e_transverse_mpa * stiffness,
+            "g_axial_mpa": material.g_axial_mpa * stiffness,
+            **strengths,
+            **{f"sustained_{key}": value * material.sustained_factor for key, value in strengths.items()},
         }
 
     def _knockdowns(self) -> tuple[float, float]:
         """Stiffness and strength factors on the solid material values: none for a solid part."""
         return 1.0, 1.0
+
+    def _cut_material(self) -> str:
+        return self.material.name
 
     def assumed_inputs(self) -> list[str]:
         """Inputs of the check that are assumptions, for its report."""
@@ -348,12 +431,13 @@ class MaterialPart(Part):
         return self.frame
 
     def listing(self) -> str:
-        return f"{self.name:<28} {self._setup_label()} FEM: {self.fem_status}"
+        return f"{self.name:<28} {self.kind:<9} {self._setup_label()} FEM: {self.fem_status}"
 
     def describe(self) -> list[str]:
         assumed = " (assumed values)" if self.material.assumed else ""
         lines = [
             f"{self.name}: {self.description}",
+            f"  {self.kind}",
             *self._setup_lines(),
             f"  material {self.material.name}: {self.material.description}{assumed}",
             f"  FEM: {self.fem_status}",
@@ -400,6 +484,7 @@ class PrintedPart(MaterialPart):
 
     profile: PrintProfile
     build_direction: Vec3  #: layer normal, pointing up from the bed, in ``frame``
+    kind: PartKind = field(default=PartKind.PRINTED, init=False)
 
     def __post_init__(self) -> None:
         """The build direction is the material axis."""
@@ -451,7 +536,7 @@ class PurchasedPart(Part):
     project's own bought parts (a power supply, a controller board) can too, or use it with a
     ``builder``."""
 
-    stl: bool = False
+    kind: PartKind = PartKind.PURCHASED
 
 
 def _mirrored_pose(pose: Matrix, normal: Sequence[float]) -> Matrix:
@@ -461,6 +546,10 @@ def _mirrored_pose(pose: Matrix, normal: Sequence[float]) -> Matrix:
     bed_normal = turned if not math.isclose(math.hypot(turned[0], turned[1]), 0, abs_tol=1e-9) else (1, 0, 0)
     bed_normal = (float(bed_normal[0]), float(bed_normal[1]), 0.0)
     return compose(mirror_matrix(bed_normal), pose, mirror_matrix(normal))
+
+
+def _mm(value: float) -> str:
+    return f"{value:.1f}".removesuffix(".0")
 
 
 def plain(obj: object) -> object:

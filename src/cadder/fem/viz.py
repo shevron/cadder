@@ -19,10 +19,10 @@ RENDER_TIMEOUT_S = 300
 
 
 def node_utilization(
-    stresses: dict[int, Tensor], build: Vec3, allow: Strengths, safety_factor: float
+    stresses: dict[int, Tensor], axis: Vec3, allow: Strengths, safety_factor: float
 ) -> dict[int, float]:
     """Failure index × safety factor at every node (1.0 = at the allowable)."""
-    values, _ = failure_indices(np.array(list(stresses.values())), build, allow)
+    values, _ = failure_indices(np.array(list(stresses.values())), axis, allow)
     return dict(zip(stresses, (values * safety_factor).tolist(), strict=True))
 
 

@@ -21,7 +21,7 @@ import numpy as np
 
 from cadder.assembly import Assembly, AssemblyModel, Instance
 from cadder.handles import Handle, compose
-from cadder.part import MaterialPart, Part, PrintedPart, PurchasedPart, plain
+from cadder.part import MaterialPart, Part, PrintedPart, plain
 
 if TYPE_CHECKING:
     from cadder.project import Project
@@ -87,12 +87,8 @@ def _part_label(part: Part) -> dict[str, object]:
 
 
 def _kind(part: Part) -> str:
-    """What the viewer colors a part by: printed, purchased or other (a stand-in, a board)."""
-    if isinstance(part, PrintedPart):
-        return "printed"
-    if isinstance(part, PurchasedPart):
-        return "purchased"
-    return "made" if isinstance(part, MaterialPart) else "other"
+    """What the viewer colors a part by: its kind (printed, cut, sheet, purchased, reference)."""
+    return part.kind.value
 
 
 def assembly_scene(assembly: Assembly, values: Mapping[str, float], ids: PartIds) -> dict[str, object]:
@@ -197,7 +193,7 @@ def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
         "source": _source(part, project.root),
         "handles": [_handle_dict(name, found) for name, found in part.all_handles().items()],
         "registered": part.name in project.parts() and project.parts()[part.name] == part,
-        "stl": bool(getattr(part, "stl", isinstance(part, PrintedPart))),
+        "stl": part.kind.printed,
     }
     if isinstance(part, MaterialPart):
         info["material"] = part.material.name

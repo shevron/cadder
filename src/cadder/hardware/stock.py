@@ -1,8 +1,10 @@
 """Metal stock cut to length: rectangular and round tube, angle and flat bar. Dimensions in mm.
 
 Each section is a 2D profile (``*_section``) and a :class:`~cadder.hardware.model.Hardware`
-class for a plain piece cut to length. A project that drills, notches or welds stock into a part
-of its own builds that part from the section (:func:`along_x`) and its own cuts.
+class for a plain piece cut to length: a cut part (:attr:`~cadder.part.PartKind.CUT`), on the cut
+list with its section, material (``material="S235"``, optional) and length. A project that
+drills, notches or welds stock into a part of its own builds that part from the section
+(:func:`along_x`) and its own cuts, as a ``Part(kind=PartKind.CUT, stock=tube.section())``.
 
 Model frame of every piece: it runs along +X from x = 0 to ``length``. Tubes and flat bar are
 centered on the X axis, ``width`` along Y and ``height`` (or ``thickness``) along Z; an angle's
@@ -15,7 +17,7 @@ handles (no kind: the axis of a tube has no material on it), so they connect to 
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from pythonscad import circle, linear_extrude, square
@@ -23,6 +25,7 @@ from pythonscad import circle, linear_extrude, square
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import Hardware
+from cadder.part import CutPiece, PartKind
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -70,6 +73,25 @@ class Stock(Hardware):
 
     CATEGORY = "stock"
 
+    kind: PartKind = field(default=PartKind.CUT, init=False)
+    material: str = field(default="", kw_only=True)  #: its name on the cut list ("S235", "6060-T6")
+
+    def section(self) -> str:
+        """What the piece is cut from: "Square tube 40×40×2 S235"."""
+        name = self.section_designation()
+        return f"{name} {self.material}" if self.material else name
+
+    def section_designation(self) -> str:
+        """The section without its material: "Square tube 40×40×2"."""
+        raise NotImplementedError
+
+    def designation(self) -> str:
+        return f"{self.section()}, {self.length_mm:g} long"
+
+    def cut_piece(self) -> CutPiece:
+        """Its cut list entry, from its fields."""
+        return CutPiece(self.section_designation(), self.material, self.length_mm)
+
     @property
     def area(self) -> float:
         """Section area (mm²)."""
@@ -102,9 +124,9 @@ class RectTube(Stock):
             raise ValueError(f"tube {self.width:g}×{self.height:g}: wall {self.wall:g} doesn't fit")
         super().__post_init__()
 
-    def designation(self) -> str:
-        kind = "Square" if self.width == self.height else "Rectangular"
-        return f"{kind} tube {self.width:g}×{self.height:g}×{self.wall:g}, {self.length:g} long"
+    def section_designation(self) -> str:
+        shape = "Square" if self.width == self.height else "Rectangular"
+        return f"{shape} tube {self.width:g}×{self.height:g}×{self.wall:g}"
 
     @property
     def area(self) -> float:
@@ -137,8 +159,8 @@ class RoundTube(Stock):
             raise ValueError(f"tube Ø{self.outer_dia:g}: wall {self.wall:g} doesn't fit")
         super().__post_init__()
 
-    def designation(self) -> str:
-        return f"Round tube Ø{self.outer_dia:g}×{self.wall:g}, {self.length:g} long"
+    def section_designation(self) -> str:
+        return f"Round tube Ø{self.outer_dia:g}×{self.wall:g}"
 
     @property
     def area(self) -> float:
@@ -174,8 +196,8 @@ class AngleBar(Stock):
             raise ValueError(f"angle {self.leg_y:g}×{self.leg_z:g}: thickness {self.thickness:g} doesn't fit")
         super().__post_init__()
 
-    def designation(self) -> str:
-        return f"Angle {self.leg_y:g}×{self.leg_z:g}×{self.thickness:g}, {self.length:g} long"
+    def section_designation(self) -> str:
+        return f"Angle {self.leg_y:g}×{self.leg_z:g}×{self.thickness:g}"
 
     @property
     def area(self) -> float:
@@ -203,8 +225,8 @@ class FlatBar(Stock):
     thickness: float
     length: float
 
-    def designation(self) -> str:
-        return f"Flat bar {self.width:g}×{self.thickness:g}, {self.length:g} long"
+    def section_designation(self) -> str:
+        return f"Flat bar {self.width:g}×{self.thickness:g}"
 
     @property
     def area(self) -> float:

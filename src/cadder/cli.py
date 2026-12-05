@@ -14,6 +14,8 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder fem NAME...           # FEM check of parts → fem/results/, fem/verdicts.toml
     cadder fem-setup             # install CalculiX for the FEM checks, show the tools in use
     cadder diff [A [B]]          # parts changed between git revisions
+    cadder plates ASSEMBLY       # an assembly's printed parts laid out on print beds → plates/
+    cadder cutlist ASSEMBLY      # an assembly's cut stock and sheet parts → cutlist/
     cadder drilling [NAMES]      # drilling templates of the project's boards → drawings/
     cadder all                   # check, stl, drilling, the project's extra outputs, render
     cadder photo COMMAND         # measure parts from photos (docs/photo.md; the photo extra)
@@ -360,6 +362,24 @@ def _plates_command(
         raise typer.Exit(1)
 
 
+def _cutlist_command(
+    ctx: typer.Context,
+    assembly: Annotated[str, typer.Argument(help="The assembly whose cut parts to list.")],
+    out: OutDir = None,
+) -> None:
+    """List an assembly's parts cut from stock and sheet: <assembly>.csv and .txt."""
+    from cadder.cutlist import cut_list, cut_list_text, write_cut_list
+
+    project: Project = ctx.obj
+    assemblies = project.assemblies()
+    if assembly not in assemblies:
+        raise typer.BadParameter(f"no assembly {assembly!r}; there are: {', '.join(sorted(assemblies))}")
+    rows = cut_list(assemblies[assembly].model())
+    for path in write_cut_list(rows, out or project.path("cutlist"), assembly):
+        typer.echo(f"wrote {shown(project, path)}")
+    typer.echo(cut_list_text(rows), nl=False)
+
+
 def _studio_command(
     ctx: typer.Context,
     port: Annotated[int, typer.Option(help="Port on 127.0.0.1.")] = 8766,
@@ -444,6 +464,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("fem-setup", _fem_setup_command),
     ("diff", _diff_command),
     ("plates", _plates_command),
+    ("cutlist", _cutlist_command),
     ("studio", _studio_command),
     ("freecad", _freecad_command),
     ("drilling", _drilling_command),

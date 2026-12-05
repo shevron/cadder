@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 from cadder.fem import applied
-from cadder.fem.ccx import DEFAULT_SOLVER, Results, SolverMaterial
+from cadder.fem.ccx import DEFAULT_SOLVER, Results, SolverMaterial, Tensor
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -38,6 +38,7 @@ from cadder.fem.stl import CleanStl, clean_stl
 from cadder.fem.viz import node_utilization, render, write_case_data
 from cadder.part import MaterialPart
 from cadder.regions import Region
+from cadder.types import Vec3
 
 #: Facet count for the part's STL: coarse holes keep the mesher fast.
 FEM_FACETS = 20
@@ -132,11 +133,11 @@ def _solver_material(part: MaterialPart) -> SolverMaterial:
     eff = part.effective_properties()
     mat = part.material
     return SolverMaterial(
-        eff["e_in_plane_mpa"],
-        eff["e_build_mpa"],
-        mat.nu_in_plane,
-        mat.nu_build,
-        eff["g_build_mpa"],
+        eff["e_axial_mpa"],
+        eff["e_transverse_mpa"],
+        mat.nu_axial,
+        mat.nu_transverse,
+        eff["g_axial_mpa"],
         mat.density_g_cm3,
     )
 
@@ -169,13 +170,25 @@ def _mesh_and_solve(
 def _strengths(part: MaterialPart, sustained: bool) -> Strengths:
     """Allowable stresses for a load case (creep factor for sustained loads)."""
     eff = part.effective_properties()
-    if sustained:
-        return Strengths(
-            eff["sustained_strength_in_plane_mpa"],
-            eff["sustained_strength_build_mpa"],
-            eff["sustained_strength_build_mpa"],
-        )
-    return Strengths(eff["strength_in_plane_mpa"], eff["strength_build_mpa"], eff["strength_build_mpa"])
+    prefix = "sustained_" if sustained else ""
+    return Strengths(
+        eff[f"{prefix}strength_axial_mpa"],
+        eff[f"{prefix}strength_transverse_mpa"],
+        eff[f"{prefix}shear_strength_mpa"],
+        part.material.is_isotropic,
+    )
+
+
+def _stress_detail(stress: Tensor, axis: Vec3, allow: Strengths) -> str:
+    """The stresses at a point that the failure index is made of, with their allowables."""
+    principal, along, shear, equivalent = stress_components(stress, axis)
+    if allow.isotropic:
+        return f"von Mises {equivalent:.1f} MPa (allowable {allow.transverse:.1f})"
+    return (
+        f"transverse principal {principal:.1f} MPa (allowable {allow.transverse:.1f}), along the "
+        f"material axis {along:+.1f} MPa (allowable {allow.axial:.1f} in tension) and shear "
+        f"{shear:.1f} MPa (allowable {allow.shear:.1f})"
+    )
 
 
 def _named_regions(part: MaterialPart) -> list[tuple[str, Region]]:
@@ -303,7 +316,7 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
             if abs(drift) > 0.25:
                 note += " (sharp-corner singularity likely: judge with care)"
         where = tuple(round(c, 1) for c in mesh.nodes[stresses.robust_node])
-        principal, across, shear = stress_components(run.stress[stresses.robust_node], part.axis)
+        components = _stress_detail(run.stress[stresses.robust_node], part.axis, allow)
         patch, distance = _nearest_patch(mesh, stresses.robust_node, edges)
         rows.append(
             Criterion(
@@ -316,10 +329,7 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
                 status,
                 f"{stresses.robust_mode} governs at {where}, failure index "
                 f"{stresses.robust:.3f} × SF {safety_factor:g}; "
-                f"there: in-plane principal {principal:.1f} MPa (allowable "
-                f"{allow.in_plane:.1f}), across the layers {across:+.1f} MPa and interlayer "
-                f"shear {shear:.1f} MPa (allowable {allow.build:.1f}); {distance:.1f} mm from "
-                f"the edge of {patch}{note}",
+                f"there: {components}; {distance:.1f} mm from the edge of {patch}{note}",
             )
         )
         limits = spec.displacement_limits

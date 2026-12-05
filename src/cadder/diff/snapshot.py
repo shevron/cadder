@@ -1,4 +1,4 @@
-"""Build the printable parts of one revision (a git commit or the working tree).
+"""Build the made parts (printed or cut) of one revision (a git commit or the working tree).
 
 A commit is checked out into a temporary ``git worktree`` and built in a subprocess with that
 tree's own source folders on the path, so two revisions never share one interpreter. Results are
@@ -62,12 +62,17 @@ _DRIVER = textwrap.dedent(
         return part.build, part.build
 
 
+    def made(part):  # printed or cut (older revisions: exported as STL)
+        kind = getattr(part, "kind", None)
+        return kind.made if kind is not None else part.stl
+
+
     PARTS, ASSEMBLIES = {}, {}
     try:
         from pythonscad import export
         try:
             project = load(config["spec"])
-            PARTS = {n: part_builder(p) for n, p in project.parts().items() if p.stl}
+            PARTS = {n: part_builder(p) for n, p in project.parts().items() if made(p)}
             ASSEMBLIES = {n: assembly_items(a) for n, a in project.assemblies().items()}
         except ImportError:  # a revision from before the project used cadder
             for parts_spec, assemblies_spec in config["legacy"]:
@@ -144,7 +149,7 @@ class PartFile:
 
 @dataclass
 class Snapshot:
-    """The printable parts of one revision."""
+    """The made parts (printed or cut) of one revision."""
 
     label: str  #: what the user asked for ("HEAD", "main~3", "WORKTREE")
     commit: str  #: full hash, or ``WORKTREE``

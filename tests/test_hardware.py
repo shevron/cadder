@@ -37,6 +37,7 @@ from cadder.hardware import (
     Xt60Female,
     steps_per_mm,
 )
+from cadder.part import CutPiece, PartKind
 from cadder.testing import bounding_box, handle_problems, volume
 
 PARTS: dict[str, Hardware] = {
@@ -76,7 +77,7 @@ PARTS: dict[str, Hardware] = {
 def test_part_is_described_and_its_handles_follow_the_convention(name):
     part = PARTS[name]
     assert part.name and part.description and part.CATEGORY and part.handles
-    assert not part.stl  # bought, not printed
+    assert not part.kind.printed  # bought (or cut from bought stock), not printed
     assert handle_problems(part) == []
 
 
@@ -166,3 +167,11 @@ def test_stock_mass_and_impossible_sections():
         RectTube(20, 20, 10, 100)
     with pytest.raises(ValueError, match="thickness"):
         AngleBar(20, 20, 20, 100)
+
+
+def test_stock_is_a_cut_part_whose_cut_piece_comes_from_its_fields():
+    tube = RectTube(40, 40, 2, 600, material="S235")
+    assert tube.kind is PartKind.CUT
+    assert tube.name == "Square tube 40×40×2 S235, 600 long"
+    assert tube.cut_piece() == CutPiece("Square tube 40×40×2", "S235", 600)
+    assert tube != RectTube(40, 40, 2, 600)  # the material sets it apart on the bill of materials

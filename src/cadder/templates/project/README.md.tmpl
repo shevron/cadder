@@ -20,7 +20,7 @@ PythonSCAD app.
 | Path | What |
 |---|---|
 | `src/__PACKAGE__/params.py` | Shared parameters, derived values, design rules |
-| `src/__PACKAGE__/parts/` | Parts, one printable part per module, registered in `PARTS` |
+| `src/__PACKAGE__/parts/` | Parts, one per module, registered in `PARTS` with their kind (printed, cut, sheet, purchased, reference) |
 | `src/__PACKAGE__/assemblies/` | Assemblies by connected handles, in `ASSEMBLIES` |
 | `src/__PACKAGE__/materials.toml`, `profiles/` | Materials and print profiles |
 | `src/__PACKAGE__/project.py` | `PROJECT`, what cadder's commands use |
@@ -29,7 +29,7 @@ PythonSCAD app.
 ## Commands
 
 `cadder COMMAND`: `check`, `stl`, `render [--inspect]`, `part`, `fem`, `fem-status`, `diff`,
-`plates`, `studio`, `freecad`, `drilling`; `make` lists the shortcuts.
+`plates`, `cutlist`, `studio`, `freecad`, `drilling`; `make` lists the shortcuts.
 
 ## Contributing
 

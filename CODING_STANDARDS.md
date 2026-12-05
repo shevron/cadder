@@ -135,7 +135,10 @@ building blocks are in [`README.md`](README.md).
   STL. Use a `cadder.part.PrintedPart` once it has a print profile, material and FEM data
   ([`CONTRIBUTING.md`](CONTRIBUTING.md#fem-checks)), a plain `Part` until then. A non-printed part
   of a known material (a plate, a purchased part in a check) is a `MaterialPart`; a bought part
-  is a `PurchasedPart`.
+  is a `PurchasedPart`. A part that is not printed says how it is made with its `kind` (C9):
+  `PartKind.CUT` (stock cut to length; `cadder.hardware` stock for a plain piece), `SHEET` (cut
+  from sheet; give its `stock`, e.g. "Plywood 18 mm"), `PURCHASED`, or `REFERENCE` for existing
+  geometry modeled for context, such as a wall (C11).
 - Hardware is parts: `cadder.hardware` classes (`SocketHeadScrew(5, 20).solid()`), never
   functions returning bare solids. Code works with parts and reaches solids through
   `part.solid()`; don't set attributes on a part's solid (it is cached).

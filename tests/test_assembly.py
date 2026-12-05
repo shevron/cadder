@@ -233,7 +233,7 @@ def test_model_as_plain_data():
 def test_stack_puts_the_block_on_the_plate():
     stack = PROJECT.assemblies()["stack"]
     solids = stack.solids()
-    assert len(solids) == 2
+    assert len(solids) == 4  # with the leg under the plate and the floor under that
     low, high = bounding_box(solids[1])
     assert list(low) == pytest.approx([10, 5, 2]) and list(high) == pytest.approx([30, 15, 12])
 

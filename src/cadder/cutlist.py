@@ -1,0 +1,85 @@
+"""Cut lists: an assembly's cut parts (stock cut to length, parts cut from sheet), by stock.
+
+Every part of kind :attr:`~cadder.part.PartKind.CUT` or :attr:`~cadder.part.PartKind.SHEET` in the
+assembly's bill of materials, with what it is cut from, its material, its length or outline and
+how many (:meth:`~cadder.part.Part.cut_piece`)::
+
+    rows = cut_list(assembly.model())
+    print(cut_list_text(rows))
+
+Used by ``cadder cutlist``.
+"""
+
+import csv
+import io
+from collections.abc import Sequence
+from dataclasses import dataclass
+from itertools import groupby
+from pathlib import Path
+
+from cadder.assembly.model import AssemblyModel
+from cadder.part import CutPiece
+
+
+@dataclass(frozen=True)
+class CutRow:
+    """One line of the cut list: ``count`` pieces of the part ``part``."""
+
+    part: str
+    piece: CutPiece
+    count: int
+
+    @property
+    def group(self) -> tuple[str, str]:
+        """What it is cut from: stock and material."""
+        return self.piece.stock, self.piece.material
+
+
+def cut_list(model: AssemblyModel) -> list[CutRow]:
+    """The assembly's cut parts, grouped by stock and material, longest first."""
+    rows = [CutRow(part.name, part.cut_piece(), count) for part, count in model.bom() if part.kind.cut]
+    return sorted(rows, key=lambda row: (*row.group, -row.piece.length_mm, -(row.piece.width_mm or 0), row.part))
+
+
+def _total(rows: Sequence[CutRow]) -> str:
+    """How much stock a group takes: the pieces' total length, or area for sheet."""
+    pieces = sum(row.count for row in rows)
+    counted = f"{pieces} piece{'s' if pieces != 1 else ''}"
+    if any(row.piece.width_mm is not None for row in rows):
+        area = sum(row.count * row.piece.length_mm * (row.piece.width_mm or 0) for row in rows)
+        return f"{counted}, {area / 1e6:.3g} m² in all"
+    return f"{counted}, {sum(row.count * row.piece.length_mm for row in rows):g} mm in all"
+
+
+def cut_list_text(rows: Sequence[CutRow]) -> str:
+    """The cut list as text: a heading per stock with its total, a line per part (mm)."""
+    if not rows:
+        return "No cut parts.\n"
+    width = max(len(row.part) for row in rows)
+    blocks = []
+    for (stock, material), group in groupby(rows, key=lambda row: row.group):
+        members = list(group)
+        heading = stock + (f" ({material})" if material else "") + f": {_total(members)}"
+        lines = [f"  {row.count:>3} × {row.part:<{width}}  {row.piece.size}" for row in members]
+        blocks.append("\n".join([heading, *lines]))
+    return "\n\n".join(blocks) + "\n"
+
+
+def cut_list_csv(rows: Sequence[CutRow]) -> str:
+    """The cut list as CSV: part, stock, material, length_mm, width_mm (empty: cut to length), count."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["part", "stock", "material", "length_mm", "width_mm", "count"])
+    for row in rows:
+        width = "" if row.piece.width_mm is None else f"{row.piece.width_mm:g}"
+        writer.writerow([row.part, row.piece.stock, row.piece.material, f"{row.piece.length_mm:g}", width, row.count])
+    return buffer.getvalue()
+
+
+def write_cut_list(rows: Sequence[CutRow], out_dir: Path, name: str) -> list[Path]:
+    """Write ``<name>.csv`` and ``<name>.txt`` into ``out_dir``; returns the paths."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    table, text = out_dir / f"{name}.csv", out_dir / f"{name}.txt"
+    table.write_text(cut_list_csv(rows))
+    text.write_text(cut_list_text(rows))
+    return [table, text]

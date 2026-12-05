@@ -418,10 +418,10 @@ def handedness_problems(model: AssemblyModel) -> list[str]:
 
 
 def registration_problems(model: AssemblyModel, parts: Mapping[str, Part]) -> list[str]:
-    """Printed instances (parts with an STL) that are not the project's registered part of that
-    name: their STL would not be exported, or would be another part's."""
+    """Printed instances that are not the project's registered part of that name: their STL would
+    not be exported, or would be another part's."""
     problems = []
     for placed in model.walk():
-        if placed.part.stl and parts.get(placed.part.name) != placed.part:
+        if placed.part.kind.printed and parts.get(placed.part.name) != placed.part:
             problems.append(f"{placed.path}: printed part {placed.part.name} is not a registered part")
     return problems

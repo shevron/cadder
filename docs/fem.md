@@ -17,8 +17,8 @@ with its state: no material or FEM data yet, no spec yet, never checked, the las
 
 ## Defining a part's FEM spec
 
-Any `MaterialPart` (a plate, a purchased part) can be checked; a `PrintedPart` adds the print
-profile and its knockdowns. The part is registered in the project's `parts` registry, and
+Any `MaterialPart` (a plate, a tube cut to length, a purchased part; its `kind` says which) can
+be checked; a `PrintedPart` adds the print profile and its knockdowns. The part is registered in the project's `parts` registry, and
 `cadder part NAME [--json]` prints it.
 
 - **Frame.** `frame="installed"` (the part's assembly frame, easiest for loads; the part then
@@ -26,6 +26,15 @@ profile and its knockdowns. The part is registered in the project's `parts` regi
   `"print"` for a printed part). `build_direction` is the layer normal pointing up from the bed,
   in that frame: layers are perpendicular to it. Printed parts are transversely isotropic about
   it (`material_axis`).
+- **Material** (C10). A `Material` is transversely isotropic about its axis, the part's
+  `material_axis` (a print's build direction, wood's grain, a profile's extrusion direction, a
+  panel's normal): `e_axial_mpa` / `e_transverse_mpa`, `nu_axial` (between the transverse plane
+  and the axis) / `nu_transverse`, `g_axial_mpa` (shear in planes containing the axis),
+  `strength_axial_mpa` (tension along the axis: a print's interlayer strength),
+  `strength_transverse_mpa`, `shear_strength_mpa` (shear in planes containing the axis: between
+  a print's layers), `sustained_factor`. `Material.isotropic(e_mpa=, nu=, strength_mpa=, ...)`
+  (in TOML: a table with `e_mpa`, `nu`, `strength_mpa`) makes a metal; its shear strength
+  defaults to `strength_mpa / √3` and its sustained factor to 1.
 - **Units.** mm, N, MPa, degrees, mm/s².
 - **Regions** (`cadder.regions`): `Box` and `Cylinder` (axis x, y or z; `inner_radius`
   makes a ring). Loads and supports act on the **surface** that a region covers; a region may cover
@@ -95,9 +104,13 @@ criterion and its overview picture.
 ## Reading a result
 
 - **Criteria.** Strength: **utilization** = failure index × safety factor, 1.0 at the allowable.
-  The failure index is the larger of an in-plane mode (largest in-plane principal stress over the
-  in-plane strength) and an interlayer mode (tension across layers plus shear between layers over
-  the interlayer strength, delamination). The report's detail line for strength gives the
+  The failure index is the larger of a `transverse` mode (largest principal stress across the
+  material axis, tension or compression, over the transverse strength) and an `axial` mode
+  (tension along the axis over the axial strength and shear in planes containing it over the
+  shear strength, combined quadratically: a print's delamination). Compression along the axis is
+  not a failure mode there (it isn't for a print's layers; for wood along the grain, check it by
+  hand). An isotropic material is judged by its von Mises stress over its strength (mode
+  `von Mises`). The report's detail line for strength gives the
   governing point, the stress components there in MPa with their allowables, and the distance to
   the nearest load or support patch. Displacements are the largest absolute value along the
   stated direction over the nodes of the region.

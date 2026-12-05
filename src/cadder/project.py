@@ -71,6 +71,7 @@ def _import(spec: str) -> Any:
 DEFAULT_OUTPUTS: Mapping[str, str] = {
     "stl": "stl",
     "plates": "plates",
+    "cutlist": "cutlist",
     "renders": "renders",
     "fem": "fem/results",
     "freecad": "freecad",

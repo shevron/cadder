@@ -1,5 +1,6 @@
-"""The demo project: a block printed on a plate, an assembly, a FreeCAD assembly and the
-plate's drilling template."""
+"""The demo project: a block printed on a plate cut from sheet, which stands on a tube cut to
+length on the floor (reference geometry), an assembly, a FreeCAD assembly and the plate's drilling
+template."""
 
 from collections.abc import Iterator
 
@@ -8,8 +9,9 @@ from pythonscad import cube
 from cadder.assembly import Assembly, AssemblyBuilder
 from cadder.drilling import DrilledBoard, Hole
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
-from cadder.handles import Handle, face_handle
-from cadder.part import FemSpec, Force, LoadCase, MaterialPart, Part, PrintedPart, Support
+from cadder.handles import Handle, face_handle, handle
+from cadder.hardware import RectTube
+from cadder.part import FemSpec, Force, LoadCase, MaterialPart, Part, PartKind, PrintedPart, Support
 from cadder.project import Project
 from cadder.regions import Box
 from demo import slide
@@ -39,7 +41,7 @@ BLOCK = PrintedPart(
         supports=(Support("wall", Box((-0.5, -1, -1), (0.5, 11, 11), facing=(-1, 0, 0)), ""),),
     ),
 )
-#: A steel plate the block sits on (not exported: bought cut to size)
+#: A steel plate the block sits on, cut from sheet (its stock is measured: 2 mm sheet)
 PLATE = MaterialPart(
     name="plate",
     description="A steel plate",
@@ -47,17 +49,28 @@ PLATE = MaterialPart(
     handles={"top": Handle(face_handle([20, 10, 2], (0, 0, 1)), "face")},
     material=LIBRARY.material("steel"),
     structural=False,
-    stl=False,
+    kind=PartKind.SHEET,
+)
+#: The tube the plate rests on, cut to length (top at z = 0 where the stack places it)
+LEG = RectTube(20, 20, 2, 40, material="S235")
+#: The floor under it: there already, not made or bought
+FLOOR = Part(
+    name="floor",
+    description="The floor the stack stands on",
+    builder=lambda: cube([60, 40, 5]),
+    kind=PartKind.REFERENCE,
 )
 #: A part with no material yet
 TAG = Part(name="tag", description="A printed tag", builder=lambda: cube([5, 5, 1]))
 
-PARTS: dict[str, Part] = {p.name: p for p in (BLOCK, PLATE, TAG)} | slide.PARTS
+PARTS: dict[str, Part] = {p.name: p for p in (BLOCK, PLATE, TAG, FLOOR)} | slide.PARTS
 
 
 def _define_stack(asm: AssemblyBuilder) -> None:
     plate = asm.ground(PLATE)
     asm.add(BLOCK).connect("bottom", plate.handle("top"))
+    asm.place(LEG, handle([0, 10, -10]))
+    asm.place(FLOOR, handle([-10, -10, -25]), color="LightGray")
 
 
 ASSEMBLIES = {

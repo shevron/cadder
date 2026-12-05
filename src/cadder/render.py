@@ -64,7 +64,7 @@ def export_stls(
     out_dir: Path | None = None,
     log: Callable[[str], None] = print,
 ) -> list[Path]:
-    """Export the project's parts as STL (default: all with ``stl`` set); returns the paths."""
+    """Export the project's parts as STL (default: all printed ones); returns the paths."""
     from pythonscad import export
 
     project.check_design()
@@ -72,7 +72,7 @@ def export_stls(
     out_dir = out_dir or project.path("stl")
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for name in select(names, [n for n, p in parts.items() if p.stl]):
+    for name in select(names, [n for n, p in parts.items() if p.kind.printed]):
         path = out_dir / f"{name}.stl"
         export(parts[name].print_solid(), str(path))
         log(f"wrote {shown(project, path)}")

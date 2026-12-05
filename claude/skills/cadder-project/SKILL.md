@@ -33,8 +33,8 @@ parts, loads, layout) → the project. cadder never imports a project.
 | `cadder fem-status` | Which FEM verdicts are missing or stale |
 | `cadder diff [A [B]]` | What changed between revisions |
 | `cadder plates ASSEMBLY` | Printed parts laid out on print beds |
+| `cadder cutlist ASSEMBLY` | Parts cut from stock and sheet, grouped by stock |
 | `cadder studio` | The project in the browser |
-
 | `cadder drilling [NAMES]` | Drilling templates of the project's boards |
 
 A project may wrap them in `make` targets; `cadder` is its only command line.
@@ -43,16 +43,23 @@ A project may wrap them in `make` targets; `cadder` is its only command line.
 
 - Parameters in frozen dataclasses with derived values as properties; no magic numbers in part
   modules; design rules in `design_checks()`.
-- Parts are `Part` / `PrintedPart` objects with a `builder` in their model frame and a
-  `print_pose`; hardware is `cadder.hardware` classes, never bare solids.
+- Parts are `Part` / `MaterialPart` / `PrintedPart` objects with a `builder` in their model frame
+  and a `print_pose`; hardware is `cadder.hardware` classes, never bare solids. A part's `kind`
+  (`cadder.part.PartKind`) says how it is made, which decides its outputs and tests: `PRINTED`
+  (default), `CUT` (stock cut to length, e.g. `cadder.hardware.RectTube`) and `SHEET` (both on
+  the cut list; `stock=` names what it is cut from), `PURCHASED`, `REFERENCE` (existing walls,
+  floors: shown, never listed).
+- Materials (`materials.toml`) are transversely isotropic about an axis: `e_axial_mpa`,
+  `e_transverse_mpa`, ..., `shear_strength_mpa`; an isotropic table gives `e_mpa`, `nu`,
+  `strength_mpa`.
 - Assemblies connect handles (z = the contact face's outward normal); screws into modeled
   threads go in with `fasten`.
 - Mark assumed values `ASSUMED`; measure with a caliper before designing around a dimension.
 
 ## FEM
 
-For a structural part that is new or whose load path changed: define or update its `PrintedPart`
-FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part name and what changed.
+For a structural part that is new or whose load path changed: define or update its
+`PrintedPart` or `MaterialPart` FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part name and what changed.
 Report its verdict. Never change loads, limits or safety factors to make a part pass without the
 owner's agreement.
 

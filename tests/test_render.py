@@ -33,7 +33,7 @@ def test_cli_writes_a_part_or_assembly_as_csg(tmp_path: Path) -> None:
     runner = CliRunner()
     printed = runner.invoke(make_app(PROJECT), ["csg", "stack"])
     assert printed.exit_code == 0, printed.output
-    assert printed.output.count("cube(") == 2  # the block and the plate
+    assert printed.output.count("cube(") == 3  # the block, the plate and the floor (the leg is extruded)
     out = tmp_path / "block.csg"
     written = runner.invoke(make_app(PROJECT), ["csg", "block", "--out", str(out)])
     assert written.exit_code == 0, written.output

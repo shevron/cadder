@@ -94,7 +94,7 @@ parts plus typed connections between them, which is the model proposed here.
 ```
 Component                 name, description, handles, to_dict()
 ├── Part                  + solid() (cached) from build(), print_pose, stl
-│   ├── PurchasedPart     bought, not made: stl=False
+│   ├── PurchasedPart     bought, not made: kind=PURCHASED (C9)
 │   │   └── Hardware      fields = spec; name = designation; standard handles   (cadder.hardware)
 │   │       └── SocketHeadScrew, HexNut, Bearing, Nema17, VWheel, ...
 │   └── MaterialPart      + material, FEM spec
@@ -537,7 +537,7 @@ One panel for every part; what it shows follows the part's class (its `to_dict()
 ### 5.4 Downloads and the print layout
 
 - **Part:** its STL in print orientation (its geometry placed by `print_pose`, §4.3).
-- **Assembly:** the printed parts of the subtree (`stl=True`) counted by part, laid out on beds
+- **Assembly:** the printed parts of the subtree (`kind=PRINTED`, C9) counted by part, laid out on beds
   of the size from the settings tab (G5; default `Project.print_bed_mm`) with a gap between
   them, packed on the server (G13) by `cadder.layout` with a packing library (`rectpack`),
   turned 90° where that fits better. A zip with one STL per plate (separate bodies, §4.8) and a
