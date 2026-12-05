@@ -426,3 +426,29 @@ def test_fem_state_of_a_mirror_image_is_its_originals(tmp_path):
     assert state["part"] == "beam_right" and state["checked_as"] == "beam" and state["result"] is not None
     other = fem_state(beam_part((0, 0, 1)).mirrored((0, 1, 0), name="lone"), {}, tmp_path / "v.toml", tmp_path)
     assert other["unchecked"] == "covered by beam" and other["result"] is None
+
+
+def _record_many(path: str, start: int) -> None:
+    """Record 20 entries (in a separate process: parallel `cadder fem` runs)."""
+    from pathlib import Path
+
+    from cadder.fem import verdicts
+
+    for i in range(start, start + 20):
+        verdicts.record(Path(path), f"part_{i:03}", {"verdict": "PASS"})
+
+
+def test_parallel_runs_keep_every_verdict(tmp_path):
+    import multiprocessing
+
+    from cadder.fem import verdicts
+
+    path = tmp_path / "fem" / "verdicts.toml"
+    context = multiprocessing.get_context("spawn")
+    workers = [context.Process(target=_record_many, args=(str(path), 20 * k)) for k in range(4)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert sorted(verdicts.read(path)) == [f"part_{i:03}" for i in range(80)]
+    assert [p.name for p in path.parent.iterdir()] == ["verdicts.toml"]  # no temp files left

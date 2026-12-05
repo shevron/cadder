@@ -8,12 +8,12 @@ geometry each result belongs to). See :class:`cadder.assembly.AssemblyCheck`.
 import datetime
 import hashlib
 import json
-import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from cadder.assembly import AssemblyCheck
+from cadder.fem import verdicts as verdict_file
 from cadder.fem.evaluate import Status, status_for, worst
 from cadder.part import MaterialPart
 
@@ -154,10 +154,7 @@ def markdown(assembly: AssemblyCheck, result: AssemblyResult) -> str:
 
 def _recorded(path: Path | None) -> dict[str, dict[str, str]]:
     """The verdicts file's entries."""
-    if path is None or not path.is_file():
-        return {}
-    with path.open("rb") as f:
-        return tomllib.load(f)
+    return verdict_file.read(path)
 
 
 def spec_hash(assembly: AssemblyCheck, parts: Mapping[str, MaterialPart], verdicts: Path) -> str:
@@ -172,18 +169,12 @@ def update_verdicts(
     path: Path, assembly: AssemblyCheck, parts: Mapping[str, MaterialPart], result: AssemblyResult
 ) -> None:
     """Record the verdict of ``assembly`` next to the parts' (kept in the same sorted file)."""
-    entries = _recorded(path)
-    entries[assembly.name] = {
+    entry = {
         "verdict": result.status.value,
         "date": datetime.date.today().isoformat(),
         "spec": spec_hash(assembly, parts, path),
     }
-    lines = ["# Last FEM verdict per part (written by the `fem` command).", ""]
-    for name in sorted(entries):
-        lines.append(f"[{name}]")
-        lines += [f'{k} = "{v}"' for k, v in entries[name].items()]
-        lines.append("")
-    path.write_text("\n".join(lines))
+    verdict_file.record(path, assembly.name, entry)
 
 
 def run_assemblies(

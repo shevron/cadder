@@ -103,6 +103,14 @@ finer mesh is solved only when some criterion is between **0.6 and 1.6** of its 
 are solved once, in parallel. A small part takes about 10 s, a large bracket about 30-40 s with
 pictures.
 
+**Several parts: one process per part, in parallel.** `cadder fem A B C` checks the parts one
+after another. With several cores free, run one `cadder fem NAME` per part at the same time
+instead, for example `printf '%s\n' A B C | xargs -P 4 -I{} cadder fem {} --viz`. That is the
+recommended way: each run stays independent (one failure doesn't stop the others; a long one can
+be rerun alone), and recording is safe, because each run locks `fem/verdicts.toml` while it
+updates its own entry. Leave a core or two per run, since CalculiX solves the load cases of one
+part in parallel too.
+
 **Official and diagnostic runs.** A plain run is the official check: it writes
 `fem/results/NAME/` (git-ignored: `report.md`, `result.json`, `part.json`, `final.msh`,
 `final_<case>.inp/.frd`, `viz/` with `--viz`) and updates `fem/verdicts.toml` (committed: last

@@ -4,10 +4,10 @@ import datetime
 import hashlib
 import json
 import tempfile
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
+from cadder.fem import verdicts as verdict_file
 from cadder.fem.runner import FemResult, criterion_key, export_part_stl
 from cadder.fem.stl import clean_stl
 from cadder.part import MaterialPart, Part
@@ -99,22 +99,13 @@ def markdown(result: FemResult) -> str:
 
 def update_verdicts(path: Path, part: MaterialPart, result: FemResult, geometry_hash: str) -> None:
     """Record the verdict, date and input hashes of ``part`` in the committed verdicts file."""
-    entries: dict[str, dict[str, str]] = {}
-    if path.is_file():
-        with path.open("rb") as f:
-            entries = tomllib.load(f)
-    entries[part.name] = {
+    entry = {
         "verdict": result.status.value,
         "date": datetime.date.today().isoformat(),
         "geometry": geometry_hash,
         "spec": spec_hash(part),
     }
-    lines = ["# Last FEM verdict per part (written by the `fem` command).", ""]
-    for name in sorted(entries):
-        lines.append(f"[{name}]")
-        lines += [f'{k} = "{v}"' for k, v in entries[name].items()]
-        lines.append("")
-    path.write_text("\n".join(lines))
+    verdict_file.record(path, part.name, entry)
 
 
 def current_geometry_hash(name: str, project: str) -> str:
@@ -161,12 +152,9 @@ def status_lines(
     return lines
 
 
-def _recorded(verdicts: Path) -> dict[str, dict[str, str]]:
+def _recorded(path: Path) -> dict[str, dict[str, str]]:
     """The verdicts file's entries by part name."""
-    if not verdicts.is_file():
-        return {}
-    with verdicts.open("rb") as f:
-        return tomllib.load(f)
+    return verdict_file.read(path)
 
 
 def fem_state(part: Part, parts: Mapping[str, Part], verdicts: Path, results: Path) -> dict[str, object]:

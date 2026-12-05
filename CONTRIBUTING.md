@@ -60,6 +60,9 @@ Structural printed parts are checked by FEM against their planned loads and allo
   suggested changes. It never edits CAD or specs, and the answer is never adjusted to make a part
   pass: loads, limits and safety factors change only with the owner's agreement. Start a fresh
   sub-agent for each design iteration; the report already compares with the previous run.
+- **Several parts:** check them in parallel, one process per part (one sub-agent per part, or
+  several `cadder fem NAME` at once), not one `cadder fem A B C` that runs them in turn: the runs
+  stay independent and each records its verdict safely (`docs/fem.md`, Running a check).
 - **After the check:** record the verdict with the task; `fem/verdicts.toml` is updated by the
   tool and committed. A FAIL is reported with the sub-agent's interpretation and the options
   (design change, different orientation or profile, changed assumption); it is not silently
