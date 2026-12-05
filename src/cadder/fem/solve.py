@@ -154,11 +154,12 @@ def _solve_case(
         # start out of contact: a face is taken back where the part presses into its base. Starting
         # in contact everywhere would peel a lifted part off its base a row of faces per solve.
         active = [
-            s
-            if s.pushes is None
-            else dataclasses.replace(s, nodes=frozenset() if s.clearance else s.nodes & held_along(s, supports))
+            s if s.pushes is None else dataclasses.replace(s, nodes=s.nodes & held_along(s, supports))
             for s in supports
         ]
+    # a support with play starts off the part, whatever the others do: in contact, its nodes would
+    # be put its whole play away from where they are
+    active = [dataclasses.replace(s, nodes=frozenset()) if s.clearance else s for s in active]
     seen: list[list[Supports]] = []
     changes: list[int] = []  # for each state in ``seen``, the nodes its own solve would change
     settle_on: list[Supports] | None = None  # a cycle's state, solved once more and kept

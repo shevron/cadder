@@ -20,7 +20,7 @@ from cadder.fem.evaluate import (
 )
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
 from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spec_hash, status_lines
-from cadder.fem.runner import RunOptions, analyze, criterion_key
+from cadder.fem.runner import FemResult, RunOptions, analyze, criterion_key
 from cadder.fem.solve import proportional, update_contact
 from cadder.fem.stl import clean_stl
 from cadder.part import (
@@ -631,3 +631,35 @@ def test_a_part_moves_through_its_supports_play_before_it_bears(tmp_path):
     assert tip(with_play(2 * free), "wide") == pytest.approx(free, rel=1e-3)  # never reaches its base
     stopped = tip(with_play(free / 2), "narrow")
     assert free / 2 <= stopped < 0.75 * free  # sinks through the play, then bears
+
+
+@needs_solvers
+def test_a_support_with_play_starts_off_the_part_even_when_the_others_start_in_contact(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    resting = resting_beam_part(-LOAD_N)
+    assert resting.fem is not None
+    # the wall holds it only along and across, so the base starts in contact
+    wall, base = resting.fem.supports
+    loose = (dataclasses.replace(wall, constrain=(True, True, False)), base)
+    lid = Support(
+        "lid",
+        Box((-1, -1, H - 0.5), (L + 1, W + 1, H + 0.5), facing=(0, 0, 1)),
+        "a lid over the part, with play",
+        constrain=(False, False, True),
+        pushes=(0, 0, -1),
+        clearance_mm=0.5,
+    )
+
+    def run(supports: tuple[Support, ...], out: str) -> FemResult:
+        part = dataclasses.replace(resting, fem=dataclasses.replace(resting.fem, supports=supports))
+        result = analyze(part, tmp_path / out, options, lambda _: None, stl)
+        assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+        return result
+
+    alone, lidded = run(loose, "alone"), run((*loose, lid), "lidded")
+    assert any("0% of push-only support lid in contact" in n for n in lidded.notes)
+    assert lidded.mesh["solves"] == alone.mesh["solves"]
+    tip = {name: next(c.value for c in r.criteria if c.name == "tip") for name, r in (("a", alone), ("l", lidded))}
+    assert tip["l"] == pytest.approx(tip["a"], rel=1e-3)
