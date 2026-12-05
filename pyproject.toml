@@ -88,7 +88,7 @@ strict = true
 cache_dir = ".mypy_cache"
 
 [[tool.mypy.overrides]]
-module = ["cadder.fem.viz_render", "cadder.freecad.build"]  # untyped scripts run in a subprocess (VTK, FreeCAD)
+module = ["cadder.fem.viz_render", "cadder.freecad.cadder_fcstd_build"]  # untyped scripts run in a subprocess (VTK, FreeCAD)
 ignore_errors = true
 ignore_missing_imports = true
 
@@ -100,7 +100,7 @@ ignore_missing_imports = true
 [tool.deptry]
 known_first_party = ["cadder", "cpsk_core", "cpsk_freecad"]
 # run in FreeCAD's own Python (its modules, and lxml it ships), not in this environment
-extend_exclude = ["freecad-addon", "src/cadder/freecad/build\\.py"]
+extend_exclude = ["freecad-addon", "src/cadder/freecad/cadder_fcstd_build\\.py"]
 
 [tool.deptry.per_rule_ignores]
 DEP002 = ["gmsh"]  # run as a subprocess (``python -c "import gmsh"``, cadder.tools.gmsh_command)

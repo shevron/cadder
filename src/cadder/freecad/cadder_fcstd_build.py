@@ -3,7 +3,7 @@
 Runs inside FreeCAD's command-line binary, with only FreeCAD's Python (no cadder import), no
 GUI or display needed::
 
-    CADDER_FREECAD_MANIFEST=freecad/<name>/manifest.json freecadcmd .../cadder/freecad/build.py
+    CADDER_FREECAD_MANIFEST=freecad/<name>/manifest.json freecadcmd .../cadder/freecad/cadder_fcstd_build.py
 
 (``cadder freecad`` does both steps.) The manifest names the output file.
 
@@ -342,8 +342,9 @@ def add_gui_state(path, doc, masters):
     os.replace(temp, path)
 
 
-# freecadcmd runs a script as a module named after the file, not as __main__
-if __name__ in ("__main__", "build"):
+# freecadcmd runs a script as a module named after the file, not as __main__; a module of the
+# same name in FreeCAD's Python would be imported instead, hence a name only cadder uses
+if __name__ in ("__main__", "cadder_fcstd_build"):
     try:
         main()
     except Exception:

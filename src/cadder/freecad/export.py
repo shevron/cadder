@@ -215,6 +215,12 @@ def _export_placed(
         log(f"wrote {shape}.stl" + (f" (x{len(members)})" if len(members) > 1 else ""))
 
 
+#: The script ``freecadcmd`` runs to build the ``.FCStd``. ``freecadcmd`` runs a script by importing
+#: it under its file name, so a module of that name in FreeCAD's Python (FreeCAD 26.3 ships the
+#: ``build`` package) would run instead, silently: the name must be one only cadder uses.
+BUILD_SCRIPT = "cadder_fcstd_build.py"
+
+
 def build_assembly(manifest: Path, log: Callable[[str], None] = print) -> Path:
     """Build the ``.FCStd`` from a manifest with FreeCAD's command-line binary; returns it."""
     import os
@@ -223,7 +229,7 @@ def build_assembly(manifest: Path, log: Callable[[str], None] = print) -> Path:
     from cadder.tools import find_tool
 
     freecadcmd = find_tool("freecadcmd")
-    builder = Path(__file__).with_name("build.py")
+    builder = Path(__file__).with_name(BUILD_SCRIPT)
     env = {**os.environ, "CADDER_FREECAD_MANIFEST": str(manifest.resolve())}
     result = subprocess.run([str(freecadcmd), str(builder)], capture_output=True, text=True, env=env, check=False)
     output = Path(json.loads(manifest.read_text())["output"])

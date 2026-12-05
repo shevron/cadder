@@ -12,7 +12,7 @@ from pythonscad import cube
 
 from cadder.assembly import Assembly, AssemblyBuilder, Slider
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
-from cadder.freecad.export import build_assembly, export_assembly, shared_name
+from cadder.freecad.export import BUILD_SCRIPT, build_assembly, export_assembly, shared_name
 from cadder.freecad.from_model import from_assembly
 from cadder.tools import find_tool
 
@@ -23,6 +23,16 @@ def _has_freecad() -> bool:
     except RuntimeError:
         return False
     return True
+
+
+@pytest.mark.skipif(not _has_freecad(), reason="FreeCAD not installed")
+def test_no_module_in_freecads_python_shadows_the_build_script(tmp_path: Path) -> None:
+    # freecadcmd imports a script by its file name: a module of that name would run instead
+    probe = tmp_path / "probe.py"
+    name = Path(BUILD_SCRIPT).stem
+    probe.write_text(f"import importlib.util\nprint('spec:', importlib.util.find_spec({name!r}))\n")
+    result = subprocess.run([str(find_tool("freecadcmd")), str(probe)], capture_output=True, text=True, check=True)
+    assert "spec: None" in result.stdout
 
 
 def test_congruent_components_share_one_stl(tmp_path: Path) -> None:

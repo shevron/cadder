@@ -7,7 +7,7 @@ import sys
 import cadder
 
 #: scripts run in a subprocess (FreeCAD's Python; VTK, which only the fem extra has)
-FREECAD_ONLY = {"cadder.freecad.build", "cadder.fem.viz_render"}
+FREECAD_ONLY = {"cadder.freecad.cadder_fcstd_build", "cadder.fem.viz_render"}
 
 
 def test_every_module_imports_without_any_project() -> None:
