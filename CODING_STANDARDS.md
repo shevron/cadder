@@ -80,10 +80,11 @@ process is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 - Use `collections.abc` for generic collection types over deprecated `typing` types.
 - Prefer structural typing (duck typing) such as `Protocol`s over strict inheritance,
   unless inheritance also serves other purposes beyond type adherence (such as code reuse).
-- `pythonscad` ships no type information: cadder's stub `stubs/pythonscad/__init__.pyi`
-  provides it, including the `Solid` type (a project puts it on its `mypy_path`). `Solid` exists
-  only in the stub, so import it under `if TYPE_CHECKING:` (annotations are lazy in Python 3.14).
-  Extend the stub, in cadder, when using a new PythonSCAD function or method.
+- `pythonscad` ships no type information: cadder ships a stub-only package (PEP 561),
+  `pythonscad-stubs` (`src/pythonscad-stubs/__init__.pyi`), which mypy finds wherever cadder is
+  installed, including the `Solid` type. `Solid` exists only in the stub, so import it under
+  `if TYPE_CHECKING:` (annotations are lazy in Python 3.14). Extend the stub, in cadder, when
+  using a new PythonSCAD function or method.
 
 ## 4. Comments and docblocks
 

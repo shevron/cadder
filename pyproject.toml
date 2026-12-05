@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [tool.uv.build-backend]
-module-name = ["cadder", "cpsk_core"]
+module-name = ["cadder", "cpsk_core", "pythonscad-stubs"]
 
 [project.optional-dependencies]
 diff = ["manifold3d>=3.0"]
@@ -79,7 +79,7 @@ known-third-party = ["pythonscad", "vtk"]
 
 [tool.mypy]
 python_version = "3.14"
-mypy_path = ["src", "stubs", "freecad-addon/CPSK"]
+mypy_path = ["src", "freecad-addon/CPSK"]
 packages = ["cadder", "cpsk_core", "cpsk_freecad"]
 strict = true
 cache_dir = ".mypy_cache"

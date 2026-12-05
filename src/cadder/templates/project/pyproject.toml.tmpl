@@ -50,10 +50,6 @@ known-third-party = ["cadder", "pythonscad"]
 
 [tool.mypy]
 python_version = "3.14"
-mypy_path = [__MYPY_PATH__]
+mypy_path = ["src"]  # pythonscad's types come with cadder (its pythonscad-stubs package)
 packages = ["__PACKAGE__"]
 strict = true
-
-[[tool.mypy.overrides]]
-module = ["pythonscad"]  # typed by cadder's stub when it is on mypy_path
-ignore_missing_imports = true

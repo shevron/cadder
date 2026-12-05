@@ -1,9 +1,8 @@
 """``cadder init``: a new project from the templates in ``templates/project``.
 
 Template files end in ``.tmpl``; ``__PACKAGE__`` in a path or text becomes the package name, a
-leading ``dot-`` in a name becomes ``.``, and ``__CADDER_SOURCE__``, ``__MYPY_PATH__`` and
-``__CADDER_DOCS__`` say where cadder comes from: a checkout beside the project (editable) or
-its GitHub repository.
+leading ``dot-`` in a name becomes ``.``, and ``__CADDER_SOURCE__`` and ``__CADDER_DOCS__``
+say where cadder comes from: a checkout beside the project (editable) or its GitHub repository.
 """
 
 import keyword
@@ -27,13 +26,11 @@ def _sources(project_dir: Path, cadder_path: Path | None) -> dict[str, str]:
     if cadder_path is None:
         return {
             "__CADDER_SOURCE__": f'cadder = {{ git = "{GITHUB}" }}',
-            "__MYPY_PATH__": '"src"',
             "__CADDER_DOCS__": GITHUB,
         }
     relative = Path(os.path.relpath(cadder_path.resolve(), project_dir.resolve())).as_posix()
     return {
         "__CADDER_SOURCE__": f'cadder = {{ path = "{relative}", editable = true }}',
-        "__MYPY_PATH__": f'"src", "{relative}/stubs"',
         "__CADDER_DOCS__": f"`{relative}/`, {GITHUB}",
     }
 
