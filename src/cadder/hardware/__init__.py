@@ -1,5 +1,5 @@
-"""Vendor parts: fasteners, bearings, belts, motors, V-slot, linear motion, switches and
-connectors. Dimensions in mm.
+"""Vendor parts: fasteners, bearings, belts, motors, V-slot, linear motion, switches,
+connectors and metal stock. Dimensions in mm.
 
 Each part is a :class:`~cadder.hardware.model.Hardware` class whose fields are its spec
 (``SocketHeadScrew(5, 42)``, ``Bearing(8, 22, 7, "608")``): ``part.solid()`` is its model and
@@ -28,6 +28,18 @@ from cadder.hardware.fasteners import (
 from cadder.hardware.linear_motion import SCS10UU_SPEC, SK10_SPEC, Scs10uu, Shaft, Sk10
 from cadder.hardware.model import Hardware
 from cadder.hardware.motors import FT90M_SPEC, NEMA17_SPEC, Nema17, ServoFt90m, ServoHorn, horn_hole_radii
+from cadder.hardware.stock import (
+    AngleBar,
+    FlatBar,
+    RectTube,
+    RoundTube,
+    Stock,
+    along_x,
+    angle_section,
+    flat_bar_section,
+    rect_tube_section,
+    round_tube_section,
+)
 from cadder.hardware.switches import ENDSTOP_SPEC, EndstopBoard
 from cadder.hardware.vslot import ECCENTRIC_SPEC, VSLOT_SPEC, VWHEEL_SPEC, EccentricSpacer, VSlot, VWheel
 
@@ -53,17 +65,21 @@ __all__ = [
     "VSLOT_SPEC",
     "VWHEEL_SPEC",
     "XT60_SPEC",
+    "AngleBar",
     "Bearing",
     "C14Inlet",
     "CountersunkScrew",
     "EccentricSpacer",
     "EndstopBoard",
+    "FlatBar",
     "Gt2Belt",
     "Gt2Idler",
     "Gt2Pulley",
     "Hardware",
     "HexNut",
     "Nema17",
+    "RectTube",
+    "RoundTube",
     "Scs10uu",
     "ServoFt90m",
     "ServoHorn",
@@ -71,13 +87,19 @@ __all__ = [
     "Sk10",
     "SocketHeadScrew",
     "Spring",
+    "Stock",
     "TNut",
     "VSlot",
     "VWheel",
     "Washer",
     "Xt60Female",
+    "along_x",
+    "angle_section",
+    "flat_bar_section",
     "horn_hole_radii",
     "metric",
+    "rect_tube_section",
+    "round_tube_section",
     "steps_per_mm",
     "xt60_body_section",
 ]  # fmt: skip

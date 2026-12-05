@@ -14,6 +14,7 @@ from cadder.hardware.electrical import C14Inlet, Xt60Female
 from cadder.hardware.fasteners import HexNut, SocketHeadScrew, Washer
 from cadder.hardware.linear_motion import Scs10uu, Shaft, Sk10
 from cadder.hardware.motors import Nema17, ServoFt90m
+from cadder.hardware.stock import AngleBar, FlatBar, RectTube, RoundTube
 from cadder.hardware.switches import EndstopBoard
 from cadder.hardware.vslot import VWHEEL_SPEC, VSlot, VWheel
 from cadder.part import Part
@@ -42,6 +43,10 @@ def _define_gallery(asm: AssemblyBuilder, extra: Sequence[Part]) -> None:
         (VSlot(80, (2, 1)), 200),  # 2040 lying flat
         (Shaft(80), 300),
         (Gt2Belt(80), 340),
+        (RectTube(40, 20, 2, 80), 400),
+        (RoundTube(20, 2, 80), 440),
+        (AngleBar(20, 20, 3, 80), 480),
+        (FlatBar(20, 3, 80), 520),
     ]
     for part, x in profiles:
         asm.place(part, at=handle([x, 60, 0]))

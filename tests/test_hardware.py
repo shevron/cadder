@@ -8,17 +8,21 @@ from cadder.handles import FLIP, compose
 from cadder.hardware import (
     B608,
     LM8UU,
+    AngleBar,
     Bearing,
     C14Inlet,
     CountersunkScrew,
     EccentricSpacer,
     EndstopBoard,
+    FlatBar,
     Gt2Belt,
     Gt2Idler,
     Gt2Pulley,
     Hardware,
     HexNut,
     Nema17,
+    RectTube,
+    RoundTube,
     Scs10uu,
     ServoFt90m,
     ServoHorn,
@@ -33,7 +37,7 @@ from cadder.hardware import (
     Xt60Female,
     steps_per_mm,
 )
-from cadder.testing import bounding_box, handle_problems
+from cadder.testing import bounding_box, handle_problems, volume
 
 PARTS: dict[str, Hardware] = {
     "endstop_board": EndstopBoard(),
@@ -61,6 +65,10 @@ PARTS: dict[str, Hardware] = {
     "vslot_2020": VSlot(60),
     "vwheel": VWheel(),
     "eccentric_spacer": EccentricSpacer(30),
+    "rect_tube": RectTube(60, 40, 2, 100),
+    "round_tube": RoundTube(60, 3, 100),
+    "angle_bar": AngleBar(50, 40, 5, 100),
+    "flat_bar": FlatBar(40, 5, 100),
 }
 
 
@@ -130,3 +138,31 @@ def test_pressed_endstop_lever_sits_closer_to_the_board():
     rest, pressed = (bounding_box(EndstopBoard(pressed=p).solid())[1][1] for p in (False, True))
     assert rest == pytest.approx(EndstopBoard().spec.rest_protrusion, abs=0.3)
     assert pressed < rest
+
+
+@pytest.mark.parametrize(
+    ("piece", "name", "low", "high"),
+    [
+        (RectTube(60, 40, 2, 100), "Rectangular tube 60×40×2, 100 long", (0, -30, -20), (100, 30, 20)),
+        (RectTube(40, 40, 2, 100), "Square tube 40×40×2, 100 long", (0, -20, -20), (100, 20, 20)),
+        (RoundTube(60, 3, 100), "Round tube Ø60×3, 100 long", (0, -30, -30), (100, 30, 30)),
+        (AngleBar(50, 40, 5, 100), "Angle 50×40×5, 100 long", (0, 0, 0), (100, 50, 40)),
+        (FlatBar(40, 5, 100), "Flat bar 40×5, 100 long", (0, -20, -2.5), (100, 20, 2.5)),
+    ],
+)
+def test_stock_runs_along_x_with_its_section_as_named(piece, name, low, high):
+    assert piece.name == name
+    assert piece.CATEGORY == "stock"
+    box = bounding_box(piece.solid())
+    assert box[0] == pytest.approx(low, abs=0.01)
+    assert box[1] == pytest.approx(high, abs=0.01)
+    assert volume(piece.solid()) == pytest.approx(piece.area * 100, rel=0.01)  # round: facets
+    assert piece.handle("end").origin == pytest.approx((100, 0, 0))
+
+
+def test_stock_mass_and_impossible_sections():
+    assert RectTube(60, 40, 2, 1000).mass_kg(7.85) == pytest.approx(0.384 * 7.85)
+    with pytest.raises(ValueError, match="wall"):
+        RectTube(20, 20, 10, 100)
+    with pytest.raises(ValueError, match="thickness"):
+        AngleBar(20, 20, 20, 100)
