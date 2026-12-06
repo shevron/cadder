@@ -287,6 +287,23 @@ BondedCheck(
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin
   surfaces can give mesh-dependent local stresses. Read the pictures, not only the numbers.
+- **Known issue: tangent fillets don't mesh.** gmsh rebuilds the part's faces from the STL
+  (`ClassifySurfaces` at 40°, no reparametrization) and remeshes them. A fillet tangent to both
+  faces of an inside corner meets them at less than 40°, so the corner's faces and the cove can
+  merge into one patch, and with the thin triangles CSG booleans leave behind, its 2D mesh fails
+  ("overlapping facets" or "wrong topology of boundary mesh for parametrization"). Simple test
+  coves mesh; a real part (plotzker's `y_idler_mount` with an R3 cove) failed every strategy.
+  Turning reparametrization on (`ClassifySurfaces{40*Pi/180, 1, 1, Pi}`) is no fix: gmsh looped
+  forever on a two-triangle patch of that part ("Partitioning face … changing tolerance"), and
+  broke a chamfered version that meshes today. Until this is fixed, use a 45° chamfer in the
+  corners of a checked part: its edges stay above the classification angle, though its
+  concave corner keeps a (milder) mesh-dependent peak. **Idea to look into:** remesh the STL's
+  surface before gmsh (isotropic remeshing that keeps sharp feature edges, for example
+  pymeshlab), then give gmsh those triangles as the boundary as they are, with no
+  classification or reparametrization. Open points: a new dependency, surface sizing by the
+  remesher rather than gmsh's size boxes (uniform, or graded near the regions), and every
+  part's mesh, hence every recorded verdict, changes. It would also remove the thin-triangle
+  warnings ("poor input mesh quality") seen on other parts.
 - One part at a time, or glued parts in one bonded check: effects across a machine (shaft sag,
   beam bending) need hand calculations or an assembly check. A bond is a glue line that holds:
   the glue itself is not checked, and screws or other fasteners between members are not modeled
