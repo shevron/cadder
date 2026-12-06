@@ -1,4 +1,5 @@
-"""NEMA17 stepper motor and FeeTech FT90M hobby servo. Dimensions in mm."""
+"""NEMA17 stepper motor, FeeTech FT90M hobby servo and roller-shutter tubular motors. Dimensions
+in mm."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -8,8 +9,8 @@ from pythonscad import cube, cylinder, hull, linear_extrude, square
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import DOWN, UP, Hardware, axial_handle
-
 from cadder.naming import VEND, num
+
 if TYPE_CHECKING:
     from pythonscad import Solid
 
@@ -146,11 +147,11 @@ class ServoFt90m(Hardware):
     """
 
     CATEGORY = "motor"
-
     SOURCING = VEND
 
     def bom_name(self) -> str:
         return "FT90M Micro Servo"
+
     def bom_description(self) -> str:
         return "FeeTech FT90M micro servo, metal gears, digital"
 
@@ -204,11 +205,11 @@ class ServoHorn(Hardware):
     """
 
     CATEGORY = "motor"
-
     SOURCING = VEND
 
     def bom_name(self) -> str:
         return "FT90M Servo Horn Single-Sided"
+
     def bom_description(self) -> str:
         return "FeeTech FT90M single-sided servo horn"
 
@@ -241,3 +242,68 @@ def horn_hole_radii() -> list[float]:
     """The horn's hole radii (from the shaft axis), from the tip inward."""
     spec = FT90M_SPEC
     return [spec.horn_length - spec.horn_last_hole - i * spec.horn_hole_pitch for i in range(spec.horn_holes)]
+
+
+@dataclass(frozen=True)
+class TubularMotor(Hardware):
+    """Roller-shutter tubular motor: a geared motor in a tube that slides into a roller tube and
+    turns it, its head held by a bracket at the tube's end; optionally with a manual override
+    (a crank eye on the head, for a crank rod when the power is off).
+
+    ``dia`` of the body, ``length`` from the head's mount face to the body's end, ``torque``
+    (N·m, rated). Origin: the center of the head's mount face; the body along +Z. Handles:
+    ``mount`` (the head's mount face, -Z, onto the bracket), ``crank`` (reference: the override's
+    eye, -Z; only with ``manual_override``).
+    """
+
+    CATEGORY = "motor"
+
+    dia: float
+    length: float
+    torque: float
+    manual_override: bool = False
+    head_dia: float = 0  #: the head's diameter; 0: 1.4 × the body's
+    head_length: float = 15
+
+    def __post_init__(self) -> None:
+        if not 0 < self.head_length < self.length:
+            raise ValueError("tubular motor: the head must be shorter than the motor")
+        super().__post_init__()
+
+    def bom_name(self) -> str:
+        override = " Manual Override" if self.manual_override else ""
+        return f"Tubular Motor D{num(self.dia)} {num(self.torque)}Nm L{num(self.length)}{override}"
+
+    def bom_description(self) -> str:
+        override = ", manual override" if self.manual_override else ""
+        size = f"Ø{num(self.dia)} mm, {num(self.torque)} N·m, {num(self.length)} mm long"
+        return f"Roller-shutter tubular motor, {size}{override}"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return (
+            "TUBULAR",
+            f"D{num(self.dia)}",
+            f"T{num(self.torque)}",
+            f"L{num(self.length)}",
+            "MO" if self.manual_override else "",
+        )
+
+    @property
+    def head(self) -> float:
+        """The head's diameter."""
+        return self.head_dia or 1.4 * self.dia
+
+    def build(self) -> Solid:
+        head = cylinder(d=self.head, h=self.head_length, fn=48)
+        body = cylinder(d=self.dia, h=self.length - self.head_length, fn=48).translate([0, 0, self.head_length])
+        motor = head.color("WhiteSmoke") | body.color("Silver")
+        if self.manual_override:
+            eye = cylinder(d=12, h=6, fn=6).translate([0, 0, -6])
+            motor = motor | eye.color("#2a2a2a")
+        return motor
+
+    def standard_handles(self) -> dict[str, HandleSet]:
+        handles: dict[str, HandleSet] = {"mount": Handle(face_handle([0, 0, 0], DOWN), "face")}
+        if self.manual_override:
+            handles["crank"] = Handle(face_handle([0, 0, -6], DOWN))
+        return handles

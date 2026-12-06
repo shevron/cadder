@@ -32,7 +32,9 @@ from cadder.hardware import (
     Sk10,
     SocketHeadScrew,
     Spring,
+    SwivelPulley,
     TNut,
+    TubularMotor,
     VSlot,
     VWheel,
     Washer,
@@ -75,6 +77,8 @@ PARTS: dict[str, Hardware] = {
     "flat_bar": FlatBar(40, 5, 100),
     "hinge": Hinge(40, 40, 150, 3, 10),
     "hinge_leaf": Hinge(40, 40, 150, 3, 10).moving_leaf(),
+    "swivel_pulley": SwivelPulley(50, 4, 70),
+    "tubular_motor": TubularMotor(45, 540, 20, manual_override=True),
 }
 
 
@@ -214,3 +218,26 @@ def test_a_hinge_is_bought_once_and_its_moving_leaf_folds_forward_about_the_pin(
 def test_a_hinge_whose_knuckle_or_leaves_do_not_fit_is_refused(dims):
     with pytest.raises(ValueError):
         Hinge(*dims)
+
+
+def test_a_swivel_pulley_hangs_its_sheave_below_the_mount_on_the_swivel_axis():
+    pulley = SwivelPulley(50, 4, 70)
+    assert pulley.name == "Swivel Pulley D50 R4 L70"
+    low, high = bounding_box(pulley.solid())
+    assert (low[2], high[2]) == pytest.approx((-95, 0), abs=0.1)  # the sheave's bottom to the mount
+    assert (low[1], high[1]) == pytest.approx((-25, 25), abs=0.1)  # the sheave turns in YZ
+    assert pulley.handle("sheave").origin == pytest.approx((0, 0, -70))
+    with pytest.raises(ValueError):
+        SwivelPulley(12, 4, 70)  # a sheave under 4 rope diameters
+
+
+def test_a_tubular_motor_runs_its_body_from_the_head_with_the_crank_eye_outside():
+    motor = TubularMotor(45, 540, 20, manual_override=True)
+    assert motor.name == "Tubular Motor D45 20Nm L540 Manual Override"
+    low, high = bounding_box(motor.solid())
+    assert (low[2], high[2]) == pytest.approx((-6, 540), abs=0.1)
+    assert high[0] == pytest.approx(motor.head / 2, abs=0.5)
+    assert motor.handle("crank").origin == pytest.approx((0, 0, -6))
+    assert "crank" not in TubularMotor(45, 540, 20).standard_handles()
+    with pytest.raises(ValueError):
+        TubularMotor(45, 10, 20)

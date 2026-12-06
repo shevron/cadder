@@ -14,7 +14,8 @@ from cadder.hardware.electrical import C14Inlet, Xt60Female
 from cadder.hardware.fasteners import HexNut, SocketHeadScrew, Washer
 from cadder.hardware.hinges import Hinge
 from cadder.hardware.linear_motion import Scs10uu, Shaft, Sk10
-from cadder.hardware.motors import Nema17, ServoFt90m
+from cadder.hardware.motors import Nema17, ServoFt90m, TubularMotor
+from cadder.hardware.pulleys import SwivelPulley
 from cadder.hardware.stock import AngleBar, FlatBar, RectTube, RoundTube
 from cadder.hardware.switches import EndstopBoard
 from cadder.hardware.vslot import VWHEEL_SPEC, VSlot, VWheel
@@ -61,6 +62,8 @@ def _define_gallery(asm: AssemblyBuilder, extra: Sequence[Part]) -> None:
     hinge = Hinge(40, 20, 30, 2, 6)
     asm.place(hinge, at=handle([100, -120, 0]))
     asm.place(hinge.moving_leaf(), at=handle([100, -120, 0]))
+    asm.place(SwivelPulley(30, 3, 40), at=handle([160, -120, 40]))
+    asm.place(TubularMotor(35, 200, 6, manual_override=True), at=handle([220, -120, 30], (0, 90, 0)))
     asm.place(Xt60Female(), at=handle([60, -120, 0]))
 
 
