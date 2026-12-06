@@ -12,6 +12,7 @@ from cadder.hardware.bearings import B608, B623, B625, LM6UU, LM8UU
 from cadder.hardware.belts import IDLER_SPEC, Gt2Belt, Gt2Idler, Gt2Pulley
 from cadder.hardware.electrical import C14Inlet, Xt60Female
 from cadder.hardware.fasteners import HexNut, SocketHeadScrew, Washer
+from cadder.hardware.hinges import Hinge
 from cadder.hardware.linear_motion import Scs10uu, Shaft, Sk10
 from cadder.hardware.motors import Nema17, ServoFt90m
 from cadder.hardware.stock import AngleBar, FlatBar, RectTube, RoundTube
@@ -57,6 +58,9 @@ def _define_gallery(asm: AssemblyBuilder, extra: Sequence[Part]) -> None:
     for x, bearing in ((100, B608), (130, B625), (155, B623), (180, LM8UU), (205, LM6UU)):
         asm.place(bearing, at=handle([x, -60, 0]))
     asm.place(C14Inlet(), at=handle([0, -120, 0]))
+    hinge = Hinge(40, 20, 30, 2, 6)
+    asm.place(hinge, at=handle([100, -120, 0]))
+    asm.place(hinge.moving_leaf(), at=handle([100, -120, 0]))
     asm.place(Xt60Female(), at=handle([60, -120, 0]))
 
 

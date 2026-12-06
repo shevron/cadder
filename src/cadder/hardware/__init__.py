@@ -1,5 +1,5 @@
 """Vendor parts: fasteners, bearings, belts, motors, V-slot, linear motion, switches,
-connectors and metal stock. Dimensions in mm.
+connectors, hinges and metal stock. Dimensions in mm.
 
 Each part is a :class:`~cadder.hardware.model.Hardware` class whose fields are its spec
 (``SocketHeadScrew(5, 42)``, ``Bearing(8, 22, 7, "608")``): ``part.solid()`` is its model and
@@ -25,6 +25,7 @@ from cadder.hardware.fasteners import (
     Washer,
     metric,
 )
+from cadder.hardware.hinges import Hinge, HingeLeaf
 from cadder.hardware.linear_motion import SCS10UU_SPEC, SK10_SPEC, Scs10uu, Shaft, Sk10
 from cadder.hardware.model import Hardware
 from cadder.hardware.motors import FT90M_SPEC, NEMA17_SPEC, Nema17, ServoFt90m, ServoHorn, horn_hole_radii
@@ -77,6 +78,8 @@ __all__ = [
     "Gt2Pulley",
     "Hardware",
     "HexNut",
+    "Hinge",
+    "HingeLeaf",
     "Nema17",
     "RectTube",
     "RoundTube",

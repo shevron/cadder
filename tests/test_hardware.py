@@ -20,6 +20,7 @@ from cadder.hardware import (
     Gt2Pulley,
     Hardware,
     HexNut,
+    Hinge,
     Nema17,
     RectTube,
     RoundTube,
@@ -70,6 +71,8 @@ PARTS: dict[str, Hardware] = {
     "round_tube": RoundTube(60, 3, 100),
     "angle_bar": AngleBar(50, 40, 5, 100),
     "flat_bar": FlatBar(40, 5, 100),
+    "hinge": Hinge(40, 40, 150, 3, 10),
+    "hinge_leaf": Hinge(40, 40, 150, 3, 10).moving_leaf(),
 }
 
 
@@ -175,3 +178,25 @@ def test_stock_is_a_cut_part_whose_cut_piece_comes_from_its_fields():
     assert tube.name == "Square tube 40×40×2 S235, 600 long"
     assert tube.cut_piece() == CutPiece("Square tube 40×40×2", "S235", 600)
     assert tube != RectTube(40, 40, 2, 600)  # the material sets it apart on the bill of materials
+
+
+def test_a_hinge_is_bought_once_and_its_moving_leaf_folds_forward_about_the_pin():
+    hinge = Hinge(40, 40, 150, 3, 10, material="steel")
+    leaf = hinge.moving_leaf()
+    assert hinge.kind.listed and not leaf.kind.listed  # one bill-of-materials line per hinge
+    assert hinge.name == "Hinge 40 long, leaves 40 + 150 × 3, knuckle Ø10, steel"
+    low, high = bounding_box(hinge.solid())
+    assert (low[1], high[1], low[2], high[2]) == pytest.approx((-40, 5, -5, 5), abs=0.1)
+    low, high = bounding_box(leaf.solid())
+    assert (low[1], high[1], low[2], high[2]) == pytest.approx((5, 150, -3, 0))  # fronts on the pin
+    assert leaf.handle("pin").matrix == hinge.handle("pin").matrix
+    folded = bounding_box(leaf.solid().rotate([90, 0, 0]))  # forward: +Y turns to +Z
+    assert folded[1][2] == pytest.approx(150)
+    shut = bounding_box(leaf.solid().rotate([180, 0, 0]))  # closed: face to face with the fixed leaf
+    assert (shut[0][2], shut[0][1]) == pytest.approx((0, -150))
+
+
+@pytest.mark.parametrize("dims", [(40, 40, 150, 3, 5), (40, 4, 150, 3, 10), (4, 40, 150, 3, 10)])
+def test_a_hinge_whose_knuckle_or_leaves_do_not_fit_is_refused(dims):
+    with pytest.raises(ValueError):
+        Hinge(*dims)
