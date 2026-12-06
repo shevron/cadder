@@ -415,12 +415,47 @@ def _bom_command(
         found = assemblies[assembly] if assembly else project.top_assembly()
     except LookupError as error:
         raise typer.BadParameter(f"{error}; or name an assembly") from None
-    table = bom(found.model())
+    table = bom(found.model(), ledger=project.ledger())
     if not fmt:
         typer.echo(bom_text(table), nl=False)
         return
     for path in write_bom(table, out or project.path("bom"), found.name, [f.value for f in dict.fromkeys(fmt)]):
         typer.echo(f"wrote {shown(project, path)}")
+
+
+def _ipn_command(
+    ctx: typer.Context,
+    sync: Annotated[
+        bool, typer.Option("--sync", help="Number the new parts and retire the ones that are gone.")
+    ] = False,
+) -> None:
+    """Show the project's IPN ledger (sequential part numbers for its own parts), or update it.
+
+    Needs ``ipn_ledger`` in the project; without it IPNs come from the parts' names.
+    """
+    project: Project = ctx.obj
+    path = project.ledger_path()
+    if path is None:
+        raise typer.BadParameter("this project keeps no IPN ledger: set ipn_ledger on its Project")
+    ledger = project.ledger()
+    assert ledger is not None
+    if sync:
+        new = ledger.synced(project.parts().values())
+        added = sorted(set(new.parts) - set(ledger.parts))
+        gone = sorted(set(new.retired) - set(ledger.retired))
+        new.write(path)
+        typer.echo(f"wrote {shown(project, path)}: {len(added)} added, {len(gone)} retired")
+        for name in added:
+            typer.echo(f"  + {new.parts[name]}  {name}")
+        for name in gone:
+            typer.echo(f"  - {new.retired[name]}  {name}")
+        return
+    problems = ledger.problems(project.parts().values())
+    typer.echo(ledger.text(), nl=False)
+    for problem in problems:
+        typer.secho(problem, fg=typer.colors.RED, err=True)
+    if problems:
+        raise typer.Exit(1)
 
 
 def _studio_command(
@@ -509,6 +544,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("plates", _plates_command),
     ("cutlist", _cutlist_command),
     ("bom", _bom_command),
+    ("ipn", _ipn_command),
     ("studio", _studio_command),
     ("freecad", _freecad_command),
     ("drilling", _drilling_command),

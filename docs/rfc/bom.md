@@ -1,6 +1,6 @@
 # RFC: a BOM that other tools can use (names, descriptions, IPNs)
 
-Status: **reviewed 2026-12-06 (decisions in §7); implemented except the ledger (§6 step 4), which is the nice-to-have fallback.** The decision is cadder's C13 ([`../decisions.md`](../decisions.md)).
+Status: **reviewed 2026-12-06 (decisions in §7); implemented, the ledger (§6 step 4, `cadder.ledger`) included.** The decision is cadder's C13 ([`../decisions.md`](../decisions.md)).
 
 ## 1. Problem
 

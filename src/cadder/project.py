@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from cadder.assembly import Assembly, AssemblyCheck, AssemblyNode, BondedCheck
     from cadder.drilling import DrilledBoard
     from cadder.freecad.model import FreeCadAssembly
+    from cadder.ledger import IpnLedger
     from cadder.part import MaterialPart, Part
 
 
@@ -128,6 +129,9 @@ class Project:
     #: ``("module:PARTS", "module:ASSEMBLIES")`` registries tried, in order, when the design
     #: diff builds a revision from before this project used cadder (dicts of build functions)
     legacy_specs: tuple[tuple[str, str], ...] = ()
+    #: the IPN ledger file (:mod:`cadder.ledger`), relative to ``root``: sequential part numbers
+    #: (``CUST-PRN-0007``) for the project's own parts; ``None``: their IPNs come from their names
+    ipn_ledger: str | None = None
     #: output folders by kind, relative to ``root``; a project changes some with
     #: ``outputs={**DEFAULT_OUTPUTS, "drilling": "docs"}``
     outputs: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_OUTPUTS))
@@ -135,6 +139,17 @@ class Project:
     def path(self, output: str) -> Path:
         """Folder of an output kind (a key of :data:`DEFAULT_OUTPUTS`)."""
         return self.root / self.outputs[output]
+
+    def ledger_path(self) -> Path | None:
+        """The IPN ledger file, if the project keeps one."""
+        return None if self.ipn_ledger is None else self.root / self.ipn_ledger
+
+    def ledger(self) -> IpnLedger | None:
+        """The IPN ledger as it is in its file (``None``: the project keeps none)."""
+        from cadder.ledger import IpnLedger
+
+        path = self.ledger_path()
+        return None if path is None else IpnLedger.load(path)
 
     def top_assembly(self) -> Assembly:
         """The project's top-level assembly (:attr:`root_assembly`)."""
@@ -160,7 +175,13 @@ class Project:
         from cadder.checks import run_design_checks
 
         rules = list(self.design_checks()) if self.design_checks is not None else []
-        run_design_checks([*rules, *((False, problem) for problem in self.assembly_problems())])
+        problems = [*self.assembly_problems(), *self.ledger_problems()]
+        run_design_checks([*rules, *((False, problem) for problem in problems)])
+
+    def ledger_problems(self) -> list[str]:
+        """What is wrong with the IPN ledger: a registered part of the project without a number."""
+        ledger = self.ledger()
+        return [] if ledger is None else ledger.problems(self.parts().values())
 
     def assembly_problems(self) -> list[str]:
         """What the assemblies' checks find at their default parameters: handles of check

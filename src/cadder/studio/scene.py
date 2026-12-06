@@ -25,6 +25,7 @@ from cadder.handles import Handle, compose
 from cadder.part import MaterialPart, Part, PrintedPart, part_fields, plain
 
 if TYPE_CHECKING:
+    from cadder.ledger import IpnLedger
     from cadder.project import Project
     from cadder.types import Matrix
 
@@ -94,7 +95,9 @@ def _kind(part: Part) -> str:
     return part.kind.value
 
 
-def assembly_scene(assembly: Assembly, values: Mapping[str, float], ids: PartIds) -> dict[str, object]:
+def assembly_scene(
+    assembly: Assembly, values: Mapping[str, float], ids: PartIds, ledger: IpnLedger | None = None
+) -> dict[str, object]:
     """The assembly built with ``values``: its tree (every node placed in the assembly's frame),
     connections with where their handles are, bill of materials and problems."""
     model = assembly.model(**values)
@@ -114,7 +117,7 @@ def assembly_scene(assembly: Assembly, values: Mapping[str, float], ids: PartIds
         "parameters": [plain(p) | {"value": model.values[p.name]} for p in assembly.parameters],  # type: ignore[operator]
         "root": root,
         "connections": connections,
-        "boms": {node.path: bom(model, node.path).to_dict(ids.id) for node in model.assembly_tree().walk()},
+        "boms": {node.path: bom(model, node.path, ledger).to_dict(ids.id) for node in model.assembly_tree().walk()},
         "problems": model.problems(),
         "parts": {ids.id(p.part): _part_label(p.part) for p in model.walk()},
     }

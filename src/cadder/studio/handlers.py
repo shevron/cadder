@@ -36,7 +36,7 @@ class Handlers:
 
     def _assembly(self, name: str, values: Mapping[str, float]) -> dict[str, object]:
         assembly, known = self._find_assembly(name, values)
-        return scene.assembly_scene(assembly, known, self.ids)
+        return scene.assembly_scene(assembly, known, self.ids, self.project.ledger())
 
     def _plates(self, name: str, values: Mapping[str, float], printer: Printer) -> dict[str, object]:
         return layout.layout_dict(self._layout(name, values, printer), self.ids.id)
@@ -47,7 +47,7 @@ class Handlers:
     def _bom_csv(self, name: str, values: Mapping[str, float], path: str) -> str:
         assembly, known = self._find_assembly(name, values)
         try:
-            return bom_csv(bom(assembly.model(**known), path))
+            return bom_csv(bom(assembly.model(**known), path, self.project.ledger()))
         except KeyError as error:
             raise NotFoundError(str(error)) from None
 

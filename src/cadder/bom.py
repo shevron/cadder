@@ -17,10 +17,11 @@ one (:class:`BomError`).
 import csv
 import io
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from cadder.assembly.model import AssemblyModel
+from cadder.ledger import IpnLedger, LedgerError, managed
 from cadder.naming import BomInfo
 from cadder.part import MaterialPart, Part
 
@@ -91,13 +92,14 @@ class Bom:
         }
 
 
-def bom(model: AssemblyModel, path: str = "") -> Bom:
-    """The bill of materials of ``model``, or of its sub-assembly at ``path``."""
+def bom(model: AssemblyModel, path: str = "", ledger: IpnLedger | None = None) -> Bom:
+    """The bill of materials of ``model``, or of its sub-assembly at ``path``. With a ``ledger``
+    (:mod:`cadder.ledger`) the project's own parts have its numbers, not their names'."""
     sub = model.submodel(path)
-    return Bom(path.rpartition("/")[2] or sub.assembly.name, path, tuple(_lines(sub.bom())))
+    return Bom(path.rpartition("/")[2] or sub.assembly.name, path, tuple(_lines(sub.bom(), ledger)))
 
 
-def _lines(parts: Sequence[tuple[Part, int]]) -> list[BomLine]:
+def _lines(parts: Sequence[tuple[Part, int]], ledger: IpnLedger | None = None) -> list[BomLine]:
     """One line per IPN, in IPN order. Parts with one IPN and one name are the same purchase (a
     belt cut to 768.8 and one cut to 768.4 mm are both "L769"); with different names they are
     a clash, and so is one name under two IPNs: both are errors."""
@@ -105,6 +107,11 @@ def _lines(parts: Sequence[tuple[Part, int]]) -> list[BomLine]:
     names: dict[str, str] = {}
     for part, count in parts:
         info = part.bom_entry()
+        if ledger is not None and managed(part):
+            try:
+                info = replace(info, ipn=ledger.ipn(part))
+            except LedgerError as error:
+                raise BomError(str(error)) from None
         if info.ipn in found:
             first, known, total = found[info.ipn]
             if (known.name, known.description) != (info.name, info.description):
