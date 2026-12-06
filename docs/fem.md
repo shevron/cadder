@@ -225,7 +225,8 @@ after editing them, Reload.
 - **Thresholds.** Status: PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. A second
   mesh is solved when a criterion is between 0.6 and 1.6. The report flags a possible
   sharp-corner singularity when the peak stress changes by more than 25 % between meshes.
-  Sanity checks: reactions balance the loads within 1 %, compliance (external work) agrees
+  Sanity checks: reactions balance the loads within 1 % (a body load included, as the
+  nodal forces CalculiX applies for it), compliance (external work) agrees
   between the two meshes within 5 %, mesh volume within 2 % of the STL.
 - **Verdict** of a part: the worst criterion; **INCONCLUSIVE** if a sanity check failed.
 - **Which load case matters.** Every case is judged; the one with the highest utilization governs

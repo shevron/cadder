@@ -4,6 +4,7 @@ import _thread
 import dataclasses
 import json
 import math
+import re
 import threading
 import time
 from pathlib import Path
@@ -40,6 +41,7 @@ from cadder.fem.runner import FemResult, RunOptions, analyze, ccx_limit, criteri
 from cadder.fem.solve import map_contact, proportional, update_contact
 from cadder.fem.stl import clean_stl
 from cadder.part import (
+    Acceleration,
     DisplacementLimit,
     FemSpec,
     Force,
@@ -411,6 +413,12 @@ def test_net_force_ignores_loads_on_constrained_directions():
     forces = {1: (3.0, 4.0, 5.0), 2: (1.0, 1.0, 1.0)}
     supports = [Supports(frozenset({1}), (True, False, False))]
     assert net_force(forces, supports) == (1.0, 5.0, 6.0)
+
+
+def test_net_force_counts_loads_on_an_elastic_supports_springs():
+    forces = {1: (3.0, 4.0, 5.0), 2: (1.0, 1.0, 1.0)}
+    springs = [Supports(frozenset({1}), (True, False, True), stiffness=2.0)]
+    assert net_force(forces, springs) == (4.0, 5.0, 6.0)
 
 
 def test_covered_area_is_the_region_not_the_triangles():
@@ -1026,3 +1034,44 @@ def test_an_interrupt_stops_the_load_cases_solving_in_parallel(tmp_path, monkeyp
     with pytest.raises(KeyboardInterrupt):
         analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lambda _: None, stl)
     assert time.monotonic() - began < 30
+
+
+G_MM_S2 = 9810.0
+
+
+def weighted_beam_part(seat: str) -> PrintedPart:
+    """The cantilever under its own weight, alone and with its tip load; held by its wall
+    (``"wall"``) or resting on an elastic seat that carries it (``"elastic"``)."""
+    beam = beam_part((0, 0, 1)) if seat == "wall" else resting_beam_part(-LOAD_N)
+    assert beam.fem is not None
+    weight = Acceleration((0, 0, G_MM_S2))  # the frame accelerates up: the part weighs down
+    tip = beam_part((0, 0, 1)).fem.load_cases[0]  # type: ignore[union-attr]
+    cases = (LoadCase("weight", "", (weight,), "test"), LoadCase("both", "", (*tip.loads, weight), "test"))
+    supports = beam.fem.supports
+    if seat == "elastic":
+        wall, base = supports
+        supports = (
+            dataclasses.replace(wall, constrain=(True, True, False)),
+            dataclasses.replace(base, stiffness_n_mm3=0.01),
+        )
+    return dataclasses.replace(
+        beam, fem=dataclasses.replace(beam.fem, load_cases=cases, supports=supports, displacement_limits=())
+    )
+
+
+@needs_solvers
+@pytest.mark.parametrize("seat", ["wall", "elastic"])
+def test_a_body_load_is_part_of_the_equilibrium_check(tmp_path, seat):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = weighted_beam_part(seat)
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    result = analyze(part, tmp_path / "out", options, lambda _: None, stl)
+    weight_n = part.material.density_g_cm3 * 1e-9 * L * W * H * G_MM_S2
+    for case in ("weight", "both"):
+        check = next(c for c in result.checks if c.name == f"equilibrium/{case}")
+        assert check.ok, check.detail
+        assert float(re.search(r"unbalance ([\d.]+)%", check.detail)[1]) < 0.1, check.detail  # type: ignore[index]
+        body = re.search(r"body load \(([^)]*)\)", check.detail)
+        assert body is not None, check.detail
+        assert float(body[1].split(",")[2]) == pytest.approx(-weight_n, rel=0.01)
