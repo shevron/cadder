@@ -134,7 +134,7 @@ measured.
 
 ```
 cadder fem NAME... [--viz] [--refine auto|always|never] [--size MM] [--uniform]
-                   [--no-record] [--out DIR]
+                   [--ccx-timeout CPU_S] [--no-record] [--out DIR]
 ```
 
 It needs cadder's `fem` extra (the gmsh and VTK Python packages, and py-rattler) and CalculiX:
@@ -153,6 +153,17 @@ finer mesh is solved only when some criterion is between **0.6 and 1.6** of its 
 are solved once, in parallel. With a push-only support, only a positive multiple is scaled, and
 not when the support has play: a larger load closes more of the gap. A small part takes about 10 s, a large bracket about 30-40 s with
 pictures.
+
+**Time limits.** Each CalculiX run (one load case, one contact pass) has a limit in **CPU
+seconds**, counted over all its threads, so another check running beside it slows it without
+using up its limit. On the coarse mesh the limit comes from the mesh size (at least 900 CPU s); on
+the fine mesh, from how long the coarse mesh's slowest run took, scaled by the number of tets to
+the power 1.5, five times over. A run that hangs without working is stopped after twice its limit
+in wall time. `--ccx-timeout CPU_S` sets the limit of every run (`0`: no limit). When a run is
+stopped, the load cases solved beside it are stopped too. If that happens on the fine mesh, the
+report keeps the coarse mesh's criteria, marked "coarse mesh", with the verdict INCONCLUSIVE and a
+failed check *fine mesh solved* that names the input file, the contact pass and the time it ran;
+the verdict is recorded.
 
 **Several parts: one process per part, in parallel.** `cadder fem A B C` checks the parts one
 after another. With several cores free, run one `cadder fem NAME` per part at the same time

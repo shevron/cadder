@@ -276,6 +276,14 @@ def _fem_command(
     uniform: Annotated[bool, typer.Option(help="Same element size everywhere.")] = False,
     solver: Annotated[str, typer.Option(help="CalculiX solver (default: SPOOLES).")] = "",
     viz: Annotated[bool, typer.Option(help="Also write pictures and .vtu files.")] = False,
+    ccx_timeout: Annotated[
+        float | None,
+        typer.Option(
+            min=0,
+            help="CPU seconds (all threads) one CalculiX run may take; 0: no limit. Default: from the mesh "
+            "size, and on the fine mesh from how long the coarse mesh's runs took.",
+        ),
+    ] = None,
     no_record: Annotated[
         bool,
         typer.Option(
@@ -292,7 +300,9 @@ def _fem_command(
     official = project.path("fem")
     folder = out or official
     reference = official if folder.resolve() != official.resolve() else None
-    options = RunOptions(size, refine.value, not uniform, solver, viz, project.spec, reference)
+    options = RunOptions(
+        size, refine.value, not uniform, solver, viz, project.spec, reference, ccx_timeout=ccx_timeout
+    )
     if not run_fem(project, names, folder, options, record=not no_record):
         raise typer.Exit(1)
 

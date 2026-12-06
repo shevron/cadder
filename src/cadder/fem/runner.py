@@ -1,5 +1,6 @@
 """Run the FEM check of a part: mesh, solve every load case, judge, and write the results."""
 
+import dataclasses
 import datetime
 import json
 import math
@@ -24,7 +25,10 @@ from cadder.fem.ccx import (
     Results,
     SolverMaterial,
     SolverMissingError,
+    SolverTimeoutError,
     Tensor,
+    scaled_limit,
+    size_limit,
 )
 from cadder.fem.evaluate import (
     Status,
@@ -281,8 +285,10 @@ def _mesh_and_solve(
     options: RunOptions,
     log: Callable[[str], None],
     seed: Solved | None = None,
+    reference: Solved | None = None,
 ) -> Solved:
-    """Mesh every piece and solve (push-only contact starting from ``seed``'s, if given); if
+    """Mesh every piece and solve (push-only contact starting from ``seed``'s, if given), each
+    CalculiX run within the time ``reference``'s runs predict (see :func:`ccx_limit`); if
     CalculiX fails on the mesh, mesh again with the next gmsh setting."""
     first = 0
     while first < len(STRATEGIES):
@@ -296,7 +302,9 @@ def _mesh_and_solve(
             if subject.single
             else " (" + ", ".join(f"{p.name} {len(v.tets)}" for p, v in zip(subject.pieces, views, strict=True)) + ")"
         )
-        log(f"  {tag} mesh: {len(mesh.tets)} tets{sizes}")
+        limit_s = ccx_limit(options, len(mesh.tets), reference)
+        each = "no limit" if limit_s is None else f"at most {limit_s:.0f} CPU s"
+        log(f"  {tag} mesh: {len(mesh.tets)} tets{sizes}; CalculiX runs {each} each")
         bodies = [
             Body(piece.name, _solver_material(piece.part), piece.axis, elements)
             for piece, elements in zip(subject.pieces, ranges, strict=True)
@@ -313,8 +321,9 @@ def _mesh_and_solve(
                 options.solver,
                 _bond_ties(subject, mesh, views, ranges, bonded),
                 seed,
+                limit_s,
             )
-        except SolverMissingError:
+        except SolverMissingError, SolverTimeoutError:
             raise  # no mesh helps
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
@@ -327,6 +336,17 @@ def _mesh_and_solve(
         solved.bonded = {f"bond {b.first}-{b.second}": (one, other) for b, one, other in bonded}
         return solved
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
+
+
+def ccx_limit(options: RunOptions, tets: int, reference: Solved | None = None) -> float | None:
+    """CPU seconds one CalculiX run on ``tets`` tetrahedra may take (``None``: no limit): the
+    ``ccx_timeout`` asked for, else what the slowest run on ``reference`` (a coarser mesh of the
+    same subject, solved on this machine) predicts, else a limit from the mesh size alone."""
+    if options.ccx_timeout is not None:
+        return options.ccx_timeout or None
+    if reference is None or not reference.slowest_cpu_s:
+        return size_limit(tets)
+    return scaled_limit(reference.slowest_cpu_s, len(reference.mesh.tets), tets)
 
 
 def _strengths(part: MaterialPart, sustained: bool) -> Strengths:
@@ -450,6 +470,9 @@ class RunOptions:
     reference: Path | None = None
     #: the fine mesh's contact search starts from the coarse mesh's (``False``: from scratch, to compare)
     seed_contact: bool = True
+    #: CPU seconds one CalculiX run may take (0: no limit; ``None``: from the mesh size, and on the
+    #: fine mesh from how long the coarse mesh's runs took)
+    ccx_timeout: float | None = None
 
 
 def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: RunOptions) -> SizeField:
@@ -802,11 +825,16 @@ def analyze(
         log(f"  a criterion is within {REFINE_BAND} of its limit: refining the mesh")
         finer = [sizes.scaled(1 / REFINEMENT) for sizes in size_fields]
         seed = first if options.seed_contact else None
-        final = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed)
-        tag = "fine"
-        criteria = _judge(subject, final, first)
-        result.checks += _convergence(spec, first, final)
-        result.notes.append(f"two meshes ({len(first.mesh.tets)} and {len(final.mesh.tets)} tets)")
+        try:
+            final = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed, first)
+        except SolverTimeoutError as exc:
+            log(f"    {exc}: keeping the coarse mesh's results")
+            criteria = _coarse_only(result, first, criteria, exc)
+        else:
+            tag = "fine"
+            criteria = _judge(subject, final, first)
+            result.checks += _convergence(spec, first, final)
+            result.notes.append(f"two meshes ({len(first.mesh.tets)} and {len(final.mesh.tets)} tets)")
     else:
         result.notes.append(
             f"single mesh ({len(first.mesh.tets)} tets): no criterion within {REFINE_BAND} of its "
@@ -830,7 +858,7 @@ def analyze(
         if subject.single
         else {piece.name: sizes for piece, sizes in zip(subject.pieces, near_far, strict=True)},
         "tets": len(final.mesh.tets),
-        "solves": first.solves + (final.solves if refine else 0),
+        "solves": first.solves + (final.solves if final is not first else 0),
         "stl_triangles": sum(c.triangles for c in cleans),
         "stl_triangles_dropped": sum(c.dropped for c in cleans),
     }
@@ -878,6 +906,20 @@ def analyze(
     (work / "result.json").write_text(json.dumps(result.to_dict(), indent=2))
     (work / "part.json").write_text(json.dumps(target.to_dict(), indent=2))
     return result
+
+
+def _coarse_only(
+    result: FemResult, coarse: Solved, criteria: list[Criterion], timeout: SolverTimeoutError
+) -> list[Criterion]:
+    """The coarse mesh's ``criteria``, marked as such, when the fine mesh's solve ran out of
+    time: the check is inconclusive (a criterion is too close to its limit for the coarse mesh to
+    decide it), and says how far the fine solve got."""
+    result.checks.append(Check("fine mesh solved", False, str(timeout)))
+    result.notes.append(
+        f"coarse mesh only ({len(coarse.mesh.tets)} tets): the fine mesh's solve was stopped at its time "
+        "limit, so the criteria are the coarse mesh's and can't decide a verdict this close to a limit"
+    )
+    return [dataclasses.replace(c, detail=f"{c.detail}; coarse mesh" if c.detail else "coarse mesh") for c in criteria]
 
 
 def _displacement_row(name: str, case: str, value: float, limit: float, node: int, mesh: Mesh) -> Criterion:
