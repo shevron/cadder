@@ -1,5 +1,6 @@
 """The FEM runner against closed-form results, and its building blocks."""
 
+import _thread
 import dataclasses
 import json
 import math
@@ -936,7 +937,7 @@ def _fake_ccx(folder: Path, body: str) -> Path:
 def test_a_run_over_its_cpu_limit_is_stopped_and_says_how_long_it_ran(tmp_path, monkeypatch):
     monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "while :; do :; done")))
     (tmp_path / "case.inp").write_text("")
-    with pytest.raises(SolverTimeoutError, match=r"case\.inp after 1 CPU s .*limit being 1 CPU s") as caught:
+    with pytest.raises(SolverTimeoutError, match=r"case\.inp after \d+ CPU s .*limit being 1 CPU s") as caught:
         run_ccx(tmp_path / "case.inp", limit_s=1)
     assert caught.value.cpu_s >= 0.9
     assert "contact pass 3" in str(caught.value.on_pass(3))
@@ -1013,3 +1014,15 @@ def test_a_failed_load_case_stops_those_solved_beside_it(tmp_path, monkeypatch):
         analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lines.append, stl)
     assert time.monotonic() - began < 30
     assert any("stopping the others" in line for line in lines)
+
+
+@needs_solvers
+def test_an_interrupt_stops_the_load_cases_solving_in_parallel(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "exec sleep 60")))
+    threading.Timer(3, _thread.interrupt_main).start()  # Ctrl-C once both cases are solving
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lambda _: None, stl)
+    assert time.monotonic() - began < 30

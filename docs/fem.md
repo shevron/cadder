@@ -158,11 +158,15 @@ pictures.
 
 **Time limits.** Each CalculiX run (one load case, one contact pass) has a limit in **CPU
 seconds**, counted over all its threads, so another check running beside it slows it without
-using up its limit. On the coarse mesh the limit comes from the mesh size (at least 900 CPU s); on
-the fine mesh, from how long the coarse mesh's slowest run took, scaled by the number of tets to
-the power 1.5, five times over. A run that hangs without working is stopped after twice its limit
-in wall time. `--ccx-timeout CPU_S` sets the limit of every run (`0`: no limit). When a run is
-stopped, the load cases solved beside it are stopped too. If that happens on the fine mesh, the
+using up its limit (macOS and Linux: it is the process's CPU limit, `ulimit -t`). Each mesh takes
+its limit from the one solved before it: how long that mesh's slowest run took, scaled by the
+number of tets to the power 1.5, five times over (the fine mesh from the coarse one, the coarse
+mesh from the rough one when push-only contact is found on a rough mesh first). The first mesh
+solved has a limit from its size alone (at least 900 CPU s, 1 CPU s per thousand tets to the power
+1.5). Every run logs its wall and CPU seconds. A run that hangs without working is stopped after
+twice its limit in wall time. `--ccx-timeout CPU_S` sets the limit of every run (`0`: no limit).
+When a run is stopped, or the check is interrupted (Ctrl-C), the load cases solved beside it are
+stopped too. If that happens on the fine mesh, the
 report keeps the coarse mesh's criteria, marked "coarse mesh", with the verdict INCONCLUSIVE and a
 failed check *fine mesh solved* that names the input file, the contact pass and the time it ran;
 the verdict is recorded.

@@ -38,6 +38,8 @@ MAX_CONTACT_SOLVES = 40
 #: A push-only face is released when it pulls more than this share of the largest face force, and
 #: taken back when it moves into its base by more than this share of the largest movement.
 PULL_TOL, PRESS_TOL = 1e-3, 1e-3
+#: Longest wait (s) on the load cases solving in parallel before an interrupt (Ctrl-C) is seen.
+WAIT_SLICE_S = 0.5
 
 Forces = dict[int, Vec3]
 
@@ -244,16 +246,16 @@ def _solve_case(
         except SolverTimeoutError as exc:
             raise exc.on_pass(solves) from exc
         slowest = max(slowest, results.cpu_s)
+        took = f"{time.monotonic() - began:.0f} s, {results.cpu_s:.0f} CPU s"
         if settle_on is not None:
             return results, active, solves, slowest
         updated = update_contact(mesh, supports, active, results)
         changed = sum(len(a.nodes ^ u.nodes) for a, u in zip(active, updated, strict=True))
         if any(s.pushes is not None for s in supports):
             touching = sum(len(u.nodes) for s, u in zip(supports, updated, strict=True) if s.pushes is not None)
-            log(
-                f"    {name} pass {solves}: {changed} push-only nodes changed, {touching} in contact"
-                f" ({time.monotonic() - began:.0f} s)"
-            )
+            log(f"    {name} pass {solves}: {changed} push-only nodes changed, {touching} in contact ({took})")
+        else:
+            log(f"    {name}: solved ({took})")
         if updated == active:
             return results, active, solves, slowest
         seen.append(active)
@@ -362,7 +364,11 @@ def solve_cases(
     stop = threading.Event()
     with ThreadPoolExecutor(max_workers=len(bases)) as pool:
         futures = [pool.submit(run, case, start=starts[case], stop=stop) for case in bases]
-        failure = _first_failure(futures)
+        try:
+            failure = _first_failure(futures)
+        except BaseException:  # interrupted (Ctrl-C): stop the solves instead of waiting for them
+            stop.set()
+            raise
         if failure is not None:
             if len(bases) > 1:
                 log(f"    a load case failed ({str(failure)[:70]}); stopping the others")
@@ -398,9 +404,13 @@ def solve_cases(
 
 
 def _first_failure[T](futures: Sequence[Future[T]]) -> BaseException | None:
-    """The exception of the first of ``futures`` to fail, as soon as one does; ``None`` if all succeed."""
-    done, _ = wait(futures, return_when=FIRST_EXCEPTION)
-    return next((f.exception() for f in futures if f in done and f.exception() is not None), None)
+    """The exception of the first of ``futures`` to fail, as soon as one does; ``None`` if all succeed.
+    Waits in short slices: a blocked wait would hold off Ctrl-C until a solve ended."""
+    while True:
+        done, pending = wait(futures, timeout=WAIT_SLICE_S, return_when=FIRST_EXCEPTION)
+        failure = next((f.exception() for f in futures if f in done and f.exception() is not None), None)
+        if failure is not None or not pending:
+            return failure
 
 
 def _seed(
