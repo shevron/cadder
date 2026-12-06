@@ -287,7 +287,7 @@ BondedCheck(
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin
   surfaces can give mesh-dependent local stresses. Read the pictures, not only the numbers.
-- **Known issue: tangent fillets don't mesh.** gmsh rebuilds the part's faces from the STL
+- **Known issue: tangent fillets don't mesh** ([#1](https://github.com/shevron/cadder/issues/1)). gmsh rebuilds the part's faces from the STL
   (`ClassifySurfaces` at 40°, no reparametrization) and remeshes them. A fillet tangent to both
   faces of an inside corner meets them at less than 40°, so the corner's faces and the cove can
   merge into one patch, and with the thin triangles CSG booleans leave behind, its 2D mesh fails
