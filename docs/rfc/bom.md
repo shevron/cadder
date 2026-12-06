@@ -42,16 +42,17 @@ adding a parallel concept. Per class, three methods (all on `Part`, with default
 class SocketHeadScrew(Hardware):
     size: float
     length: float
-    grade: str = ""                         # "A2", "12.9", ... ("" = unspecified, left out)
+    grade: str = ""  # "A2", "12.9", ... ("" = unspecified, left out)
 
-    def bom_name(self) -> str:              # replaces designation()
+    def bom_name(self) -> str:  # replaces designation()
         return join("ISO 4762 SHCS", f"M{num(self.size)}x{num(self.length)}", self.grade)
 
     def bom_description(self) -> str:
-        return join("ISO 4762 socket-head cap screw", f"M{num(self.size)}x{num(self.length)} mm",
-                    GRADES.get(self.grade))                 # "A2 stainless steel"
+        return join(
+            "ISO 4762 socket-head cap screw", f"M{num(self.size)}x{num(self.length)} mm", GRADES.get(self.grade)
+        )  # "A2 stainless steel"
 
-    def ipn_parts(self) -> tuple[str, ...]: # joined by "-" after the prefix, see §4
+    def ipn_parts(self) -> tuple[str, ...]:  # joined by "-" after the prefix, see §4
         return ("FAST", "SHCS", "ISO4762", f"M{num(self.size)}x{num(self.length)}", self.grade)
 ```
 
@@ -69,9 +70,16 @@ class SocketHeadScrew(Hardware):
 
 ```python
 HORN_PIN = PurchasedPart(
-    name="horn_pin", description="...",
-    bom=BomInfo(name="ISO 4762 SHCS M2x8 A2", description="M2 screw through the servo horn",
-                ipn="COTS-FAST-SHCS-ISO4762-M2x8-A2", manufacturer="", mpn="", supplier_url=""),
+    name="horn_pin",
+    description="...",
+    bom=BomInfo(
+        name="ISO 4762 SHCS M2x8 A2",
+        description="M2 screw through the servo horn",
+        ipn="COTS-FAST-SHCS-ISO4762-M2x8-A2",
+        manufacturer="",
+        mpn="",
+        supplier_url="",
+    ),
 )
 ```
 
