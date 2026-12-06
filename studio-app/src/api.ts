@@ -23,10 +23,39 @@ export interface PartLabel {
   fields: Record<string, unknown>;
 }
 
+/** A bill of materials (cadder.bom.Bom.to_dict): the assembly's parts with sub-assemblies included. */
+export interface BomData {
+  assembly: string;
+  path: string;
+  columns: string[];
+  lines: {
+    id: string; // the part's id
+    count: number;
+    part: string;
+    kind: PartKind;
+    class: string;
+    material: string;
+    details: string;
+    description: string;
+  }[];
+  total: number;
+}
+
+/** An assembly and its sub-assemblies (cadder.assembly.AssemblyNode). */
+export interface AssemblyTreeData {
+  name: string;
+  path: string;
+  assembly: string;
+  description: string;
+  children: AssemblyTreeData[];
+}
+
 export interface ProjectData {
   name: string;
   parts: (PartLabel & { id: string })[];
   assemblies: { name: string; description: string; parameters: ParameterData[] }[];
+  root_assembly: string | null; // the assembly that is the whole project
+  assembly_tree: AssemblyTreeData | null; // its sub-assemblies, as a tree
   settings: { bed_mm: [number, number]; height_mm: number | null };
 }
 
@@ -68,7 +97,7 @@ export interface SceneData {
   parameters: ParameterData[];
   root: NodeData;
   connections: ConnectionData[];
-  bom: { part: string; name: string; kind: string; count: number }[];
+  boms: Record<string, BomData>; // by node path ("": the assembly's own)
   problems: string[];
   parts: Record<string, PartLabel>;
 }
@@ -237,6 +266,12 @@ export function platesUrl(query: PlatesQuery, file: "plates" | "plates.zip"): st
   });
   if (query.height !== null) search.set("height", String(query.height));
   return `api/assembly/${encodeURIComponent(query.name)}/${file}?${search}`;
+}
+
+/** Where to download the bill of materials of an assembly (or of its sub-assembly at `path`) as CSV. */
+export function bomCsvUrl(name: string, values: Record<string, number>, path: string): string {
+  const search = new URLSearchParams({ values: JSON.stringify(values), path });
+  return `api/assembly/${encodeURIComponent(name)}/bom.csv?${search}`;
 }
 
 /** A part's mesh: vertices, triangles, a color palette (r < 0: uncolored) and each triangle's color. */

@@ -122,6 +122,7 @@ PROJECT = Project(
     root=HERE.parents[1],
     parts="demo.project:PARTS",
     assemblies="demo.project:ASSEMBLIES",
+    root_assembly="slide",
     freecad_assemblies=lambda: {SLIDE.name: SLIDE},
     drilled_boards=lambda: {"plate": PLATE_HOLES},
     design_checks=_checks,

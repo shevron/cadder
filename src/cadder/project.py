@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Self, overload
 if TYPE_CHECKING:
     import typer
 
-    from cadder.assembly import Assembly, AssemblyCheck
+    from cadder.assembly import Assembly, AssemblyCheck, AssemblyNode
     from cadder.drilling import DrilledBoard
     from cadder.freecad.model import FreeCadAssembly
     from cadder.part import MaterialPart, Part
@@ -72,6 +72,7 @@ DEFAULT_OUTPUTS: Mapping[str, str] = {
     "stl": "stl",
     "plates": "plates",
     "cutlist": "cutlist",
+    "bom": "bom",
     "renders": "renders",
     "fem": "fem/results",
     "freecad": "freecad",
@@ -95,6 +96,9 @@ class Project:
     #: the registries: name -> object (a function, or a ``"module:ATTRIBUTE"`` string)
     parts: _Registry[Part] = _Registry()
     assemblies: _Registry[Assembly] = _Registry(dict)
+    #: the registered assembly that is the whole project: it holds the others as sub-assemblies,
+    #: so its tree is the project's (``bom`` lists it; the studio shows it as a tree)
+    root_assembly: str | None = None
     assembly_checks: _Registry[AssemblyCheck] = _Registry(dict)
     #: FreeCAD assemblies with rigid bodies and joints (the ``freecad`` command)
     freecad_assemblies: _Registry[FreeCadAssembly] = _Registry(dict)
@@ -129,6 +133,19 @@ class Project:
     def path(self, output: str) -> Path:
         """Folder of an output kind (a key of :data:`DEFAULT_OUTPUTS`)."""
         return self.root / self.outputs[output]
+
+    def top_assembly(self) -> Assembly:
+        """The project's top-level assembly (:attr:`root_assembly`)."""
+        if self.root_assembly is None:
+            raise LookupError(f"project {self.name} has no root_assembly: name the assembly that is the whole project")
+        found = self.assemblies().get(self.root_assembly)
+        if found is None:
+            raise LookupError(f"root_assembly {self.root_assembly!r} is not a registered assembly")
+        return found
+
+    def assembly_tree(self) -> AssemblyNode:
+        """The root assembly and its sub-assemblies as a tree (at default parameters)."""
+        return self.top_assembly().tree()
 
     @property
     def verdicts(self) -> Path:

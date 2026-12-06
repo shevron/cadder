@@ -135,8 +135,10 @@ class CadderStudio extends LitElement {
     const item = (event as CustomEvent<{ selection: HTMLElement[] }>).detail.selection[0];
     if (!item) return;
     const store = this.store;
-    const { assembly, path, part } = item.dataset;
-    if (assembly !== undefined) {
+    const { assembly, subpath, path, part } = item.dataset;
+    if (assembly !== undefined && subpath !== undefined) {
+      store.show({ type: "assembly", name: assembly }, {}, subpath);
+    } else if (assembly !== undefined) {
       if (store.view.type === "assembly" && store.view.name === assembly) store.select("");
       else store.show({ type: "assembly", name: assembly });
     } else if (path !== undefined) store.select(path);

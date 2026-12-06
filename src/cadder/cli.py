@@ -16,6 +16,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder diff [A [B]]          # parts changed between git revisions
     cadder plates ASSEMBLY       # an assembly's printed parts laid out on print beds → plates/
     cadder cutlist ASSEMBLY      # an assembly's cut stock and sheet parts → cutlist/
+    cadder bom [ASSEMBLY]        # bill of materials of the root assembly, sub-assemblies included
     cadder drilling [NAMES]      # drilling templates of the project's boards → drawings/
     cadder all                   # check, stl, drilling, the project's extra outputs, render
     cadder photo COMMAND         # measure parts from photos (docs/photo.md; the photo extra)
@@ -52,6 +53,13 @@ def reports_errors[**P](command: Callable[P, None]) -> Callable[P, None]:
             raise typer.Exit(1) from exc
 
     return run
+
+
+class BomFormat(StrEnum):
+    """The files ``bom`` can write."""
+
+    CSV = "csv"
+    TXT = "txt"
 
 
 class Refine(StrEnum):
@@ -380,6 +388,36 @@ def _cutlist_command(
     typer.echo(cut_list_text(rows), nl=False)
 
 
+def _bom_command(
+    ctx: typer.Context,
+    assembly: Annotated[str | None, typer.Argument(help="The assembly to list; none: the project's root.")] = None,
+    fmt: Annotated[
+        list[BomFormat] | None, typer.Option("--format", help="Write a file (csv, txt; repeat for both), not print.")
+    ] = None,
+    out: OutDir = None,
+) -> None:
+    """List an assembly's parts and how many of each (bill of materials), sub-assemblies included.
+
+    Printed; with --format written to <assembly>.csv or .txt instead.
+    """
+    from cadder.bom import bom, bom_text, write_bom
+
+    project: Project = ctx.obj
+    assemblies = project.assemblies()
+    if assembly is not None and assembly not in assemblies:
+        raise typer.BadParameter(f"no assembly {assembly!r}; there are: {', '.join(sorted(assemblies))}")
+    try:
+        found = assemblies[assembly] if assembly else project.top_assembly()
+    except LookupError as error:
+        raise typer.BadParameter(f"{error}; or name an assembly") from None
+    table = bom(found.model())
+    if not fmt:
+        typer.echo(bom_text(table), nl=False)
+        return
+    for path in write_bom(table, out or project.path("bom"), found.name, [f.value for f in dict.fromkeys(fmt)]):
+        typer.echo(f"wrote {shown(project, path)}")
+
+
 def _studio_command(
     ctx: typer.Context,
     port: Annotated[int, typer.Option(help="Port on 127.0.0.1.")] = 8766,
@@ -465,6 +503,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("diff", _diff_command),
     ("plates", _plates_command),
     ("cutlist", _cutlist_command),
+    ("bom", _bom_command),
     ("studio", _studio_command),
     ("freecad", _freecad_command),
     ("drilling", _drilling_command),

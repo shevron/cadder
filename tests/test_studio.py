@@ -61,7 +61,7 @@ def test_assembly_scene_has_the_tree_and_moves_with_a_parameter(client):
     parts = [node for node in _walk(data["root"]) if node["kind"] == "part"]
     assert all(node["part"] in data["parts"] for node in parts)
     assert data["connections"] and all(len(c["own_frame"]) == 4 for c in data["connections"])
-    assert sum(line["count"] for line in data["bom"]) == len(parts)
+    assert data["boms"][""]["total"] == len(parts)
 
 
 def test_part_info_and_mesh(client):
@@ -215,3 +215,18 @@ def test_source_folders_skips_folders_that_only_older_revisions_have(tmp_path: P
     folders = source_folders(tmp_path, ("src", "vendored/src"))
     assert tmp_path / "src" in folders
     assert tmp_path / "vendored" / "src" not in folders
+
+
+def test_bom_comes_with_the_scene_and_as_csv(client):
+    project = client.get("/api/project").json()
+    assert project["root_assembly"] == "slide"
+    tree = project["assembly_tree"]
+    assert tree["path"] == "" and tree["children"]
+    data = client.get("/api/assembly/slide").json()
+    sub = tree["children"][0]["path"]
+    assert set(data["boms"]) == {"", *(n["path"] for n in _walk(tree) if n["path"])}
+    response = client.get("/api/assembly/slide/bom.csv", params={"path": sub})
+    assert response.headers["content-disposition"] == f'attachment; filename="{sub.rpartition("/")[2]}-bom.csv"'
+    rows = response.text.splitlines()
+    assert rows[0] == ",".join(data["boms"][sub]["columns"]) and len(rows) == len(data["boms"][sub]["lines"]) + 1
+    assert client.get("/api/assembly/slide/bom.csv", params={"path": "nope"}).status_code == 404

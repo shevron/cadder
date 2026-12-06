@@ -78,7 +78,7 @@ export class Store extends EventTarget {
     await this.fromHash();
     void this.pollFem();
     if (this.view.type === "none" && this.project.assemblies.length) {
-      this.show({ type: "assembly", name: this.project.assemblies[0].name });
+      this.show({ type: "assembly", name: this.project.root_assembly ?? this.project.assemblies[0].name });
     }
     window.setInterval(() => void this.poll(), 2000);
   }
@@ -375,7 +375,7 @@ function partScene(info: PartInfo): SceneData {
       part: info.id,
     },
     connections: [],
-    bom: [],
+    boms: {},
     problems: [],
     parts: { [info.id]: info },
   };

@@ -1,5 +1,6 @@
 """Part kinds and the cut list: what each kind is listed in, cut pieces, the ``cutlist`` command."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from pythonscad import cube
 from typer.testing import CliRunner
 
 from cadder.assembly import Assembly, AssemblyBuilder, AssemblyModel
+from cadder.bom import COLUMNS, bom, bom_csv, bom_text
 from cadder.cli import make_app
 from cadder.cutlist import cut_list, cut_list_csv, cut_list_text
 from cadder.hardware import AngleBar
@@ -77,3 +79,51 @@ def test_cutlist_command_writes_csv_and_text(tmp_path: Path):
     assert "Square tube 20×20×2 (S235)" in result.output
     unknown = CliRunner().invoke(make_app(PROJECT), ["cutlist", "nope"])
     assert unknown.exit_code != 0
+
+
+def test_bom_lists_each_part_once_with_its_count_and_leaves_out_reference_geometry():
+    table = bom(PROJECT.assemblies()["stack"].model())
+    names = [line.part.name for line in table.lines]
+    assert {LEG.name, PLATE.name} <= set(names) and FLOOR.name not in names
+    assert names == sorted(names)
+    lines = bom_csv(table).splitlines()
+    assert lines[0] == ",".join(COLUMNS)
+    assert len(lines) == len(table.lines) + 1
+    assert f"{table.total} in all" in bom_text(table)
+    assert table.to_dict(lambda part: part.name)["lines"][0]["id"] == names[0]
+
+
+def test_the_project_has_a_root_assembly_with_a_tree_of_sub_assemblies():
+    tree = PROJECT.assembly_tree()
+    assert tree.assembly is PROJECT.top_assembly() and tree.path == ""
+    assert tree.children and all(child.path == child.name for child in tree.children)
+    assert next(iter(tree.walk())) is tree
+    with pytest.raises(LookupError, match="root_assembly"):
+        replace(PROJECT, root_assembly=None).top_assembly()
+
+
+def test_the_root_bom_counts_the_parts_of_every_sub_assembly():
+    model = PROJECT.top_assembly().model()
+    whole = bom(model)
+    assert whole.total == len([p for p in model.walk() if p.part.kind.listed])
+    sub = model.assembly_tree().children[0]
+    inner = bom(model, sub.path)
+    assert inner.path == sub.path and 0 < inner.total < whole.total
+    with pytest.raises(KeyError):
+        bom(model, "nope")
+
+
+def test_bom_command_prints_and_writes_files_only_when_asked(tmp_path: Path):
+    app = make_app(PROJECT)
+    printed = CliRunner().invoke(app, ["bom", "--out", str(tmp_path)])
+    assert printed.exit_code == 0, printed.output
+    assert "in all" in printed.output and list(tmp_path.iterdir()) == []
+    root = PROJECT.top_assembly().name
+    written = CliRunner().invoke(app, ["bom", "--format", "csv", "--out", str(tmp_path)])
+    assert written.exit_code == 0, written.output
+    assert [p.name for p in tmp_path.iterdir()] == [f"{root}.csv"]
+    both = CliRunner().invoke(
+        app, ["bom", "stack", "--format", "csv", "--format", "txt", "--out", str(tmp_path / "x")]
+    )
+    assert sorted(p.name for p in (tmp_path / "x").iterdir()) == ["stack.csv", "stack.txt"], both.output
+    assert CliRunner().invoke(app, ["bom", "nope"]).exit_code != 0

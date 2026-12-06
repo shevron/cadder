@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from cadder.assembly import Assembly, AssemblyModel, Instance
+from cadder.bom import bom
 from cadder.handles import Handle, compose
-from cadder.part import MaterialPart, Part, PrintedPart, plain
+from cadder.part import MaterialPart, Part, PrintedPart, part_fields, plain
 
 if TYPE_CHECKING:
     from cadder.project import Project
@@ -72,6 +73,8 @@ def project_summary(project: Project, ids: PartIds) -> dict[str, object]:
             }
             for name, assembly in assemblies.items()
         ],
+        "root_assembly": project.root_assembly,
+        "assembly_tree": project.assembly_tree().to_dict() if project.root_assembly else None,
         "settings": {"bed_mm": list(project.print_bed_mm), "height_mm": project.print_height_mm},
     }
 
@@ -82,7 +85,7 @@ def _part_label(part: Part) -> dict[str, object]:
         "class": type(part).__name__,
         "kind": _kind(part),
         "description": part.description,
-        "fields": _fields(part),
+        "fields": part_fields(part),
     }
 
 
@@ -111,10 +114,7 @@ def assembly_scene(assembly: Assembly, values: Mapping[str, float], ids: PartIds
         "parameters": [plain(p) | {"value": model.values[p.name]} for p in assembly.parameters],  # type: ignore[operator]
         "root": root,
         "connections": connections,
-        "bom": [
-            {"part": ids.id(part), "name": part.name, "kind": _kind(part), "count": count}
-            for part, count in model.bom()
-        ],
+        "boms": {node.path: bom(model, node.path).to_dict(ids.id) for node in model.assembly_tree().walk()},
         "problems": model.problems(),
         "parts": {ids.id(p.part): _part_label(p.part) for p in model.walk()},
     }
@@ -187,7 +187,7 @@ def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
         "id": ids.id(part),
         **_part_label(part),
         "data": part.to_dict(),
-        "fields": _fields(part),
+        "fields": part_fields(part),
         "volume_mm3": round(volume, 1),
         "bbox": [[round(float(v), 3) for v in low], [round(float(v), 3) for v in high]],
         "source": _source(part, project.root),
@@ -213,23 +213,6 @@ def _volume(part: Part) -> float:
             b, c = points[i], points[j]
             total += float(np.dot(a, np.cross(b, c)))
     return total / 6
-
-
-def _fields(part: Part) -> dict[str, object]:
-    """The fields a part class adds (a screw's size and length): plain values only."""
-    own = {f.name for f in dataclasses.fields(Part)}
-    found: dict[str, object] = {}
-    for field in dataclasses.fields(part):
-        value = getattr(part, field.name)
-        if field.name in own or callable(value) or isinstance(value, Mapping):
-            continue
-        if isinstance(value, str | int | float | bool) or (
-            isinstance(value, tuple) and all(isinstance(v, int | float | str) for v in value)
-        ):
-            found[field.name] = value
-        elif dataclasses.is_dataclass(value) and hasattr(value, "name"):
-            found[field.name] = value.name
-    return found
 
 
 def _source(part: Part, root: Path) -> dict[str, object] | None:

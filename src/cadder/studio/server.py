@@ -12,6 +12,7 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 | ``GET /api/part/{id}/stl`` | its STL as printed (a download) |
 | ``GET /api/assembly/{name}/plates?values=&bed=220x220&height=200&gap=5`` | its printed parts laid out on beds |
 | ``GET /api/assembly/{name}/plates.zip?...`` | those plates' STLs and ``parts.txt`` (a download) |
+| ``GET /api/assembly/{name}/bom.csv?values=&path=`` | its BOM, or a sub-assembly's at ``path`` (a download) |
 | ``GET /api/status`` | the worker's generation and whether the sources changed since it started |
 | ``POST /api/reload`` | starts a new worker with the current sources |
 | ``GET /api/revisions`` | what the Changes tab can compare: the working tree, HEAD, branches, commits |
@@ -122,6 +123,11 @@ def create_app(
     ) -> Response:
         data = ask("plates_zip", name, _values(values), _printer(bed, height, gap))
         return _download(data, f"{name}-plates.zip", "application/zip")
+
+    @app.get("/api/assembly/{name}/bom.csv")
+    def bom_csv(name: str, values: str = "{}", path: str = "") -> Response:
+        data = ask("bom_csv", name, _values(values), path).encode()
+        return _download(data, f"{path.rpartition('/')[2] or name}-bom.csv", "text/csv; charset=utf-8")
 
     @app.get("/api/part/{part_id}")
     def part(part_id: str) -> Any:

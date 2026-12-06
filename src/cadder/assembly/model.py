@@ -202,6 +202,32 @@ class PlacedPart:
 
 
 @dataclass(frozen=True)
+class AssemblyNode:
+    """An assembly in a tree of assemblies: the root, or a sub-assembly instance of its parent."""
+
+    name: str  #: the instance's name (the root: the assembly's)
+    path: str  #: from the root (``gantry/carriage``; the root's is "")
+    assembly: Assembly
+    children: tuple[AssemblyNode, ...] = ()
+
+    def walk(self) -> Iterator[AssemblyNode]:
+        """This node and every one below it, parents first."""
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+    def to_dict(self) -> dict[str, object]:
+        """The tree as JSON-ready data."""
+        return {
+            "name": self.name,
+            "path": self.path,
+            "assembly": self.assembly.name,
+            "description": self.assembly.description,
+            "children": [child.to_dict() for child in self.children],
+        }
+
+
+@dataclass(frozen=True)
 class AssemblyModel:
     """An assembly built with parameter values: instances placed in its frame, its connections,
     the handles it exposes and what its checks found."""
@@ -234,6 +260,25 @@ class AssemblyModel:
         if found.model is None:
             raise KeyError(f"{head} is a part, it has no instance {rest!r}")
         return found.model.instance(rest)
+
+    def submodel(self, path: str) -> AssemblyModel:
+        """The model of the sub-assembly at ``path`` (``gantry/carriage``); "" is this one."""
+        if not path:
+            return self
+        found = self.instance(path)
+        if found.model is None:
+            raise KeyError(f"{path} is a part, not an assembly")
+        return found.model
+
+    def assembly_tree(self, name: str = "", path: str = "") -> AssemblyNode:
+        """The tree of assemblies from this one: its sub-assemblies, and theirs, as built (a
+        parameter can change which are there)."""
+        children = tuple(
+            instance.model.assembly_tree(instance.name, f"{path}{'/' if path else ''}{instance.name}")
+            for instance in self.instances
+            if instance.model is not None
+        )
+        return AssemblyNode(name or self.assembly.name, path, self.assembly, children)
 
     def source(self, name: str) -> tuple[Component, str]:
         """The component that the exposed handle ``name`` is on, and its name there (through
@@ -333,6 +378,10 @@ class Assembly(Component):
         if unknown:
             raise TypeError(f"assembly {self.name} has no parameter {', '.join(sorted(unknown))}")
         return build_model(self, {p.name: p.default for p in self.parameters} | values)
+
+    def tree(self, **values: float) -> AssemblyNode:
+        """This assembly and its sub-assemblies, and theirs, as a tree (built with ``values``)."""
+        return self.model(**values).assembly_tree()
 
     def solids(self, **values: float) -> list[Solid]:
         """The placed, colored solids (a render, a fit check, the design diff)."""

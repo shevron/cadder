@@ -6,6 +6,7 @@ from typing import Any
 
 from cadder import layout
 from cadder.assembly.model import Assembly
+from cadder.bom import bom, bom_csv
 from cadder.project import load_project
 from cadder.studio import scene
 from cadder.studio.worker import NotFoundError, source_folders, sources_hash
@@ -42,6 +43,13 @@ class Handlers:
 
     def _plates_zip(self, name: str, values: Mapping[str, float], printer: Printer) -> bytes:
         return layout.plates_zip(self._layout(name, values, printer))
+
+    def _bom_csv(self, name: str, values: Mapping[str, float], path: str) -> str:
+        assembly, known = self._find_assembly(name, values)
+        try:
+            return bom_csv(bom(assembly.model(**known), path))
+        except KeyError as error:
+            raise NotFoundError(str(error)) from None
 
     def _stl(self, part_id: str) -> tuple[str, bytes]:
         """The part's print geometry as STL, and its file name."""

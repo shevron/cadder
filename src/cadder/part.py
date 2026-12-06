@@ -20,7 +20,7 @@ frame, where it sits in assemblies and loads are easiest to state).
 
 import dataclasses
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, ClassVar, Self
@@ -739,6 +739,24 @@ def _mirrored_pose(pose: Matrix, normal: Sequence[float]) -> Matrix:
 
 def _mm(value: float) -> str:
     return f"{value:.1f}".removesuffix(".0")
+
+
+def part_fields(part: Part) -> dict[str, object]:
+    """The fields a part class adds (a screw's size and length): plain values only. What tells
+    same-named parts apart (studio, bill of materials)."""
+    own = {f.name for f in dataclasses.fields(Part)}
+    found: dict[str, object] = {}
+    for item in dataclasses.fields(part):
+        value = getattr(part, item.name)
+        if item.name in own or callable(value) or isinstance(value, Mapping):
+            continue
+        if isinstance(value, str | int | float | bool) or (
+            isinstance(value, tuple) and all(isinstance(v, int | float | str) for v in value)
+        ):
+            found[item.name] = value
+        elif dataclasses.is_dataclass(value) and hasattr(value, "name"):
+            found[item.name] = value.name
+    return found
 
 
 def plain(obj: object) -> object:

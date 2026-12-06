@@ -1,7 +1,7 @@
 // The left panel: the project's assemblies (the one shown expanded into its tree) and parts.
 
 import { html, nothing, type TemplateResult } from "lit";
-import type { NodeData } from "./api";
+import type { AssemblyTreeData, NodeData } from "./api";
 import { type Store } from "./store";
 
 /** Statuses to mark items with (the Changes tab's diff); null: unmarked. */
@@ -34,7 +34,9 @@ export function renderTree(store: Store, state: TreeState, badges?: Badges): Tem
     <wa-tree class="tree" selection="single">
       <wa-tree-item expanded data-group>
         <span class="group">Assemblies</span>
-        ${project.assemblies.map((assembly) => {
+        ${[...project.assemblies]
+          .sort((a, b) => Number(b.name === project.root_assembly) - Number(a.name === project.root_assembly))
+          .map((assembly) => {
           const active = view.type === "assembly" && view.name === assembly.name;
           const root = active && scene?.root.kind === "assembly" ? scene.root : null;
           return html`
@@ -45,7 +47,11 @@ export function renderTree(store: Store, state: TreeState, badges?: Badges): Tem
               title=${assembly.description}
             >
               <span class="node assembly">${assembly.name}</span>${badge(badges?.assembly(assembly.name) ?? null)}
-              ${root ? (root.children ?? []).map((child) => renderNode(child, store, state, query, badges)) : nothing}
+              ${root
+                ? (root.children ?? []).map((child) => renderNode(child, store, state, query, badges))
+                : assembly.name === project.root_assembly && project.assembly_tree
+                  ? project.assembly_tree.children.map((child) => renderAssemblyNode(child, assembly.name))
+                  : nothing}
             </wa-tree-item>
           `;
         })}
@@ -67,6 +73,17 @@ export function renderTree(store: Store, state: TreeState, badges?: Badges): Tem
           )}
       </wa-tree-item>
     </wa-tree>
+  `;
+}
+
+/** A sub-assembly of the project's root assembly, while the root isn't the one shown: picking it
+ * shows the root with the sub-assembly selected. */
+function renderAssemblyNode(node: AssemblyTreeData, root: string): TemplateResult {
+  return html`
+    <wa-tree-item data-assembly=${root} data-subpath=${node.path} title=${node.description}>
+      <span class="node assembly">${node.name}</span>
+      ${node.children.map((child) => renderAssemblyNode(child, root))}
+    </wa-tree-item>
   `;
 }
 

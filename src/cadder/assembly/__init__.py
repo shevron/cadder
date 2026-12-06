@@ -14,6 +14,7 @@ from cadder.assembly.checks import AssemblyCheck, AssemblyLimit, AssemblyTerm
 from cadder.assembly.model import (
     Assembly,
     AssemblyModel,
+    AssemblyNode,
     Connection,
     Fixed,
     HandleRef,
@@ -31,6 +32,7 @@ __all__ = [
     "AssemblyCheck",
     "AssemblyLimit",
     "AssemblyModel",
+    "AssemblyNode",
     "AssemblyTerm",
     "Connection",
     "Fixed",
