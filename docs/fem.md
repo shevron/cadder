@@ -63,9 +63,11 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   part presses into its base are taken back. Contact is judged per face, because a quadratic
   face's corner and mid-edge nodes carry forces of opposite sign. When the fixed supports hold
   the part on their own, the search starts out of contact. A lifted part then lets go in one
-  solve instead of peeling off a row of faces per solve. A finer mesh starts from the contact the
-  coarse one ended with (each fine face takes the state of the nearest coarse face), so it
-  usually settles in a pass or two. The log shows, per pass, how many nodes changed and how many
+  solve instead of peeling off a row of faces per solve. The search can take many passes, so it
+  is done first on a rough mesh (1.6 times coarser than the coarse one, a fraction of the cost per
+  pass), and each finer mesh starts from the contact the one before ended with (each face takes
+  the state of the nearest face of the rougher mesh): it then usually settles in a few passes.
+  The answer is the same either way, up to faces at the contact's edge that carry next to nothing. The log shows, per pass, how many nodes changed and how many
   are in contact. The report notes how much of each
   push-only support stayed in contact. Its stress peaks at the edge of that contact, not at the edge of the
   region, so strength is judged away from the contact's outline (as from any patch edge). With
