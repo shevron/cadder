@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
+from cadder.naming import CATEGORY_CODES, COTS
 from cadder.part import PurchasedPart
 from cadder.types import Vec3
 
@@ -20,13 +21,19 @@ UP: Vec3 = (0, 0, 1)
 class Hardware(PurchasedPart):
     """A vendor part whose fields are its spec: ``SocketHeadScrew(5, 42)``.
 
-    A subclass gives its fields, :meth:`designation` (the name: what to buy), :meth:`build` (the
-    geometry) and :meth:`standard_handles`; the name, description and handles follow from them.
+    A subclass gives its fields and the three bill-of-materials hooks: :meth:`bom_name` (what to
+    buy: "ISO 4762 SHCS M5x16"), :meth:`bom_description` and :meth:`ipn_parts` (the IPN's
+    segments: ``("SHCS", "ISO4762", "M5x16")`` of ``COTS-FAST-SHCS-ISO4762-M5x16``), and
+    :meth:`build` (the geometry) and :meth:`standard_handles`; the name, description and handles
+    follow from them. A part's ``bom`` (:class:`~cadder.naming.BomInfo`) overrides the hooks.
     Equal hardware is interchangeable: one bill-of-materials line, one mesh.
     """
 
     #: bill-of-materials group: fastener, bearing, linear motion, motor, belt, extrusion...
     CATEGORY: ClassVar[str] = ""
+    #: how it is sourced, the IPN's first segment: ``COTS`` (a catalog standard, any vendor will do)
+    #: or ``VEND`` (one maker's model, not substitutable)
+    SOURCING: ClassVar[str] = COTS
 
     name: str = field(init=False, default="")
     description: str = field(init=False, default="")
@@ -34,12 +41,27 @@ class Hardware(PurchasedPart):
 
     def __post_init__(self) -> None:
         """Name, description and handles from the fields."""
-        object.__setattr__(self, "name", self.designation())
-        object.__setattr__(self, "description", _first_sentence(type(self).__doc__ or ""))
+        object.__setattr__(self, "name", self.bom.name or self.bom_name())
+        object.__setattr__(self, "description", self.bom.description or self.bom_description())
         object.__setattr__(self, "handles", self.standard_handles())
 
-    def designation(self) -> str:
-        """What to buy: "SHCS M5×42 (ISO 4762)"; equal designations are interchangeable."""
+    def bom_name(self) -> str:
+        """What to buy, short, unique and ASCII: "ISO 4762 SHCS M5x42"; equal names are
+        interchangeable parts."""
+        raise NotImplementedError
+
+    def bom_description(self) -> str:
+        """What it is, for a person: "ISO 4762 socket-head cap screw, M5x42 mm". Defaults to
+        the first sentence of the class's docstring; say more when the spec has more to say."""
+        return _first_sentence(type(self).__doc__ or "")
+
+    def ipn_prefix(self) -> str:
+        """``COTS-FAST``: the sourcing and the category's code."""
+        category = self.CATEGORY
+        return f"{self.SOURCING}-{CATEGORY_CODES.get(category) or category.upper()[:4]}"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        """The IPN's segments after the prefix: the type, its standard, its size, its grade."""
         raise NotImplementedError
 
     def build(self) -> Solid:

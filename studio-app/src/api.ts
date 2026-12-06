@@ -30,13 +30,15 @@ export interface BomData {
   columns: string[];
   lines: {
     id: string; // the part's id
-    count: number;
-    part: string;
-    kind: PartKind;
-    class: string;
-    material: string;
-    details: string;
+    ipn: string;
+    qty: number;
+    name: string;
     description: string;
+    kind: PartKind;
+    material: string;
+    manufacturer: string;
+    mpn: string;
+    supplier_url: string;
   }[];
   total: number;
 }

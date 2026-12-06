@@ -34,7 +34,7 @@ def run_on_fixture(pytester: pytest.Pytester, *args: str) -> pytest.RunResult:
 
 def test_the_plugin_tests_the_fixture_project(pytester: pytest.Pytester) -> None:
     result = run_on_fixture(pytester, "-v")
-    result.assert_outcomes(passed=37, skipped=1)  # the fixture has no assembly checks
+    result.assert_outcomes(passed=40, skipped=1)  # the fixture has no assembly checks
     result.stdout.fnmatch_lines(
         [
             "*cadder::test_part_is_printable?block? PASSED*",
@@ -78,7 +78,7 @@ def test_it_catches_a_part_off_the_print_bed(pytester: pytest.Pytester) -> None:
     )
     pytester.makepyfile(broken=BROKEN_PROJECT)
     result = pytester.runpytest_subprocess("-p", "no:cacheprovider")
-    result.assert_outcomes(failed=1, passed=4, skipped=8)
+    result.assert_outcomes(failed=1, passed=4, skipped=9)
     result.stdout.fnmatch_lines(["E * print face must lie on z = 0", "FAILED *cadder::test_part_is_printable?f?*"])
 
 

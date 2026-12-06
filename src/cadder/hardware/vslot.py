@@ -16,6 +16,7 @@ from cadder.component import HandleSet
 from cadder.geometry import load_sketch
 from cadder.handles import Handle, face_handle, handle
 from cadder.hardware.model import Hardware
+from cadder.naming import num, num_up
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -115,10 +116,20 @@ class VSlot(Hardware):
     length: float
     size: tuple[int, int] = (1, 1)
 
-    def designation(self) -> str:
-        """The profile by its sides, short side first, and the length."""
+    def bom_name(self) -> str:
+        """The profile by its sides, short side first, and the length: "V-Slot 2040 L520"."""
+        return f"V-Slot {self._profile()} L{num_up(self.length)}"
+
+    def _profile(self) -> str:
         sides = sorted(n * int(VSLOT_SPEC.unit) for n in self.size)
-        return f"V-slot {sides[0]}{sides[1]} × {self.length:g}"
+        return f"{sides[0]}{sides[1]}"
+
+    def bom_description(self) -> str:
+        sides = sorted(n * int(VSLOT_SPEC.unit) for n in self.size)
+        return f"V-slot aluminium extrusion {sides[0]} x {sides[1]} mm, cut to {num_up(self.length)} mm"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("VSLOT", self._profile(), f"L{num_up(self.length)}")
 
     def build(self) -> Solid:
         return linear_extrude(vslot_profile(self.size), height=self.length).rotate([90, 0, 90]).color("LightGray")
@@ -156,8 +167,14 @@ class VWheel(Hardware):
 
     CATEGORY = "linear motion"
 
-    def designation(self) -> str:
-        return "V-wheel, solid, 625 bearings"
+    def bom_name(self) -> str:
+        return "V-Wheel Solid 625"
+
+    def bom_description(self) -> str:
+        return "V-slot wheel, solid, on 625 bearings"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("VWHEEL", "SOLID", "625")
 
     def build(self) -> Solid:
         inner_dia = VWHEEL_SPEC.outer_dia - 2 * VSLOT_SPEC.groove_depth
@@ -195,8 +212,14 @@ class EccentricSpacer(Hardware):
 
     rot: float = 0
 
-    def designation(self) -> str:
-        return f"Eccentric spacer {ECCENTRIC_SPEC.length:g} mm, M{ECCENTRIC_SPEC.bore:g}"
+    def bom_name(self) -> str:
+        return f"Eccentric Spacer M{num(ECCENTRIC_SPEC.bore)} L{num(ECCENTRIC_SPEC.length)}"
+
+    def bom_description(self) -> str:
+        return f"Eccentric spacer for V-wheels, {num(ECCENTRIC_SPEC.length)} mm, M{num(ECCENTRIC_SPEC.bore)}"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("ECCSP", f"M{num(ECCENTRIC_SPEC.bore)}", f"L{num(ECCENTRIC_SPEC.length)}")
 
     def build(self) -> Solid:
         spec = ECCENTRIC_SPEC

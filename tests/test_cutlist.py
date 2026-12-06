@@ -47,7 +47,7 @@ def test_cut_list_groups_the_assembly_s_cut_parts_by_stock():
     rows = cut_list(model)
     assert [(row.part, row.piece.size, row.count) for row in rows] == [
         ("plate", "40 × 20", 1),
-        ("Square tube 20×20×2 S235, 40 long", "40", 1),
+        ("Square tube 20x20x2 S235 L40", "40", 1),
     ]
     text = cut_list_text(rows)
     assert "Sheet 2 mm (steel): 1 piece, 0.0008 m² in all" in text
@@ -59,7 +59,7 @@ def test_cut_list_totals_the_length_of_each_stock():
     piece = AngleBar(30, 30, 3, 250)
     text = cut_list_text(cut_list(_model_of(piece, piece, AngleBar(30, 30, 3, 100))))
     assert "Angle 30×30×3: 3 pieces, 600 mm in all" in text
-    assert text.index("250 long") < text.index("100 long")  # longest first
+    assert text.index("L250") < text.index("L100")  # longest first
 
 
 def _model_of(*parts: Part) -> AssemblyModel:
@@ -85,12 +85,13 @@ def test_bom_lists_each_part_once_with_its_count_and_leaves_out_reference_geomet
     table = bom(PROJECT.assemblies()["stack"].model())
     names = [line.part.name for line in table.lines]
     assert {LEG.name, PLATE.name} <= set(names) and FLOOR.name not in names
-    assert names == sorted(names)
+    ipns = [line.info.ipn for line in table.lines]
+    assert ipns == sorted(ipns)
     lines = bom_csv(table).splitlines()
     assert lines[0] == ",".join(COLUMNS)
     assert len(lines) == len(table.lines) + 1
     assert f"{table.total} in all" in bom_text(table)
-    assert table.to_dict(lambda part: part.name)["lines"][0]["id"] == names[0]
+    assert table.to_dict(lambda part: part.name)["lines"][0]["id"] == table.lines[0].part.name
 
 
 def test_the_project_has_a_root_assembly_with_a_tree_of_sub_assemblies():

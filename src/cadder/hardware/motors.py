@@ -9,6 +9,7 @@ from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import DOWN, UP, Hardware, axial_handle
 
+from cadder.naming import VEND, num
 if TYPE_CHECKING:
     from pythonscad import Solid
 
@@ -86,8 +87,14 @@ class Nema17(Hardware):
 
     length: float = NEMA17_SPEC.length  #: body length
 
-    def designation(self) -> str:
-        return f"NEMA17 stepper, {self.length:g} mm body"
+    def bom_name(self) -> str:
+        return f"NEMA17 Stepper L{num(self.length)}"
+
+    def bom_description(self) -> str:
+        return f"NEMA17 stepper motor, {num(self.length)} mm body"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("NEMA17", f"L{num(self.length)}")
 
     def build(self) -> Solid:
         spec = NEMA17_SPEC
@@ -140,8 +147,15 @@ class ServoFt90m(Hardware):
 
     CATEGORY = "motor"
 
-    def designation(self) -> str:
-        return "FT90M micro servo"
+    SOURCING = VEND
+
+    def bom_name(self) -> str:
+        return "FT90M Micro Servo"
+    def bom_description(self) -> str:
+        return "FeeTech FT90M micro servo, metal gears, digital"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("FT90M",)
 
     def build(self) -> Solid:
         spec = FT90M_SPEC
@@ -191,8 +205,15 @@ class ServoHorn(Hardware):
 
     CATEGORY = "motor"
 
-    def designation(self) -> str:
-        return "FT90M single-sided horn"
+    SOURCING = VEND
+
+    def bom_name(self) -> str:
+        return "FT90M Servo Horn Single-Sided"
+    def bom_description(self) -> str:
+        return "FeeTech FT90M single-sided servo horn"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("FT90M", "HORN")
 
     def build(self) -> Solid:
         spec = FT90M_SPEC

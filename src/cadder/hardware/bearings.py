@@ -7,6 +7,7 @@ from pythonscad import cylinder
 
 from cadder.component import HandleSet
 from cadder.hardware.model import Hardware, end_faces
+from cadder.naming import num, slug
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -26,8 +27,22 @@ class Bearing(Hardware):
     width: float
     code: str = ""  #: designation ("608")
 
-    def designation(self) -> str:
-        return f"Bearing {self.code or f'{self.bore:g}×{self.outer_dia:g}×{self.width:g}'}"
+    @property
+    def spec(self) -> str:
+        """The code, or the bore, outer diameter and width: "608", "4x13x5"."""
+        return self.code or f"{num(self.bore)}x{num(self.outer_dia)}x{num(self.width)}"
+
+    def bom_name(self) -> str:
+        return f"Bearing {self.spec}"
+
+    def bom_description(self) -> str:
+        return (
+            f"Ball bearing {self.spec}: {num(self.bore)} mm bore, {num(self.outer_dia)} mm outer diameter, "
+            f"{num(self.width)} mm wide"
+        )
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return (slug(self.spec),)
 
     def build(self) -> Solid:
         body = cylinder(d=self.outer_dia, h=self.width, fn=48)

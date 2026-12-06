@@ -14,6 +14,7 @@ from pythonscad import cube, cylinder
 from cadder.component import HandleSet
 from cadder.geometry import cos_deg
 from cadder.hardware.model import DOWN, UP, Hardware, axial_handle, end_faces
+from cadder.naming import join, num
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -88,6 +89,22 @@ def metric(size: float) -> MetricSize:
         raise ValueError(f"No fastener data for M{size}; known: {sorted(METRIC)}") from None
 
 
+#: what a ``grade`` says in a description: strength class of steel, or stainless steel
+GRADES: dict[str, str] = {
+    "A2": "A2 stainless steel",
+    "A4": "A4 stainless steel",
+    "4.8": "grade 4.8 steel",
+    "8.8": "grade 8.8 steel",
+    "10.9": "grade 10.9 steel",
+    "12.9": "grade 12.9 steel",
+}
+
+
+def grade_text(grade: str) -> str:
+    """A ``grade`` as a description says it ("" if unspecified)."""
+    return GRADES.get(grade, grade)
+
+
 # --- parts (models for fit checks and visuals only) ---------------------------
 
 
@@ -103,9 +120,21 @@ class SocketHeadScrew(Hardware):
 
     size: float
     length: float
+    grade: str = ""  #: "A2", "12.9"...: "" leaves the material out of the name and the IPN
 
-    def designation(self) -> str:
-        return f"SHCS M{self.size:g}×{self.length:g} (ISO 4762)"
+    @property
+    def spec(self) -> str:
+        """The thread and length: "M5x16"."""
+        return f"M{num(self.size)}x{num(self.length)}"
+
+    def bom_name(self) -> str:
+        return join("ISO 4762 SHCS", self.spec, self.grade)
+
+    def bom_description(self) -> str:
+        return join("ISO 4762 socket-head cap screw", f"{self.spec} mm", grade_text(self.grade), sep=", ")
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("SHCS", "ISO4762", self.spec, self.grade)
 
     def build(self) -> Solid:
         metric_size = metric(self.size)
@@ -144,8 +173,14 @@ class LowHeadScrew(SocketHeadScrew):
         """The hex key size (across flats)."""
         return LOW_HEAD[self.size][1]
 
-    def designation(self) -> str:
-        return f"Low-head cap screw M{self.size:g}×{self.length:g} (DIN 7984)"
+    def bom_name(self) -> str:
+        return join("DIN 7984 LHCS", self.spec, self.grade)
+
+    def bom_description(self) -> str:
+        return join("DIN 7984 low-head cap screw", f"{self.spec} mm", grade_text(self.grade), sep=", ")
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("LHCS", "DIN7984", self.spec, self.grade)
 
     def build(self) -> Solid:
         head = cylinder(d=metric(self.size).head_dia, h=self.head_height, fn=24)
@@ -166,9 +201,27 @@ class CountersunkScrew(Hardware):
     size: float
     length: float
     head_dia: float
+    grade: str = ""
 
-    def designation(self) -> str:
-        return f"Countersunk screw M{self.size:g}×{self.length:g}"
+    @property
+    def spec(self) -> str:
+        """The thread and length: "M5x30"."""
+        return f"M{num(self.size)}x{num(self.length)}"
+
+    def bom_name(self) -> str:
+        return join("Countersunk Screw", self.spec, self.grade)
+
+    def bom_description(self) -> str:
+        return join(
+            "Countersunk (90°) screw",
+            f"{self.spec} mm",
+            f"head Ø{num(self.head_dia)} mm",
+            grade_text(self.grade),
+            sep=", ",
+        )
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("CSK", self.spec, self.grade)
 
     def build(self) -> Solid:
         head_height = (self.head_dia - self.size) / 2
@@ -193,9 +246,16 @@ class HexNut(Hardware):
     CATEGORY = "fastener"
 
     size: float
+    grade: str = ""
 
-    def designation(self) -> str:
-        return f"Hex nut M{self.size:g} (ISO 4032)"
+    def bom_name(self) -> str:
+        return join("ISO 4032 Hex Nut", f"M{num(self.size)}", self.grade)
+
+    def bom_description(self) -> str:
+        return join("ISO 4032 hex nut", f"M{num(self.size)}", grade_text(self.grade), sep=", ")
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("NUT", "ISO4032", f"M{num(self.size)}", self.grade)
 
     def build(self) -> Solid:
         metric_size = metric(self.size)
@@ -215,9 +275,16 @@ class Washer(Hardware):
     CATEGORY = "fastener"
 
     size: float
+    grade: str = ""
 
-    def designation(self) -> str:
-        return f"Washer M{self.size:g} (ISO 7089)"
+    def bom_name(self) -> str:
+        return join("ISO 7089 Washer", f"M{num(self.size)}", self.grade)
+
+    def bom_description(self) -> str:
+        return join("ISO 7089 flat washer", f"M{num(self.size)}", grade_text(self.grade), sep=", ")
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("WSH", "ISO7089", f"M{num(self.size)}", self.grade)
 
     def build(self) -> Solid:
         metric_size = metric(self.size)
@@ -242,8 +309,14 @@ class TNut(Hardware):
     size: float
     thickness: float = 4.0
 
-    def designation(self) -> str:
-        return f"T-nut M{self.size:g} (20 mm V-slot)"
+    def bom_name(self) -> str:
+        return f"T-Nut M{num(self.size)} V-Slot 20"
+
+    def bom_description(self) -> str:
+        return f"Drop-in T-nut, M{num(self.size)}, for the 6 mm slot of 20 mm V-slot"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("TNUT", "VSLOT20", f"M{num(self.size)}")
 
     def build(self) -> Solid:
         plate = cube([11, 9.5, self.thickness]).translate([-5.5, -4.75, -self.thickness])
@@ -270,8 +343,22 @@ class Spring(Hardware):
     inner_dia: float
     length: float
 
-    def designation(self) -> str:
-        return f"Compression spring Ø{self.outer_dia:g}/Ø{self.inner_dia:g}×{self.length:g}"
+    @property
+    def spec(self) -> str:
+        """The outer and inner diameter and the length: "OD9 ID6 L5"."""
+        return f"OD{num(self.outer_dia)} ID{num(self.inner_dia)} L{num(self.length)}"
+
+    def bom_name(self) -> str:
+        return f"Compression Spring {self.spec}"
+
+    def bom_description(self) -> str:
+        return (
+            f"Compression spring, outer Ø{num(self.outer_dia)} mm, inner Ø{num(self.inner_dia)} mm, "
+            f"{num(self.length)} mm long"
+        )
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("COMP", *self.spec.split())
 
     def build(self) -> Solid:
         outer = cylinder(d=self.outer_dia, h=self.length, fn=32)

@@ -96,17 +96,17 @@ def test_handle_check_finds_a_flipped_handle():
 
 
 def test_name_says_what_to_buy():
-    assert SocketHeadScrew(5, 42).name == "SHCS M5×42 (ISO 4762)"
+    assert SocketHeadScrew(5, 42).name == "ISO 4762 SHCS M5x42"
     assert B608.name == "Bearing 608"
-    assert Bearing(4, 13, 5).name == "Bearing 4×13×5"
-    assert VSlot(520, (1, 2)).name == "V-slot 2040 × 520"
-    assert SocketHeadScrew(5, 42).description == "Socket head cap screw (ISO 4762)"
+    assert Bearing(4, 13, 5).name == "Bearing 4x13x5"
+    assert VSlot(520, (1, 2)).name == "V-Slot 2040 L520"
+    assert SocketHeadScrew(5, 42).description == "ISO 4762 socket-head cap screw, M5x42 mm"
 
 
 def test_low_head_screw():
     """DIN 7984: the ISO 4762 head's diameter on a lower head; an unknown size is refused."""
     low, iso = LowHeadScrew(5, 25), SocketHeadScrew(5, 25)
-    assert low.name == "Low-head cap screw M5×25 (DIN 7984)"
+    assert low.name == "DIN 7984 LHCS M5x25"
     assert (low.head_height, low.key) == (3.5, 3.0)
     (lo, hi), (iso_lo, iso_hi) = bounding_box(low.solid()), bounding_box(iso.solid())
     assert hi[2] == 3.5 and iso_hi[2] == 5 and hi[0] - lo[0] == iso_hi[0] - iso_lo[0]
@@ -161,11 +161,11 @@ def test_pressed_endstop_lever_sits_closer_to_the_board():
 @pytest.mark.parametrize(
     ("piece", "name", "low", "high"),
     [
-        (RectTube(60, 40, 2, 100), "Rectangular tube 60×40×2, 100 long", (0, -30, -20), (100, 30, 20)),
-        (RectTube(40, 40, 2, 100), "Square tube 40×40×2, 100 long", (0, -20, -20), (100, 20, 20)),
-        (RoundTube(60, 3, 100), "Round tube Ø60×3, 100 long", (0, -30, -30), (100, 30, 30)),
-        (AngleBar(50, 40, 5, 100), "Angle 50×40×5, 100 long", (0, 0, 0), (100, 50, 40)),
-        (FlatBar(40, 5, 100), "Flat bar 40×5, 100 long", (0, -20, -2.5), (100, 20, 2.5)),
+        (RectTube(60, 40, 2, 100), "Rectangular tube 60x40x2 L100", (0, -30, -20), (100, 30, 20)),
+        (RectTube(40, 40, 2, 100), "Square tube 40x40x2 L100", (0, -20, -20), (100, 20, 20)),
+        (RoundTube(60, 3, 100), "Round tube D60x3 L100", (0, -30, -30), (100, 30, 30)),
+        (AngleBar(50, 40, 5, 100), "Angle 50x40x5 L100", (0, 0, 0), (100, 50, 40)),
+        (FlatBar(40, 5, 100), "Flat bar 40x5 L100", (0, -20, -2.5), (100, 20, 2.5)),
     ],
 )
 def test_stock_runs_along_x_with_its_section_as_named(piece, name, low, high):
@@ -189,7 +189,7 @@ def test_stock_mass_and_impossible_sections():
 def test_stock_is_a_cut_part_whose_cut_piece_comes_from_its_fields():
     tube = RectTube(40, 40, 2, 600, material="S235")
     assert tube.kind is PartKind.CUT
-    assert tube.name == "Square tube 40×40×2 S235, 600 long"
+    assert tube.name == "Square tube 40x40x2 S235 L600"
     assert tube.cut_piece() == CutPiece("Square tube 40×40×2", "S235", 600)
     assert tube != RectTube(40, 40, 2, 600)  # the material sets it apart on the bill of materials
 
@@ -198,7 +198,7 @@ def test_a_hinge_is_bought_once_and_its_moving_leaf_folds_forward_about_the_pin(
     hinge = Hinge(40, 40, 150, 3, 10, material="steel")
     leaf = hinge.moving_leaf()
     assert hinge.kind.listed and not leaf.kind.listed  # one bill-of-materials line per hinge
-    assert hinge.name == "Hinge 40 long, leaves 40 + 150 × 3, knuckle Ø10, steel"
+    assert hinge.name == "Hinge L40 W40+150 T3 K10 steel"
     low, high = bounding_box(hinge.solid())
     assert (low[1], high[1], low[2], high[2]) == pytest.approx((-40, 5, -5, 5), abs=0.1)
     low, high = bounding_box(leaf.solid())

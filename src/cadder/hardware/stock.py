@@ -25,6 +25,7 @@ from pythonscad import circle, linear_extrude, square
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import Hardware
+from cadder.naming import ascii_name, num_up, slug
 from cadder.part import CutPiece, PartKind
 
 if TYPE_CHECKING:
@@ -85,8 +86,14 @@ class Stock(Hardware):
         """The section without its material: "Square tube 40×40×2"."""
         raise NotImplementedError
 
-    def designation(self) -> str:
-        return f"{self.section()}, {self.length_mm:g} long"
+    def bom_name(self) -> str:
+        return f"{ascii_name(self.section())} L{num_up(self.length_mm)}"
+
+    def bom_description(self) -> str:
+        return f"{self.section()}, cut to {num_up(self.length_mm)} mm"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return (slug(self.section_designation()), slug(self.material), f"L{num_up(self.length_mm)}")
 
     def cut_piece(self) -> CutPiece:
         """Its cut list entry, from its fields."""

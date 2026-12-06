@@ -12,6 +12,7 @@ from cadder.component import HandleSet
 from cadder.geometry import EPS
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import DOWN, UP, Hardware
+from cadder.naming import num, num_up
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -99,8 +100,14 @@ class Shaft(Hardware):
     length: float
     dia: float = 10
 
-    def designation(self) -> str:
-        return f"Shaft Ø{self.dia:g}×{self.length:g}"
+    def bom_name(self) -> str:
+        return f"Shaft D{num(self.dia)} L{num_up(self.length)}"
+
+    def bom_description(self) -> str:
+        return f"Linear shaft, {num(self.dia)} mm diameter, cut to {num_up(self.length)} mm"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("SHAFT", f"D{num(self.dia)}", f"L{num_up(self.length)}")
 
     def build(self) -> Solid:
         return cylinder(d=self.dia, h=self.length, fn=32).rotate([-90, 0, 0]).color("WhiteSmoke")
@@ -123,8 +130,14 @@ class Sk10(Hardware):
 
     CATEGORY = "linear motion"
 
-    def designation(self) -> str:
-        return "SK10 shaft support"
+    def bom_name(self) -> str:
+        return "SK10 Shaft Support"
+
+    def bom_description(self) -> str:
+        return "SK10 shaft support for a 10 mm shaft"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("SK10",)
 
     def build(self) -> Solid:
         spec = SK10_SPEC
@@ -187,8 +200,14 @@ class Scs10uu(Hardware):
 
     CATEGORY = "linear motion"
 
-    def designation(self) -> str:
-        return "SCS10UU bearing block"
+    def bom_name(self) -> str:
+        return "SCS10UU Linear Bearing Block"
+
+    def bom_description(self) -> str:
+        return "SCS10UU linear bearing block for a 10 mm shaft"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("SCS10UU",)
 
     def build(self) -> Solid:
         spec = SCS10UU_SPEC

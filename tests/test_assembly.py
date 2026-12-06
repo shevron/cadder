@@ -194,7 +194,7 @@ def test_unknown_handles_and_parameters_raise():
 
 def test_bill_of_materials_counts_equal_parts_once():
     bom = {part.name: count for part, count in SLIDE_ASSEMBLY.model().bom()}
-    assert bom == {"SHCS M3×8 (ISO 4762)": 2, "cover": 1, "rail": 1, "sled": 1, "tab": 1, "tab_right": 1}
+    assert bom == {"ISO 4762 SHCS M3x8": 2, "cover": 1, "rail": 1, "sled": 1, "tab": 1, "tab_right": 1}
 
 
 def test_instance_names_are_unique():
@@ -204,7 +204,7 @@ def test_instance_names_are_unique():
         asm.place(SCREW, at=handle([10, 0, 0]))
 
     names = [i.name for i in _assembly(define).model().instances]
-    assert names == ["rail", "shcs_m3_8_iso_4762", "shcs_m3_8_iso_4762_1"]
+    assert names == ["rail", "iso_4762_shcs_m3x8", "iso_4762_shcs_m3x8_1"]
 
 
 def test_model_as_plain_data():

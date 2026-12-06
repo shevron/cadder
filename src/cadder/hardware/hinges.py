@@ -21,6 +21,7 @@ from cadder.component import HandleSet
 from cadder.geometry import box
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import DOWN, Hardware
+from cadder.naming import num, slug
 from cadder.part import PartKind
 
 if TYPE_CHECKING:
@@ -62,12 +63,29 @@ class Hinge(Hardware):
             raise ValueError("hinge: the leaves must reach past the knuckle")
         super().__post_init__()
 
-    def designation(self) -> str:
+    def bom_name(self) -> str:
         name = (
-            f"Hinge {self.length:g} long, leaves {self.fixed_width:g} + {self.moving_width:g} × {self.thickness:g}, "
-            f"knuckle Ø{self.knuckle_dia:g}"
+            f"Hinge L{num(self.length)} W{num(self.fixed_width)}+{num(self.moving_width)} T{num(self.thickness)} "
+            f"K{num(self.knuckle_dia)}"
+        )
+        return f"{name} {self.material}" if self.material else name
+
+    def bom_description(self) -> str:
+        name = (
+            f"Hinge {num(self.length)} mm long, leaves {num(self.fixed_width)} + {num(self.moving_width)} mm wide "
+            f"× {num(self.thickness)} mm, knuckle Ø{num(self.knuckle_dia)} mm"
         )
         return f"{name}, {self.material}" if self.material else name
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return (
+            "HINGE",
+            f"L{num(self.length)}",
+            f"W{num(self.fixed_width)}-{num(self.moving_width)}",
+            f"T{num(self.thickness)}",
+            f"K{num(self.knuckle_dia)}",
+            slug(self.material),
+        )
 
     def knuckle(self) -> Solid:
         """The knuckle around the pin, on the X axis."""
@@ -107,8 +125,14 @@ class HingeLeaf(Hardware):
     kind: PartKind = field(default=PartKind.REFERENCE, init=False)
     hinge: Hinge
 
-    def designation(self) -> str:
-        return f"{self.hinge.designation()}: moving leaf"
+    def bom_name(self) -> str:
+        return f"{self.hinge.bom_name()} moving leaf"
+
+    def bom_description(self) -> str:
+        return f"{self.hinge.bom_description()}: moving leaf"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return (*self.hinge.ipn_parts(), "LEAF")
 
     def build(self) -> Solid:
         hinge = self.hinge

@@ -137,8 +137,14 @@ class EndstopBoard(Hardware):
     spec: EndstopSpec = ENDSTOP_SPEC
     pressed: bool = False  #: the lever pressed (the trigger at the end of its travel)
 
-    def designation(self) -> str:
-        return "Endstop board, lever microswitch (3D-printer type)"
+    def bom_name(self) -> str:
+        return "Endstop Board Lever Microswitch"
+
+    def bom_description(self) -> str:
+        return "Endstop board with a lever microswitch (3D-printer type)"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("ENDSTOP", "LEVER")
 
     def build(self) -> Solid:
         spec = self.spec

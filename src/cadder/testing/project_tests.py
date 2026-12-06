@@ -21,6 +21,7 @@ from pythonscad import union
 
 from cadder.assembly import Assembly, AssemblyCheck, BondedCheck
 from cadder.assembly.bonded import covering_checks
+from cadder.bom import bom
 from cadder.layout import pack
 from cadder.part import MaterialPart, Part
 from cadder.project import Project
@@ -196,6 +197,11 @@ def test_assembly_check_members_and_criteria_exist(check: AssemblyCheck, cadder_
 
 def test_assembly_builds(assembly: Assembly) -> None:
     assert volume(union(*flatten(assembly.solids()))) > 0
+
+
+def test_assembly_bom_has_unique_part_numbers(assembly: Assembly) -> None:
+    """Every listed part has a valid IPN, and no IPN is two different parts (C13)."""
+    assert bom(assembly.model()).total >= 0
 
 
 def test_design_checks_pass(cadder_project: Project) -> None:

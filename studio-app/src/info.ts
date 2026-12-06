@@ -50,7 +50,7 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData): Templat
           @click=${() => store.show({ type: "part", id: line.id })}
           title="Show this part on its own"
         >
-          <td>${line.count}</td><td>${line.part}${line.details ? html` <span class="muted">${line.details}</span>` : nothing}</td>
+          <td>${line.qty}</td><td title=${line.description}>${line.name} <span class="muted">${line.ipn}</span></td>
         </tr>`,
       )}
       <tr><td>${bom.total}</td><td class="muted">in all, sub-assemblies included</td></tr>

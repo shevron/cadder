@@ -9,60 +9,61 @@ CLI (``cadder bom``) and cadder studio's server render that same object (:func:`
     print(bom_text(table))
 
 Every listed part of the model (not reference geometry, :attr:`~cadder.part.PartKind.REFERENCE`)
-is counted wherever it sits in the tree of sub-assemblies, equal parts as one line.
+is counted wherever it sits in the tree of sub-assemblies. A line is a part number (IPN,
+:mod:`cadder.naming`): parts with one IPN are one line, and two different parts must not share
+one (:class:`BomError`).
 """
 
 import csv
 import io
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
 from cadder.assembly.model import AssemblyModel
-from cadder.part import MaterialPart, Part, PrintedPart, part_fields
+from cadder.naming import BomInfo
+from cadder.part import MaterialPart, Part
 
 #: the CSV's columns, and the keys of a line's JSON
-COLUMNS = ("count", "part", "kind", "class", "material", "details", "description")
+COLUMNS = ("ipn", "qty", "name", "description", "kind", "material", "manufacturer", "mpn", "supplier_url")
 
-#: the fields every printed or material part has (modelling, not what it is): not details
-_MODELLING = {f.name for cls in (MaterialPart, PrintedPart) for f in fields(cls)}
+
+class BomError(ValueError):
+    """The parts of a bill of materials don't have unique part numbers."""
 
 
 @dataclass(frozen=True)
 class BomLine:
-    """``count`` equal parts."""
+    """``count`` parts with one IPN; ``part`` is the first of them."""
 
     part: Part
     count: int
+    info: BomInfo
 
     @property
     def material(self) -> str:
         """The material's name; "" when the part has none (a bought part)."""
         return self.part.material.name if isinstance(self.part, MaterialPart) else ""
 
-    @property
-    def details(self) -> str:
-        """What tells it from same-named parts: its class's own fields ("size 3; length 12")."""
-        found = {k: v for k, v in part_fields(self.part).items() if k not in _MODELLING}
-        return "; ".join(f"{k} {' × '.join(map(str, v)) if isinstance(v, tuple) else v}" for k, v in found.items())
-
     def cells(self) -> list[object]:
         """The values of :data:`COLUMNS`."""
-        part = self.part
+        info = self.info
         return [
+            info.ipn,
             self.count,
-            part.name,
-            part.kind.value,
-            type(part).__name__,
+            info.name,
+            info.description,
+            self.part.kind.value,
             self.material,
-            self.details,
-            part.description,
+            info.manufacturer,
+            info.mpn,
+            info.supplier_url,
         ]
 
 
 @dataclass(frozen=True)
 class Bom:
-    """The bill of materials of the assembly at ``path`` ("": the model's own), by part name."""
+    """The bill of materials of the assembly at ``path`` ("": the model's own), by IPN."""
 
     assembly: str
     path: str
@@ -93,17 +94,38 @@ class Bom:
 def bom(model: AssemblyModel, path: str = "") -> Bom:
     """The bill of materials of ``model``, or of its sub-assembly at ``path``."""
     sub = model.submodel(path)
-    return Bom(path.rpartition("/")[2] or sub.assembly.name, path, tuple(BomLine(p, n) for p, n in sub.bom()))
+    return Bom(path.rpartition("/")[2] or sub.assembly.name, path, tuple(_lines(sub.bom())))
+
+
+def _lines(parts: Sequence[tuple[Part, int]]) -> list[BomLine]:
+    """One line per IPN, in IPN order. Parts with one IPN and one name are the same purchase (a
+    belt cut to 768.8 and one cut to 768.4 mm are both "L769"); with different names they are
+    a clash, and so is one name under two IPNs: both are errors."""
+    found: dict[str, tuple[Part, BomInfo, int]] = {}
+    names: dict[str, str] = {}
+    for part, count in parts:
+        info = part.bom_entry()
+        if info.ipn in found:
+            first, known, total = found[info.ipn]
+            if (known.name, known.description) != (info.name, info.description):
+                raise BomError(f"IPN {info.ipn} is two different parts: {first.name!r} and {part.name!r}")
+            found[info.ipn] = (first, known, total + count)
+        else:
+            found[info.ipn] = (part, info, count)
+        if names.setdefault(info.name, info.ipn) != info.ipn:
+            raise BomError(f"{info.name!r} has two IPNs: {names[info.name]} and {info.ipn}")
+    return [BomLine(part, count, info) for _, (part, info, count) in sorted(found.items())]
 
 
 def bom_text(table: Bom) -> str:
     """The bill of materials as text: a line per part, then the totals."""
     if not table.lines:
         return "No parts.\n"
-    width = max(len(line.part.name) for line in table.lines)
+    width = max(len(line.info.name) for line in table.lines)
+    ipn_width = max(len(line.info.ipn) for line in table.lines)
     lines = [
-        f"{line.count:>4} × {line.part.name:<{width}}  "
-        + " · ".join(filter(None, (line.part.kind.value, line.material, line.details)))
+        f"{line.count:>4} × {line.info.ipn:<{ipn_width}}  {line.info.name:<{width}}  "
+        + " · ".join(filter(None, (line.part.kind.value, line.material)))
         for line in table.lines
     ]
     return "\n".join([*lines, "", f"{len(table.lines)} distinct parts, {table.total} in all"]) + "\n"

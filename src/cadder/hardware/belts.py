@@ -13,6 +13,7 @@ from pythonscad import cube, cylinder
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import DOWN, UP, Hardware, axial_handle, end_faces
+from cadder.naming import num, num_up
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -100,8 +101,14 @@ class Gt2Pulley(Hardware):
 
     CATEGORY = "belt"
 
-    def designation(self) -> str:
-        return f"GT2 pulley {PULLEY_SPEC.teeth}T, {PULLEY_SPEC.bore:g} mm bore"
+    def bom_name(self) -> str:
+        return f"GT2 Pulley {PULLEY_SPEC.teeth}T B{num(PULLEY_SPEC.bore)}"
+
+    def bom_description(self) -> str:
+        return f"GT2 timing pulley, {PULLEY_SPEC.teeth} teeth, {num(PULLEY_SPEC.bore)} mm bore"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("GT2", "PLY", f"{PULLEY_SPEC.teeth}T", f"B{num(PULLEY_SPEC.bore)}")
 
     def build(self) -> Solid:
         spec = PULLEY_SPEC
@@ -125,8 +132,14 @@ class Gt2Idler(Hardware):
 
     CATEGORY = "belt"
 
-    def designation(self) -> str:
-        return f"GT2 idler {IDLER_SPEC.teeth}T, {IDLER_SPEC.bore:g} mm bore"
+    def bom_name(self) -> str:
+        return f"GT2 Idler {IDLER_SPEC.teeth}T B{num(IDLER_SPEC.bore)}"
+
+    def bom_description(self) -> str:
+        return f"GT2 toothed idler, {IDLER_SPEC.teeth} teeth, {num(IDLER_SPEC.bore)} mm bore"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("GT2", "IDL", f"{IDLER_SPEC.teeth}T", f"B{num(IDLER_SPEC.bore)}")
 
     def build(self) -> Solid:
         body = cylinder(d=IDLER_SPEC.pitch_dia - 0.5, h=IDLER_SPEC.width, center=True, fn=40)
@@ -156,8 +169,14 @@ class Gt2Belt(Hardware):
 
     length: float
 
-    def designation(self) -> str:
-        return f"GT2 belt {GT2_SPEC.width:g} mm"
+    def bom_name(self) -> str:
+        return f"GT2 Belt {num(GT2_SPEC.width)}mm L{num_up(self.length)}"
+
+    def bom_description(self) -> str:
+        return f"GT2 timing belt, {num(GT2_SPEC.width)} mm wide, cut to {num_up(self.length)} mm"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("GT2", f"W{num(GT2_SPEC.width)}", f"L{num_up(self.length)}")
 
     def build(self) -> Solid:
         return cube([self.length, GT2_SPEC.thickness, GT2_SPEC.width]).color("#111")

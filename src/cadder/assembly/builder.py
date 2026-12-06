@@ -317,7 +317,7 @@ class AssemblyBuilder:
             reach = float(offset @ axis)
             found.append((float(np.linalg.norm(offset - reach * axis)), reach, ref))
         lateral, reach, ref = min(found, key=lambda item: item[0])
-        label = f"{name} ({screw.designation() if hasattr(screw, 'designation') else screw.name})"
+        label = f"{name} ({screw.name})"
         if lateral > POSITION_TOL:
             return f"{label}: its thread {ref} is {lateral:.2f} mm off the screw's axis"
         thread = self._handle(ref)

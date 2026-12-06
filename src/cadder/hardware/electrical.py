@@ -91,8 +91,14 @@ class C14Inlet(Hardware):
 
     spec: C14InletSpec = C14_INLET_SPEC
 
-    def designation(self) -> str:
-        return "C14 inlet with fuse and switch, screw mount"
+    def bom_name(self) -> str:
+        return "C14 Inlet Fuse Switch Screw Mount"
+
+    def bom_description(self) -> str:
+        return "C14 mains inlet with fuse drawer and lighted rocker switch, screw mount"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("C14", "FUSE-SWITCH", "SCREW")
 
     def build(self) -> Solid:
         spec = self.spec
@@ -147,8 +153,14 @@ class Xt60Female(Hardware):
 
     spec: Xt60Spec = XT60_SPEC
 
-    def designation(self) -> str:
-        return "XT60E-F flanged female connector (Amass)"
+    def bom_name(self) -> str:
+        return "XT60E-F Flanged Female Connector"
+
+    def bom_description(self) -> str:
+        return "Amass XT60E-F flanged female connector"
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        return ("XT60E-F",)
 
     def build(self) -> Solid:
         spec = self.spec
