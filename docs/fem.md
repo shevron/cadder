@@ -143,7 +143,9 @@ It needs cadder's `fem` extra (the gmsh and VTK Python packages, and py-rattler)
 looked for in this order: `CADDER_CCX` (a `ccx` binary of your own), the one `fem-setup`
 installed, `ccx` or `ccx_2.xx` (Homebrew's name) on `PATH`, and FreeCAD's bundled copy
 (`CADDER_FREECAD_BIN_DIR`); gmsh and VTK fall back to FreeCAD's too. FreeCAD's `ccx` gives the
-same results but solves on one core, about half as fast. The part is
+same results but solves on one core, about half as fast. Both builds have only the SPOOLES solver. A
+`ccx` you built with PaStiX or PARDISO is used with `CADDER_CCX=/path/to/ccx cadder fem NAME
+--solver PASTIX`; if that `ccx` lacks the solver, the check stops at once and says so. The part is
 exported in its analysis frame with 20-facet holes (`CADDER_FN=20`, in a subprocess), cleaned,
 meshed (quadratic tetrahedra, fine near loads and supports) and solved per load case. A second,
 finer mesh is solved only when some criterion is between **0.6 and 1.6** of its limit (or with

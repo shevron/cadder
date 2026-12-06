@@ -16,7 +16,16 @@ import numpy as np
 
 from cadder.assembly.bonded import Bond, BondedCheck
 from cadder.fem import applied
-from cadder.fem.ccx import BOND_TOLERANCE_MM, DEFAULT_SOLVER, Body, BondTie, Results, SolverMaterial, Tensor
+from cadder.fem.ccx import (
+    BOND_TOLERANCE_MM,
+    DEFAULT_SOLVER,
+    Body,
+    BondTie,
+    Results,
+    SolverMaterial,
+    SolverMissingError,
+    Tensor,
+)
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -305,6 +314,8 @@ def _mesh_and_solve(
                 _bond_ties(subject, mesh, views, ranges, bonded),
                 seed,
             )
+        except SolverMissingError:
+            raise  # no mesh helps
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
             if "CalculiX failed" not in str(exc) or strategy + 1 >= len(STRATEGIES):

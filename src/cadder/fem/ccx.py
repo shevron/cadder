@@ -21,6 +21,10 @@ CCX_TIMEOUT_S = 900
 G_CM3_TO_T_MM3 = 1e-9
 
 
+class SolverMissingError(RuntimeError):
+    """The CalculiX binary was built without the solver the input asks for (``--solver``)."""
+
+
 @dataclass(frozen=True)
 class SolverMaterial:
     """Transversely isotropic material (MPa, g/cm³); material axis 3 is the material's axis."""
@@ -350,6 +354,12 @@ def run_ccx(inp: Path, threads: int = 1) -> Results:
     if result.returncode != 0 or not frd.is_file():
         text = result.stdout + result.stderr
         errors = [ln.strip() for ln in text.splitlines() if "ERROR" in ln or "nonpositive" in ln]
+        unlinked = next((e for e in errors if "library is not linked" in e), None)
+        if unlinked is not None:
+            raise SolverMissingError(
+                f"{find_ccx()} can't run the solver asked for ({unlinked.removeprefix('*')}): set CADDER_CCX"
+                " to a ccx built with it, or leave --solver out for SPOOLES"
+            )
         raise RuntimeError(f"CalculiX failed on {inp.name}: {'; '.join(errors[:3]) or text[-300:]}")
     results = read_frd(frd)
     dat = inp.with_suffix(".dat")

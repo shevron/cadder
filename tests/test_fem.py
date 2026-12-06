@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ from demo.project import LIBRARY
 from pythonscad import cube, export
 
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
-from cadder.fem.ccx import Results, RigidTie, Supports, local_axes
+from cadder.fem.ccx import Results, RigidTie, SolverMissingError, Supports, local_axes, run_ccx
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -770,6 +771,34 @@ def test_the_fine_mesh_starts_its_contact_search_from_the_coarse_mesh_and_ends_w
     assert seeded.notes == scratch.notes  # the same share of each support in contact
     # the beam hardly moves on its base, so the two meshes' convergence check fails alike
     assert [c.ok for c in seeded.checks] == [c.ok for c in scratch.checks]
+
+
+def _ccx_without_pastix(folder: Path) -> Path:
+    """A stand-in ``ccx`` that fails as one built without PaStiX does when asked for it."""
+    script = folder / "ccx"
+    script.write_text("#!/bin/sh\necho ' *ERROR in linstatic: the PASTIX library is not linked'\nexit 201\n")
+    script.chmod(0o755)
+    return script
+
+
+def test_a_solver_missing_from_the_ccx_binary_is_named(tmp_path, monkeypatch):
+    monkeypatch.setenv("CADDER_CCX", str(_ccx_without_pastix(tmp_path)))
+    (tmp_path / "case.inp").write_text("")
+    with pytest.raises(SolverMissingError, match=r"PASTIX library is not linked.*CADDER_CCX"):
+        run_ccx(tmp_path / "case.inp")
+
+
+@needs_solvers
+def test_a_solver_missing_from_the_ccx_binary_fails_without_meshing_again(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    monkeypatch.setenv("CADDER_CCX", str(_ccx_without_pastix(tmp_path)))
+    lines: list[str] = []
+    options = RunOptions(size=4.0, refine="never", graded=False, solver="PASTIX")
+    with pytest.raises(SolverMissingError):
+        analyze(beam_part((0, 0, 1)), tmp_path / "out", options, lines.append, stl)
+    assert sum("coarse mesh:" in line for line in lines) == 1
+    assert not any("meshing again" in line for line in lines)
 
 
 def test_a_stiffness_is_positive_not_on_a_preloaded_seat_and_serialized_only_when_set():
