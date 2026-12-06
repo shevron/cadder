@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -82,6 +84,33 @@ def test_build_makes_an_fcstd_that_solves(tmp_path: Path) -> None:
         "slider_body": ["block_0", "block_1"],
         "joints": ["Block slides", "Ground_base"],
     }
+
+
+#: Object types of the reference geometry every part has (its origin, axes, planes and point)
+_ORIGIN_TYPES = {"App::Origin", "App::Line", "App::Plane", "App::Point"}
+
+
+@pytest.mark.skipif(not _has_freecad(), reason="FreeCAD not installed")
+def test_origins_open_hidden(tmp_path: Path) -> None:
+    """Each part's origin, axes, planes and point are hidden both on the object and in the GUI
+    state: FreeCAD 26 opens an object without a GUI entry as the object says (shown)."""
+    out = build_assembly(export_assembly(SLIDE, tmp_path, log=lambda _: None), log=lambda _: None)
+    with zipfile.ZipFile(out) as fcstd:
+        document = ET.fromstring(fcstd.read("Document.xml"))
+        gui = ET.fromstring(fcstd.read("GuiDocument.xml"))
+    types = {o.get("name"): o.get("type") for o in document.iter("Object") if o.get("type")}
+    origins = {name for name, kind in types.items() if kind in _ORIGIN_TYPES}
+    assert len(origins) >= 4 * 3  # one origin with 3 axes, 3 planes and a point per part
+
+    def visibility(element: ET.Element | None) -> str | None:
+        found = None if element is None else element.find('.//Property[@name="Visibility"]/Bool')
+        return None if found is None else found.get("value")
+
+    saved = {o.get("name"): o for o in document.iter("Object") if o.find("Properties") is not None}
+    shown = {o.get("name"): o for o in gui.iter("ViewProvider")}
+    assert {name: visibility(saved.get(name)) for name in origins} == dict.fromkeys(origins, "false")
+    assert {name: visibility(shown.get(name)) for name in origins} == dict.fromkeys(origins, "false")
+    assert visibility(shown["Assembly"]) == "true"  # the rest still shows
 
 
 _STRUCTURE_SCRIPT = """

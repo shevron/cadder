@@ -246,6 +246,15 @@
                 </Property>
             </Properties>
         </ViewProvider>
+        <!-- Origins (and their axes, planes and point) and local coordinate systems: only hidden.
+             FreeCAD restores just the properties given and keeps its defaults for the rest. -->
+        <ViewProvider name="@NAME@" expanded="0" treeRank="-1" Extensions="False" template="hidden">
+            <Properties Count="1" TransientCount="0">
+                <Property name="Visibility" type="App::PropertyBool" status="1">
+                    <Bool value="@VISIBLE@"/>
+                </Property>
+            </Properties>
+        </ViewProvider>
         <ViewProvider name="@NAME@" expanded="0" treeRank="-1" Extensions="True" template="master">
             <Extensions Count="2">
                 <Extension type="Gui::ViewProviderOriginGroupExtension" name="ViewProviderOriginGroupExtension">

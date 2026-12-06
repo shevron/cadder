@@ -194,6 +194,7 @@ def main():
         f"in {len(body_parts)} bodies, {len(joints.Group)} joints"
     )
 
+    hide_origins(doc)
     doc.saveAs(out)
     add_gui_state(out, doc, masters)
     print(f"wrote {out}", flush=True)
@@ -293,6 +294,35 @@ class _ViewProviders:
         self.data.append(provider)
 
 
+#: Reference geometry hidden in every file: each part's origin with its axes, planes and point,
+#: and local coordinate systems (by base type, so newer subtypes count too)
+HIDDEN_TYPES = (
+    "App::Origin",
+    "App::OriginFeature",  # FreeCAD < 1.0: the origin's axes, planes and point
+    "App::DatumElement",  # FreeCAD ≥ 1.0: the same
+    "App::LocalCoordinateSystem",
+    "Part::LocalCoordinateSystem",
+)
+
+
+def _is_reference(obj):
+    """Whether ``obj`` is an origin, one of its features or a local coordinate system (a type
+    this FreeCAD doesn't know is derived from nothing)."""
+    return any(obj.isDerivedFrom(type_id) for type_id in HIDDEN_TYPES)
+
+
+def hide_origins(doc):
+    """Hide every origin and local coordinate system in the document itself.
+
+    FreeCAD 26 opens an object that has no entry in ``GuiDocument.xml`` with the visibility saved
+    on the object, which is true for the origins a part makes; older versions opened it hidden.
+    They also get hidden entries in ``GuiDocument.xml`` (:func:`add_gui_state`).
+    """
+    for obj in doc.Objects:
+        if _is_reference(obj):
+            obj.Visibility = False
+
+
 def add_gui_state(path, doc, masters):
     """Add ``GuiDocument.xml`` (visibility, colors, joint view providers) to the saved file.
 
@@ -300,8 +330,9 @@ def add_gui_state(path, doc, masters):
     joints failing to recompute. It is built here from the prototypes in ``gui_document.xml``
     (copied, then name, visibility and color filled in) so the build runs headless. Shown: the
     assembly, its parts, links and their meshes (and the meshes of the masters, which the links
-    draw). Hidden: joints, the "Parts" group, the masters, and every origin (objects without an
-    entry open hidden).
+    draw). Hidden: joints, the "Parts" group, the masters, and every origin with its axes, planes
+    and point, and every local coordinate system (also hidden on the objects, by
+    :func:`hide_origins`: FreeCAD 26 no longer opens objects without an entry hidden).
     """
     tree = etree.parse(os.path.join(HERE, "gui_document.xml"), etree.XMLParser(remove_comments=True))
     data = tree.getroot().find("ViewProviderData")
@@ -324,6 +355,8 @@ def add_gui_state(path, doc, masters):
             providers.add("ground" if hasattr(obj, "ObjectToGround") else "joint", obj, False)
         elif obj in master_objects:
             providers.add("master", obj, False)
+        elif _is_reference(obj):
+            providers.add("hidden", obj, False)
         elif obj.TypeId in kinds:
             providers.add(kinds[obj.TypeId], obj, kinds[obj.TypeId] != "group")
     data.set("Count", str(len(data)))
