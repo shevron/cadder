@@ -3,6 +3,7 @@ finding where push-only supports stay in contact."""
 
 import dataclasses
 import os
+import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 
 from cadder.fem import applied
 from cadder.fem.ccx import (
@@ -56,6 +58,10 @@ class Solved:
     #: the glued faces of each bond, its first member's and its second's, by label
     #: (``"bond <first>-<second>"``)
     bonded: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
+    #: the supports as applied, before any contact was found: each one's whole region
+    regions: list[Supports] = dataclasses.field(default_factory=list)
+    #: the supports as the screws' preloads alone left them (``None``: no preload)
+    settled: list[Supports] | None = None
 
 
 def proportional(base: Forces, other: Forces, tol: float = 1e-6) -> float | None:
@@ -140,6 +146,44 @@ def held_without_contact(mesh: Mesh, supports: Sequence[Supports]) -> bool:
     return len(rows) >= 6 and int(np.linalg.matrix_rank(np.array(rows, dtype=float))) == 6
 
 
+def map_contact(
+    coarse: Mesh, regions: Sequence[Supports], contact: Sequence[Supports], fine: Mesh, supports: Sequence[Supports]
+) -> list[Supports]:
+    """The contact found on the ``coarse`` mesh (its supports' whole ``regions``, and ``contact``
+    as a case ended), carried over to the same ``supports`` on the ``fine`` mesh: each face of a
+    push-only support's region is in contact if the nearest face of the coarse region was. A
+    start for the fine mesh's contact search, which still settles it."""
+    mapped = []
+    for region, touching, support in zip(regions, contact, supports, strict=True):
+        if support.pushes is None:
+            mapped.append(support)
+            continue
+        coarse_faces = [f for f in coarse.faces if region.nodes.issuperset(f.nodes)]
+        fine_faces = [f for f in fine.faces if support.nodes.issuperset(f.nodes)]
+        nodes: set[int] = set()
+        if coarse_faces and fine_faces:
+            active = np.array([touching.nodes.issuperset(f.nodes) for f in coarse_faces])
+            centroids = np.array([f.centroid for f in coarse_faces])
+            nearest = _nearest(np.array([f.centroid for f in fine_faces]), centroids)
+            nodes = {n for face, on in zip(fine_faces, active[nearest], strict=True) if on for n in face.nodes}
+        held = held_along(support, supports)
+        nodes |= support.nodes & held
+        if support.clearance or support.stiffness:  # as in update_contact
+            nodes -= held
+        mapped.append(dataclasses.replace(support, nodes=frozenset(nodes)))
+    return mapped
+
+
+def _nearest(points: NDArray[np.float64], to: NDArray[np.float64], chunk: int = 1024) -> NDArray[np.intp]:
+    """For each of ``points``, the index of the nearest of ``to``."""
+    return np.concatenate(
+        [
+            np.argmin(((points[i : i + chunk, None, :] - to[None, :, :]) ** 2).sum(axis=2), axis=1)
+            for i in range(0, len(points), chunk)
+        ]
+    )
+
+
 def _solve_case(
     name: str,
     mesh: Mesh,
@@ -156,8 +200,8 @@ def _solve_case(
     bonds: Sequence[BondTie] = (),
 ) -> tuple[Results, list[Supports], int]:
     """Write and solve one load case (its input file is ``<inp_stem>_<name>.inp``), again until
-    its push-only supports hold only nodes in contact (from those in ``start``, if given); the
-    results, those supports and the number of solves."""
+    its push-only supports hold only nodes in contact (from those in ``start``, if given: a contact
+    found before); the results, those supports and the number of solves."""
     inp = inp_stem.with_name(f"{inp_stem.name}_{name}.inp")
     active = list(supports)
     if start is not None:
@@ -174,9 +218,10 @@ def _solve_case(
             else dataclasses.replace(s, nodes=frozenset() if s.stiffness else s.nodes & held_along(s, supports))
             for s in supports
         ]
-    # a support with play starts off the part, whatever the others do: in contact, its nodes would
-    # be put its whole play away from where they are
-    active = [dataclasses.replace(s, nodes=frozenset()) if s.clearance else s for s in active]
+    if start is None:
+        # a support with play starts off the part, whatever the others do: in contact, its nodes
+        # would be put its whole play away from where they are
+        active = [dataclasses.replace(s, nodes=frozenset()) if s.clearance else s for s in active]
     seen: list[list[Supports]] = []
     changes: list[int] = []  # for each state in ``seen``, the nodes its own solve would change
     settle_on: list[Supports] | None = None  # a cycle's state, solved once more and kept
@@ -186,14 +231,22 @@ def _solve_case(
             f"    solving {name} on {len(mesh.tets)} tets ({threads} threads)"
             + (f", contact pass {solves}" if solves > 1 else "")
         )
+        began = time.monotonic()
         results = with_spring_reactions(run_ccx(inp, threads), mesh, active)
         if settle_on is not None:
             return results, active, solves
         updated = update_contact(mesh, supports, active, results)
+        changed = sum(len(a.nodes ^ u.nodes) for a, u in zip(active, updated, strict=True))
+        if any(s.pushes is not None for s in supports):
+            touching = sum(len(u.nodes) for s, u in zip(supports, updated, strict=True) if s.pushes is not None)
+            log(
+                f"    {name} pass {solves}: {changed} push-only nodes changed, {touching} in contact"
+                f" ({time.monotonic() - began:.0f} s)"
+            )
         if updated == active:
             return results, active, solves
         seen.append(active)
-        changes.append(sum(len(a.nodes ^ u.nodes) for a, u in zip(active, updated, strict=True)))
+        changes.append(changed)
         if updated in seen:
             # the contact cycles (on a coarse mesh a face pulls when held and sinks into its base when
             # let go): keep the cycle's state its own solve contradicts least. Neither the largest nor
@@ -220,8 +273,11 @@ def solve_cases(
     log: Callable[[str], None],
     solver: str = DEFAULT_SOLVER,
     bonds: Sequence[BondTie] = (),
+    seed: Solved | None = None,
 ) -> Solved:
-    """Solve every load case of ``spec`` on ``mesh``, made of ``bodies`` tied by ``bonds``."""
+    """Solve every load case of ``spec`` on ``mesh``, made of ``bodies`` tied by ``bonds``; the
+    push-only supports' contact search starts from where it ended on ``seed`` (a coarser mesh of
+    the same subject), if given."""
     supports = applied.support_nodes(mesh, spec.supports)
     # a glued face is inside the joint: a support region reaching it doesn't hold it (CalculiX
     # would leave the bond's forces on such a node out of the reactions)
@@ -240,11 +296,16 @@ def solve_cases(
         body[case.name] = acceleration is not None
 
     push_only = any(s.pushes is not None for s in supports)
+    # a gap closes under a larger load: the contact of a support with play doesn't scale with it
+    scalable = not any(s.clearance for s in supports)
+    regions = supports
+    seed = seed if push_only else None
     preload = applied.preload_forces(mesh, spec.supports)
     settle_solves, start, clamped, notes = 0, None, None, []
     if preload:
+        seeded = None if seed is None or seed.settled is None else _seed(seed, seed.settled, mesh, supports, log)
         supports, start, clamped, settle_solves = _settle(
-            supports, preload, mesh, bodies, ties, solver, work / tag, log, bonds
+            supports, preload, mesh, bodies, ties, solver, work / tag, log, bonds, seeded
         )
         notes += _contact_notes("preload alone", supports, start)
     base_of: dict[str, tuple[str, float]] = {}
@@ -257,7 +318,7 @@ def solve_cases(
                 else proportional(forces[earlier], forces[case.name])
             )
             # a reversed load changes the contact; a preload doesn't scale with the load
-            if k is not None and not preload and (k > 0 or not push_only):
+            if k is not None and not preload and (not push_only or (k > 0 and scalable)):
                 base_of[case.name] = (earlier, k)
                 break
         else:
@@ -277,11 +338,15 @@ def solve_cases(
         inp_stem=work / tag,
         threads=threads,
         log=log,
-        start=start,
         bonds=bonds,
     )
+    # after a preload, a case starts from the contact the preload made on this mesh
+    starts = {
+        case: start if seed is None or preload else _seed(seed, seed.supports[case], mesh, supports, log, case)
+        for case in bases
+    }
     with ThreadPoolExecutor(max_workers=len(bases)) as pool:
-        solved = dict(zip(bases, pool.map(run, bases), strict=True))
+        solved = dict(zip(bases, pool.map(lambda case: run(case, start=starts[case]), bases), strict=True))
     results, active = {}, {}
     for case in spec.load_cases:
         base, k = base_of.get(case.name, (case.name, 1.0))
@@ -293,7 +358,22 @@ def solve_cases(
         active[case.name] = solved[base][1]
         notes += _contact_notes(case.name, supports, solved[base][1])
     solves = settle_solves + sum(n for _, _, n in solved.values())
-    return Solved(mesh, results, forces, body, solves, ties, active, notes, [mesh])
+    return Solved(mesh, results, forces, body, solves, ties, active, notes, [mesh], regions=regions, settled=start)
+
+
+def _seed(
+    seed: Solved,
+    contact: Sequence[Supports],
+    mesh: Mesh,
+    supports: Sequence[Supports],
+    log: Callable[[str], None],
+    name: str = "preload",
+) -> list[Supports]:
+    """The contact a case ended with on the ``seed``'s mesh, as a start on ``mesh``."""
+    mapped = map_contact(seed.mesh, seed.regions, contact, mesh, supports)
+    touching = sum(len(m.nodes) for s, m in zip(supports, mapped, strict=True) if s.pushes is not None)
+    log(f"    {name}: contact search starts from the {len(seed.mesh.tets)}-tet mesh's ({touching} nodes)")
+    return mapped
 
 
 def _contact_notes(name: str, supports: Sequence[Supports], active: Sequence[Supports]) -> list[str]:
@@ -315,10 +395,11 @@ def _settle(
     inp_stem: Path,
     log: Callable[[str], None],
     bonds: Sequence[BondTie] = (),
+    start: Sequence[Supports] | None = None,
 ) -> tuple[list[Supports], list[Supports], Results, int]:
-    """Solve the screws' preloads alone, their head seats free along the screw: the supports with
-    each seat then held where it settled, the contact the preload made, its results and the
-    solves taken."""
+    """Solve the screws' preloads alone, their head seats free along the screw (the contact search
+    starting from ``start``, if given): the supports with each seat then held where it settled,
+    the contact the preload made, its results and the solves taken."""
     loose = []
     for s in supports:
         if s.preload is not None:
@@ -339,6 +420,7 @@ def _settle(
         inp_stem,
         max(1, min(MAX_THREADS, os.cpu_count() or 1)),
         log,
+        start=start,
         bonds=bonds,
     )
     settled = []

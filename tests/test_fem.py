@@ -22,7 +22,7 @@ from cadder.fem.evaluate import (
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
 from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spec_hash, status_lines
 from cadder.fem.runner import FemResult, RunOptions, analyze, criterion_key
-from cadder.fem.solve import proportional, update_contact
+from cadder.fem.solve import map_contact, proportional, update_contact
 from cadder.fem.stl import clean_stl
 from cadder.part import (
     DisplacementLimit,
@@ -205,6 +205,15 @@ def resting_beam_part(load_z: float) -> PrintedPart:
     return dataclasses.replace(beam, fem=spec)
 
 
+def screwed_beam_part() -> PrintedPart:
+    """The resting beam of :func:`resting_beam_part`, lifted at its tip but screwed down there."""
+    lifted = resting_beam_part(LOAD_N)
+    assert lifted.fem is not None
+    head = Box((L - 10, -1, H - 0.5), (L, W + 1, H + 0.5), facing=(0, 0, 1))
+    screw = Support("screw", head, "a screw's head", constrain=(False, False, True), preload=(0, 0, -5 * LOAD_N))
+    return dataclasses.replace(lifted, fem=dataclasses.replace(lifted.fem, supports=(*lifted.fem.supports, screw)))
+
+
 @needs_solvers
 def test_a_push_only_support_lets_go_where_the_part_lifts_and_holds_where_it_presses(tmp_path):
     stl = tmp_path / "beam.stl"
@@ -230,11 +239,7 @@ def test_a_screw_preload_keeps_a_part_on_its_base_until_a_load_lifts_it(tmp_path
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
     options = RunOptions(size=4.0, refine="never", graded=False)
-    lifted = resting_beam_part(LOAD_N)
-    assert lifted.fem is not None
-    head = Box((L - 10, -1, H - 0.5), (L, W + 1, H + 0.5), facing=(0, 0, 1))
-    screw = Support("screw", head, "a screw's head", constrain=(False, False, True), preload=(0, 0, -5 * LOAD_N))
-    clamped = dataclasses.replace(lifted, fem=dataclasses.replace(lifted.fem, supports=(*lifted.fem.supports, screw)))
+    lifted, clamped = resting_beam_part(LOAD_N), screwed_beam_part()
     free = analyze(lifted, tmp_path / "free", options, lambda _: None, stl)
     held = analyze(clamped, tmp_path / "held", options, lambda _: None, stl)
     tip = {name: next(c.value for c in r.criteria if c.name == "tip") for name, r in (("free", free), ("held", held))}
@@ -669,6 +674,102 @@ def test_a_support_with_play_starts_off_the_part_even_when_the_others_start_in_c
     assert lidded.mesh["solves"] == alone.mesh["solves"]
     tip = {name: next(c.value for c in r.criteria if c.name == "tip") for name, r in (("a", alone), ("l", lidded))}
     assert tip["l"] == pytest.approx(tip["a"], rel=1e-3)
+
+
+@needs_solvers
+def test_proportional_cases_with_play_are_solved_each_as_the_gap_closes_under_the_larger(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    free = analyze(beam_part((0, 0, 1)), tmp_path / "free", options, lambda _: None, stl)
+    free_tip = next(c.value for c in free.criteria if c.name == "tip")
+    resting = resting_beam_part(-LOAD_N)
+    assert resting.fem is not None
+    light = resting.fem.load_cases[0]
+    heavy = dataclasses.replace(
+        light, name="heavy", loads=tuple(dataclasses.replace(f, vector=(0, 0, -3 * LOAD_N)) for f in light.loads)
+    )
+    supports = tuple(
+        dataclasses.replace(s, clearance_mm=2 * free_tip) if s.pushes else s for s in resting.fem.supports
+    )
+    part = dataclasses.replace(
+        resting, fem=dataclasses.replace(resting.fem, load_cases=(light, heavy), supports=supports)
+    )
+    lines: list[str] = []
+    result = analyze(part, tmp_path / "play", options, lines.append, stl)
+    tip = {c.case: c.value for c in result.criteria if c.name == "tip"}
+    assert not any("not solved again" in line for line in lines)
+    assert tip["tip"] == pytest.approx(free_tip, rel=1e-3)  # within the play
+    assert tip["heavy"] < 0.75 * 3 * free_tip  # through the play, onto its base
+
+
+def _grid_plate_mesh(divisions: int) -> Mesh:
+    """A 10 mm square plate in z = 0, facing +z, of ``divisions`` × ``divisions`` squares, each
+    two 6-node triangles."""
+    side = 2 * divisions + 1
+    step = 10.0 / (side - 1)
+
+    def node(i: int, j: int) -> int:
+        return i * side + j + 1
+
+    nodes = {node(i, j): (i * step, j * step, 0.0) for i in range(side) for j in range(side)}
+    faces = []
+    for i in range(0, side - 1, 2):
+        for j in range(0, side - 1, 2):
+            for a, b, c in (((i, j), (i + 2, j), (i + 2, j + 2)), ((i, j), (i + 2, j + 2), (i, j + 2))):
+                mid = [((p[0] + q[0]) // 2, (p[1] + q[1]) // 2) for p, q in ((a, b), (b, c), (c, a))]
+                ids = tuple(node(*v) for v in (a, b, c, *mid))
+                centroid = tuple(sum(nodes[node(*v)][k] for v in (a, b, c)) / 3 for k in range(3))
+                faces.append(TriFace(ids, centroid, (0, 0, 1), step * step * 2))
+    return Mesh(nodes, [], faces, 2 * step)
+
+
+def test_coarse_contact_maps_onto_the_fine_mesh_face_by_face():
+    coarse, fine = _grid_plate_mesh(2), _grid_plate_mesh(4)
+
+    def supports(mesh: Mesh) -> list[Supports]:
+        corner = min(mesh.nodes, key=lambda n: sum(mesh.nodes[n]))  # (0, 0, 0)
+        wall = Supports(frozenset({corner}), (True, True, True), "wall")
+        return [wall, Supports(frozenset(mesh.nodes), (False, False, True), "base", (0, 0, 1))]
+
+    regions = supports(coarse)
+    near_side = frozenset(n for f in coarse.faces if f.centroid[0] < 5 for n in f.nodes)
+    contact = [regions[0], dataclasses.replace(regions[1], nodes=near_side)]
+    wall, base = map_contact(coarse, regions, contact, fine, supports(fine))
+    assert wall == supports(fine)[0]  # not push-only: as it is
+    assert base.nodes == {n for f in fine.faces if f.centroid[0] < 5 for n in f.nodes}
+    assert map_contact(coarse, regions, regions, fine, supports(fine))[1].nodes == frozenset(fine.nodes)
+    released = [regions[0], dataclasses.replace(regions[1], nodes=frozenset())]
+    assert map_contact(coarse, regions, released, fine, supports(fine))[1].nodes == supports(fine)[0].nodes
+
+
+@needs_solvers
+@pytest.mark.parametrize(
+    ("part", "most_solves"),
+    [(resting_beam_part(-LOAD_N), 2), (screwed_beam_part(), 3)],
+    ids=["pressed", "preloaded"],
+)
+def test_the_fine_mesh_starts_its_contact_search_from_the_coarse_mesh_and_ends_where_it_would(
+    tmp_path, part, most_solves
+):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+
+    def run(seed: bool) -> tuple[FemResult, int]:
+        options = RunOptions(size=4.0, refine="always", graded=False, seed_contact=seed)
+        lines: list[str] = []
+        result = analyze(part, tmp_path / str(seed), options, lines.append, stl)
+        fine = lines[next(i for i, line in enumerate(lines) if line.startswith("  fine mesh")) :]
+        return result, sum(line.startswith("    solving") for line in fine)
+
+    (seeded, seeded_solves), (scratch, scratch_solves) = run(True), run(False)
+    assert seeded_solves < scratch_solves
+    assert seeded_solves <= most_solves
+    for criterion, other in zip(seeded.criteria, scratch.criteria, strict=True):
+        assert criterion.value == pytest.approx(other.value, rel=1e-3), criterion.name
+    assert seeded.notes == scratch.notes  # the same share of each support in contact
+    # the beam hardly moves on its base, so the two meshes' convergence check fails alike
+    assert [c.ok for c in seeded.checks] == [c.ok for c in scratch.checks]
 
 
 def test_a_stiffness_is_positive_not_on_a_preloaded_seat_and_serialized_only_when_set():

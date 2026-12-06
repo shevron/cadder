@@ -63,7 +63,10 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   part presses into its base are taken back. Contact is judged per face, because a quadratic
   face's corner and mid-edge nodes carry forces of opposite sign. When the fixed supports hold
   the part on their own, the search starts out of contact. A lifted part then lets go in one
-  solve instead of peeling off a row of faces per solve. The report notes how much of each
+  solve instead of peeling off a row of faces per solve. A finer mesh starts from the contact the
+  coarse one ended with (each fine face takes the state of the nearest coarse face), so it
+  usually settles in a pass or two. The log shows, per pass, how many nodes changed and how many
+  are in contact. The report notes how much of each
   push-only support stayed in contact. Its stress peaks at the edge of that contact, not at the edge of the
   region, so strength is judged away from the contact's outline (as from any patch edge). With
   `clearance_mm` the support has play: its base is that far from the part, which touches it only
@@ -145,7 +148,8 @@ exported in its analysis frame with 20-facet holes (`CADDER_FN=20`, in a subproc
 meshed (quadratic tetrahedra, fine near loads and supports) and solved per load case. A second,
 finer mesh is solved only when some criterion is between **0.6 and 1.6** of its limit (or with
 `--refine always`), and then the two are compared. Load cases that are multiples of each other
-are solved once, in parallel. A small part takes about 10 s, a large bracket about 30-40 s with
+are solved once, in parallel. With a push-only support, only a positive multiple is scaled, and
+not when the support has play: a larger load closes more of the gap. A small part takes about 10 s, a large bracket about 30-40 s with
 pictures.
 
 **Several parts: one process per part, in parallel.** `cadder fem A B C` checks the parts one

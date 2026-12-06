@@ -271,9 +271,10 @@ def _mesh_and_solve(
     tag: str,
     options: RunOptions,
     log: Callable[[str], None],
+    seed: Solved | None = None,
 ) -> Solved:
-    """Mesh every piece and solve; if CalculiX fails on the mesh, mesh again with the next gmsh
-    setting."""
+    """Mesh every piece and solve (push-only contact starting from ``seed``'s, if given); if
+    CalculiX fails on the mesh, mesh again with the next gmsh setting."""
     first = 0
     while first < len(STRATEGIES):
         meshes = [
@@ -302,6 +303,7 @@ def _mesh_and_solve(
                 log,
                 options.solver,
                 _bond_ties(subject, mesh, views, ranges, bonded),
+                seed,
             )
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
@@ -435,6 +437,8 @@ class RunOptions:
     #: folder of the official results a diagnostic run is compared with (``None``: compare with
     #: the previous run in the same folder)
     reference: Path | None = None
+    #: the fine mesh's contact search starts from the coarse mesh's (``False``: from scratch, to compare)
+    seed_contact: bool = True
 
 
 def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: RunOptions) -> SizeField:
@@ -786,7 +790,8 @@ def analyze(
     if refine:
         log(f"  a criterion is within {REFINE_BAND} of its limit: refining the mesh")
         finer = [sizes.scaled(1 / REFINEMENT) for sizes in size_fields]
-        final = _mesh_and_solve(subject, stls, finer, work, "fine", options, log)
+        seed = first if options.seed_contact else None
+        final = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed)
         tag = "fine"
         criteria = _judge(subject, final, first)
         result.checks += _convergence(spec, first, final)
