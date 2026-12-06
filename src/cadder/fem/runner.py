@@ -338,6 +338,30 @@ def _mesh_and_solve(
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
 
+def _rough_contact(
+    subject: Subject,
+    stls: Sequence[Path],
+    size_fields: Sequence[SizeField],
+    work: Path,
+    options: RunOptions,
+    log: Callable[[str], None],
+) -> Solved | None:
+    """The load cases solved on a mesh rougher than the coarse one, where finding the push-only
+    supports' contact takes the same passes for a fraction of the cost; ``None`` without push-only
+    supports, when not seeding, or if the rough mesh can't be solved (the coarse one then searches
+    from scratch)."""
+    if not options.seed_contact or not any(s.pushes is not None for s in subject.spec.supports):
+        return None
+    rougher = [sizes.scaled(REFINEMENT) for sizes in size_fields]
+    try:
+        return _mesh_and_solve(subject, stls, rougher, work, "rough", options, log)
+    except SolverMissingError:
+        raise
+    except RuntimeError as exc:
+        log(f"  no contact from a rough mesh ({str(exc)[:70]}); the coarse mesh searches from scratch")
+        return None
+
+
 def ccx_limit(options: RunOptions, tets: int, reference: Solved | None = None) -> float | None:
     """CPU seconds one CalculiX run on ``tets`` tetrahedra may take (``None``: no limit): the
     ``ccx_timeout`` asked for, else what the slowest run on ``reference`` (a coarser mesh of the
@@ -468,7 +492,8 @@ class RunOptions:
     #: folder of the official results a diagnostic run is compared with (``None``: compare with
     #: the previous run in the same folder)
     reference: Path | None = None
-    #: the fine mesh's contact search starts from the coarse mesh's (``False``: from scratch, to compare)
+    #: push-only contact is searched first on a rougher mesh, and each finer mesh starts from the
+    #: contact the one before found (``False``: every mesh from scratch, to compare)
     seed_contact: bool = True
     #: CPU seconds one CalculiX run may take (0: no limit; ``None``: from the mesh size, and on the
     #: fine mesh from how long the coarse mesh's runs took)
@@ -727,7 +752,7 @@ def _baseline(path: Path, source: str) -> dict[str, object]:
 
 def _keep_only(work: Path, tag: str) -> None:
     """Keep the files of mesh ``tag`` under the fixed name ``final``; delete the others."""
-    for path in list(work.glob("coarse*")) + list(work.glob("fine*")):
+    for path in [*work.glob("rough*"), *work.glob("coarse*"), *work.glob("fine*")]:
         if path.name.split(".")[0].split("_")[0] == tag:
             path.rename(path.with_name("final" + path.name[len(tag) :]))
         else:
@@ -816,7 +841,8 @@ def analyze(
     ]
     stls = [c.path for c in cleans]
 
-    first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log)
+    rough = _rough_contact(subject, stls, size_fields, work, options, log)
+    first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough)
     criteria = _judge(subject, first, None)
     near_limit = any(REFINE_BAND[0] <= c.utilization <= REFINE_BAND[1] for c in criteria)
     refine = options.refine == "always" or (options.refine == "auto" and near_limit)
@@ -840,6 +866,8 @@ def analyze(
             f"single mesh ({len(first.mesh.tets)} tets): no criterion within {REFINE_BAND} of its "
             "limit, so refinement would not change a verdict"
         )
+    if rough is not None:
+        result.notes.append(f"push-only contact first found on a rough mesh ({len(rough.mesh.tets)} tets)")
     result.criteria = criteria
     result.notes += final.notes
     result.checks += _equilibrium(spec, final)
@@ -858,7 +886,7 @@ def analyze(
         if subject.single
         else {piece.name: sizes for piece, sizes in zip(subject.pieces, near_far, strict=True)},
         "tets": len(final.mesh.tets),
-        "solves": first.solves + (final.solves if final is not first else 0),
+        "solves": (rough.solves if rough else 0) + first.solves + (final.solves if final is not first else 0),
         "stl_triangles": sum(c.triangles for c in cleans),
         "stl_triangles_dropped": sum(c.dropped for c in cleans),
     }

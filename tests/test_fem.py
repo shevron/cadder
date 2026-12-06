@@ -233,7 +233,7 @@ def screwed_beam_part() -> PrintedPart:
 def test_a_push_only_support_lets_go_where_the_part_lifts_and_holds_where_it_presses(tmp_path):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
-    options = RunOptions(size=4.0, refine="never", graded=False)
+    options = RunOptions(size=4.0, refine="never", graded=False, seed_contact=False)  # how a search starts
     lifted = analyze(resting_beam_part(LOAD_N), tmp_path / "up", options, lambda _: None, stl)
     pressed = analyze(resting_beam_part(-LOAD_N), tmp_path / "down", options, lambda _: None, stl)
     free = analyze(beam_part((0, 0, 1)), tmp_path / "free", options, lambda _: None, stl)
@@ -758,31 +758,46 @@ def test_coarse_contact_maps_onto_the_fine_mesh_face_by_face():
     assert map_contact(coarse, regions, released, fine, supports(fine))[1].nodes == supports(fine)[0].nodes
 
 
+def _solves_per_mesh(lines: list[str]) -> dict[str, int]:
+    """CalculiX runs on each mesh (rough, coarse, fine), from a check's log."""
+    counts: dict[str, int] = {}
+    mesh = ""
+    for line in lines:
+        if line.startswith("  ") and line.split()[1:2] == ["mesh:"]:
+            mesh = line.split()[0]
+        elif line.startswith("    solving"):
+            counts[mesh] = counts.get(mesh, 0) + 1
+    return counts
+
+
 @needs_solvers
 @pytest.mark.parametrize(
-    ("part", "most_solves"),
+    ("part", "most_fine_solves"),
     [(resting_beam_part(-LOAD_N), 2), (screwed_beam_part(), 3)],
     ids=["pressed", "preloaded"],
 )
-def test_the_fine_mesh_starts_its_contact_search_from_the_coarse_mesh_and_ends_where_it_would(
-    tmp_path, part, most_solves
+def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_where_it_would(
+    tmp_path, part, most_fine_solves
 ):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
 
-    def run(seed: bool) -> tuple[FemResult, int]:
+    def run(seed: bool) -> tuple[FemResult, dict[str, int]]:
         options = RunOptions(size=4.0, refine="always", graded=False, seed_contact=seed)
         lines: list[str] = []
         result = analyze(part, tmp_path / str(seed), options, lines.append, stl)
-        fine = lines[next(i for i, line in enumerate(lines) if line.startswith("  fine mesh")) :]
-        return result, sum(line.startswith("    solving") for line in fine)
+        return result, _solves_per_mesh(lines)
 
     (seeded, seeded_solves), (scratch, scratch_solves) = run(True), run(False)
-    assert seeded_solves < scratch_solves
-    assert seeded_solves <= most_solves
+    assert "rough" in seeded_solves and "rough" not in scratch_solves
+    assert seeded_solves["coarse"] < scratch_solves["coarse"]
+    assert seeded_solves["fine"] < scratch_solves["fine"]
+    assert seeded_solves["fine"] <= most_fine_solves
     for criterion, other in zip(seeded.criteria, scratch.criteria, strict=True):
         assert criterion.value == pytest.approx(other.value, rel=1e-3), criterion.name
-    assert seeded.notes == scratch.notes  # the same share of each support in contact
+    rough = [n for n in seeded.notes if n.startswith("push-only contact first found on a rough mesh")]
+    assert len(rough) == 1
+    assert [n for n in seeded.notes if n not in rough] == scratch.notes  # the same share of each in contact
     # the beam hardly moves on its base, so the two meshes' convergence check fails alike
     assert [c.ok for c in seeded.checks] == [c.ok for c in scratch.checks]
 
