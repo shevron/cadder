@@ -1,5 +1,5 @@
-"""Metric fasteners: ISO 4762 socket head cap screws, ISO 4032 hex nuts,
-ISO 7089 washers. Dimensions in mm.
+"""Metric fasteners: ISO 4762 socket head cap screws, DIN 7984 low-head cap screws, ISO 4032 hex
+nuts, ISO 7089 washers. Dimensions in mm.
 
 A screw's ``seat`` handle is where it meets the hole's handle (the underside of a cap screw's
 head), its z axis down the shank. A countersunk screw's head is flush with the surface instead:
@@ -118,6 +118,39 @@ class SocketHeadScrew(Hardware):
             "seat": axial_handle(0, DOWN, "screw_seat", self.size),
             "tip": axial_handle(-self.length, DOWN, "screw_tip", self.size),
         }
+
+
+#: DIN 7984 low-head cap screws: head height (the head's diameter is ISO 4762's) and hex key size
+LOW_HEAD: dict[float, tuple[float, float]] = {3: (2.0, 2.0), 4: (2.8, 2.5), 5: (3.5, 3.0)}
+
+
+@dataclass(frozen=True)
+class LowHeadScrew(SocketHeadScrew):
+    """Low-head cap screw (DIN 7984): an ISO 4762 head diameter on a lower head, with a smaller
+    hex key. Origin and handles as :class:`SocketHeadScrew`."""
+
+    def __post_init__(self) -> None:
+        if self.size not in LOW_HEAD:
+            raise ValueError(f"No DIN 7984 data for M{self.size:g}; known: {sorted(LOW_HEAD)}")
+        super().__post_init__()
+
+    @property
+    def head_height(self) -> float:
+        """The head's height."""
+        return LOW_HEAD[self.size][0]
+
+    @property
+    def key(self) -> float:
+        """The hex key size (across flats)."""
+        return LOW_HEAD[self.size][1]
+
+    def designation(self) -> str:
+        return f"Low-head cap screw M{self.size:g}×{self.length:g} (DIN 7984)"
+
+    def build(self) -> Solid:
+        head = cylinder(d=metric(self.size).head_dia, h=self.head_height, fn=24)
+        shank = cylinder(d=self.size, h=self.length, fn=16).translate([0, 0, -self.length])
+        return (head | shank).color("DimGray")
 
 
 @dataclass(frozen=True)

@@ -21,6 +21,7 @@ from cadder.hardware import (
     Hardware,
     HexNut,
     Hinge,
+    LowHeadScrew,
     Nema17,
     RectTube,
     RoundTube,
@@ -47,6 +48,7 @@ PARTS: dict[str, Hardware] = {
     "c14_inlet": C14Inlet(),
     "xt60_female": Xt60Female(),
     "shcs": SocketHeadScrew(3, 12),
+    "low_head_screw": LowHeadScrew(5, 25),
     "countersunk_screw": CountersunkScrew(3, 10, 6),
     "hex_nut": HexNut(5),
     "washer": Washer(5),
@@ -99,6 +101,18 @@ def test_name_says_what_to_buy():
     assert Bearing(4, 13, 5).name == "Bearing 4×13×5"
     assert VSlot(520, (1, 2)).name == "V-slot 2040 × 520"
     assert SocketHeadScrew(5, 42).description == "Socket head cap screw (ISO 4762)"
+
+
+def test_low_head_screw():
+    """DIN 7984: the ISO 4762 head's diameter on a lower head; an unknown size is refused."""
+    low, iso = LowHeadScrew(5, 25), SocketHeadScrew(5, 25)
+    assert low.name == "Low-head cap screw M5×25 (DIN 7984)"
+    assert (low.head_height, low.key) == (3.5, 3.0)
+    (lo, hi), (iso_lo, iso_hi) = bounding_box(low.solid()), bounding_box(iso.solid())
+    assert hi[2] == 3.5 and iso_hi[2] == 5 and hi[0] - lo[0] == iso_hi[0] - iso_lo[0]
+    assert low != iso
+    with pytest.raises(ValueError, match="DIN 7984"):
+        LowHeadScrew(2.5, 10)
 
 
 def test_equal_specs_are_one_part():
