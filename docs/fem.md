@@ -160,10 +160,10 @@ pictures.
 seconds**, counted over all its threads, so another check running beside it slows it without
 using up its limit (macOS and Linux: it is the process's CPU limit, `ulimit -t`). Each mesh takes
 its limit from the one solved before it: how long that mesh's slowest run took, scaled by the
-number of tets to the power 1.5, five times over (the fine mesh from the coarse one, the coarse
+number of tets squared, five times over (the fine mesh from the coarse one, the coarse
 mesh from the rough one when push-only contact is found on a rough mesh first). The first mesh
-solved has a limit from its size alone (at least 900 CPU s, 1 CPU s per thousand tets to the power
-1.5). Every run logs its wall and CPU seconds. A run that hangs without working is stopped after
+solved has a limit from its size alone (at least 900 CPU s, else 0.1 CPU s times the thousands of
+tets squared). Every run logs its wall and CPU seconds. A run that hangs without working is stopped after
 twice its limit in wall time. `--ccx-timeout CPU_S` sets the limit of every run (`0`: no limit).
 When a run is stopped, or the check is interrupted (Ctrl-C), the load cases solved beside it are
 stopped too. If that happens on the fine mesh, the

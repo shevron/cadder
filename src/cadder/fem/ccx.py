@@ -20,10 +20,12 @@ from cadder.types import Vec3
 Tensor = tuple[float, float, float, float, float, float]  #: xx, yy, zz, xy, yz, zx
 
 #: CPU seconds (all threads together) one CalculiX run may take, from the mesh size alone: at least
-#: CCX_LIMIT_FLOOR_S, else CCX_CPU_S_PER_KTET for each thousand tets, to the power CCX_SIZE_EXPONENT.
-CCX_LIMIT_FLOOR_S, CCX_CPU_S_PER_KTET = 900.0, 1.0
-#: How a run's work grows with the mesh (tets to this power): about 1.5 on parts of 65k to 650k tets.
-CCX_SIZE_EXPONENT = 1.5
+#: CCX_LIMIT_FLOOR_S, else CCX_CPU_S_PER_KTET times the thousands of tets to the power
+#: CCX_SIZE_EXPONENT (15-25 times what runs of 170k and 650k tets took).
+CCX_LIMIT_FLOOR_S, CCX_CPU_S_PER_KTET = 900.0, 0.1
+#: How a run's work grows with the mesh (tets to this power): 1.5 to 2.2 measured on parts and
+#: bonded checks of 65k to 650k tets.
+CCX_SIZE_EXPONENT = 2.0
 #: A run's limit is this many times what a run on another mesh of the same subject predicts.
 CCX_LIMIT_SAFETY = 5.0
 #: Wall seconds a run may take per CPU second of its limit: stops a run that hangs without working.
