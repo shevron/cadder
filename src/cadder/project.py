@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Self, overload
 if TYPE_CHECKING:
     import typer
 
-    from cadder.assembly import Assembly, AssemblyCheck, AssemblyNode
+    from cadder.assembly import Assembly, AssemblyCheck, AssemblyNode, BondedCheck
     from cadder.drilling import DrilledBoard
     from cadder.freecad.model import FreeCadAssembly
     from cadder.part import MaterialPart, Part
@@ -100,6 +100,8 @@ class Project:
     #: so its tree is the project's (``bom`` lists it; the studio shows it as a tree)
     root_assembly: str | None = None
     assembly_checks: _Registry[AssemblyCheck] = _Registry(dict)
+    #: FEM checks of several parts glued together, in one model (name -> BondedCheck)
+    bonded_checks: _Registry[BondedCheck] = _Registry(dict)
     #: FreeCAD assemblies with rigid bodies and joints (the ``freecad`` command)
     freecad_assemblies: _Registry[FreeCadAssembly] = _Registry(dict)
     #: boards with drilling templates (the ``drilling`` command; ``all`` writes them too)

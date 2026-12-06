@@ -4,7 +4,8 @@ handles and FEM specs agree with their geometry, its assemblies build, its desig
 its code follows the rules no linter checks. Purchased parts and reference geometry are checked
 for their handles only.
 
-Each test names what it runs on by its parameter (``part``, ``assembly``, ``check``, ``region``);
+Each test names what it runs on by its parameter (``part``, ``assembly``, ``check``, ``region``,
+``bonded``, ``bonded_region``);
 :func:`pytest_generate_tests` fills them in from the project's registries, and a test of parts
 names the ones it checks in its name (:data:`PART_TESTS`).
 """
@@ -13,11 +14,13 @@ import json
 import math
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from pythonscad import union
 
-from cadder.assembly import Assembly, AssemblyCheck
+from cadder.assembly import Assembly, AssemblyCheck, BondedCheck
+from cadder.assembly.bonded import covering_checks
 from cadder.layout import pack
 from cadder.part import MaterialPart, Part
 from cadder.project import Project
@@ -27,9 +30,12 @@ from cadder.testing import bounding_box, flatten, handle_problems, shell_count, 
 from cadder.testing.code_rules import shadowing_offenders
 from cadder.testing.plugin import PROJECT_KEY
 
+if TYPE_CHECKING:
+    from pythonscad import Solid
 
-def _regions(part: MaterialPart) -> Iterator[tuple[str, Region]]:
-    """Every region of a part's FEM spec, labeled for test ids."""
+
+def _regions(part: MaterialPart | BondedCheck) -> Iterator[tuple[str, Region]]:
+    """Every region of a part's or bonded check's FEM spec, labeled for test ids."""
     spec = part.fem
     if spec is None:
         return
@@ -55,6 +61,19 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     project = metafunc.config.stash[PROJECT_KEY]
     parts = project.parts()
     function = metafunc.function.__name__
+    if "bonded_region" in metafunc.fixturenames:
+        bonded = project.bonded_checks()
+        metafunc.parametrize(
+            ("bonded", "bonded_region"),
+            [
+                pytest.param(check, region, id=f"{name}-{label}")
+                for name, check in bonded.items()
+                for label, region in _regions(check)
+            ],
+        )
+    elif "bonded" in metafunc.fixturenames:
+        bonded = project.bonded_checks()
+        metafunc.parametrize("bonded", list(bonded.values()), ids=list(bonded))
     if "region" in metafunc.fixturenames:
         params = [
             pytest.param(part, region, id=f"{name}-{label}")
@@ -122,14 +141,41 @@ def test_material_part_is_registered_and_serializes(part: MaterialPart, cadder_p
         mirrored = parts[part.mirror_of]
         assert isinstance(mirrored, MaterialPart) and mirrored.fem is not None, "mirror of a part with no FEM spec"
         assert data["fem_status"] == f"mirror of {part.mirror_of}"
+    elif part.fem is None and part.name in covering_checks(list(cadder_project.bonded_checks().values())):
+        assert data["fem_status"] == "missing"  # checked with the parts it is glued to
     else:
-        assert data["fem_status"] == "specified", "a structural part needs an FEM spec"
+        assert data["fem_status"] == "specified", "a structural part needs an FEM spec (or a bonded check)"
         assert data["fem"]["load_cases"] and data["fem"]["supports"]
 
 
 def test_fem_region_touches_the_part(part: MaterialPart, region: Region) -> None:
     """Every load, support and displacement-limit region reaches the part's material."""
     assert volume(part.analysis_geometry() & region.solid()) > 1e-6
+
+
+def _placed(check: BondedCheck) -> dict[str, Solid]:
+    """Each member's geometry, placed in the check's frame."""
+    return {m.name: m.part.analysis_geometry().align(m.placement) for m in check.members}
+
+
+def test_bonded_check_members_are_registered_and_bonds_touch_both(
+    bonded: BondedCheck, cadder_project: Project
+) -> None:
+    """A bonded check's parts are the registered ones, its data is JSON, and each bond's region
+    reaches both of the members it glues."""
+    parts = cadder_project.parts()
+    for part in bonded.parts():
+        assert parts.get(part.name) == part, f"{part.name} is not the registered part"
+    json.dumps(bonded.to_dict())
+    placed = _placed(bonded)
+    for bond in bonded.bonds:
+        for member in (bond.first, bond.second):
+            assert volume(placed[member] & bond.region.solid()) > 1e-6, f"bond {bond.first}-{bond.second}: {member}"
+
+
+def test_bonded_region_touches_a_member(bonded: BondedCheck, bonded_region: Region) -> None:
+    """Every load, support and displacement-limit region of a bonded check reaches a member."""
+    assert volume(union(*_placed(bonded).values()) & bonded_region.solid()) > 1e-6
 
 
 def test_assembly_check_members_and_criteria_exist(check: AssemblyCheck, cadder_project: Project) -> None:

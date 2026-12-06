@@ -1,21 +1,25 @@
 """Written results of a run: the Markdown report and the committed verdicts file."""
 
 import datetime
+import functools
 import hashlib
 import json
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 
+from cadder.assembly.bonded import BondedCheck, covering_checks
 from cadder.fem import verdicts as verdict_file
 from cadder.fem.runner import FemResult, criterion_key, export_part_stl
 from cadder.fem.stl import clean_stl
 from cadder.part import MaterialPart, Part
 
 
-def spec_hash(part: MaterialPart) -> str:
-    """Hash of everything the check depends on besides geometry (part properties)."""
-    return _data_hash(part.to_dict())
+def spec_hash(target: MaterialPart | BondedCheck) -> str:
+    """Hash of everything the check depends on besides geometry (a part's properties; a bonded
+    check's definition with its members' parts)."""
+    return _data_hash(target.to_dict())
 
 
 def _data_hash(data: object) -> str:
@@ -97,15 +101,29 @@ def markdown(result: FemResult) -> str:
     return "\n".join(lines)
 
 
-def update_verdicts(path: Path, part: MaterialPart, result: FemResult, geometry_hash: str) -> None:
-    """Record the verdict, date and input hashes of ``part`` in the committed verdicts file."""
+def geometry_hash(folder: Path, target: MaterialPart | BondedCheck) -> str:
+    """Hash of the geometry a result in ``folder`` was computed from: a part's cleaned STL; for a
+    bonded check, of its parts' (each in its analysis frame; their placements are in the spec)."""
+    if isinstance(target, MaterialPart):
+        return file_hash(folder / "part.stl")
+    return _parts_hash({part.name: file_hash(folder / f"part_{part.name}.stl") for part in target.parts()})
+
+
+def _parts_hash(hashes: Mapping[str, str]) -> str:
+    """One hash of several parts' geometry hashes."""
+    return _data_hash(dict(sorted(hashes.items())))
+
+
+def update_verdicts(path: Path, target: MaterialPart | BondedCheck, result: FemResult, geometry: str) -> None:
+    """Record the verdict, date and input hashes of a part or bonded check in the committed
+    verdicts file."""
     entry = {
         "verdict": result.status.value,
         "date": datetime.date.today().isoformat(),
-        "geometry": geometry_hash,
-        "spec": spec_hash(part),
+        "geometry": geometry,
+        "spec": spec_hash(target),
     }
-    verdict_file.record(path, part.name, entry)
+    verdict_file.record(path, target.name, entry)
 
 
 def current_geometry_hash(name: str, project: str) -> str:
@@ -123,33 +141,49 @@ def status_lines(
     verdicts: Path,
     check_geometry: bool = True,
     project: str = "",
+    bonded: Mapping[str, BondedCheck] | None = None,
 ) -> list[str]:
-    """One line per part: its FEM state, and whether the last verdict is stale. Checking the
+    """One line per part, then per bonded check: its FEM state, and whether the last verdict is
+    stale. A part with no spec of its own that a bonded check covers says so. Checking the
     geometry exports each part from ``project`` (its spec)."""
     recorded = _recorded(verdicts)
+    bonded = bonded or {}
+    covered = covering_checks(list(bonded.values()))
+    geometry = functools.cache(partial(current_geometry_hash, project=project))
     lines = []
     for name in names:
         match parts.get(name):
             case MaterialPart() as part if part.unchecked_state() is None:
-                if name not in recorded:
-                    state = "never checked"
-                else:
-                    entry = recorded[name]
-                    stale = []
-                    if entry.get("spec") != spec_hash(part):
-                        stale.append("spec")
-                    if check_geometry and entry.get("geometry") != current_geometry_hash(name, project):
-                        stale.append("geometry")
-                    changed = " and ".join(stale)
-                    state = (
-                        f"STALE ({changed} changed since {entry['date']}; was {entry['verdict']})"
-                        if stale
-                        else f"{entry['verdict']} ({entry['date']})"
-                    )
+                state = _state(recorded.get(name), spec_hash(part), partial(geometry, name), check_geometry)
+            case MaterialPart() as part if part.fem is None and part.structural and name in covered:
+                state = f"checked in bonded check {', '.join(covered[name])}"
             case part:
                 state = (part.unchecked_state() if part else None) or "no material or FEM data yet"
         lines.append(f"{name:<28} {state}")
+    for name, check in bonded.items():
+        current = partial(_bonded_geometry, check, geometry)
+        state = _state(recorded.get(name), spec_hash(check), current, check_geometry)
+        lines.append(f"{'bonded ' + name:<28} {state}")
     return lines
+
+
+def _bonded_geometry(check: BondedCheck, geometry: Callable[[str], str]) -> str:
+    """A bonded check's geometry hash, from its parts' (``geometry``: a part's by name)."""
+    return _parts_hash({part.name: geometry(part.name) for part in check.parts()})
+
+
+def _state(entry: Mapping[str, str] | None, spec: str, geometry: Callable[[], str], check_geometry: bool) -> str:
+    """A check's state from its verdicts entry: never checked, its verdict, or stale (and why)."""
+    if entry is None:
+        return "never checked"
+    stale = []
+    if entry.get("spec") != spec:
+        stale.append("spec")
+    if check_geometry and entry.get("geometry") != geometry():
+        stale.append("geometry")
+    if stale:
+        return f"STALE ({' and '.join(stale)} changed since {entry['date']}; was {entry['verdict']})"
+    return f"{entry['verdict']} ({entry['date']})"
 
 
 def _recorded(path: Path) -> dict[str, dict[str, str]]:

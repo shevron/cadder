@@ -1,4 +1,4 @@
-"""Solving the load cases of a part on one mesh: scaling proportional cases, in parallel, and
+"""Solving the load cases of a part (or of bonded parts) on one mesh: scaling proportional cases, in parallel, and
 finding where push-only supports stay in contact."""
 
 import dataclasses
@@ -14,16 +14,17 @@ import numpy as np
 from cadder.fem import applied
 from cadder.fem.ccx import (
     DEFAULT_SOLVER,
+    Body,
+    BondTie,
     Results,
     RigidTie,
-    SolverMaterial,
     Supports,
     run_ccx,
     with_spring_reactions,
     write_input,
 )
-from cadder.fem.mesh import Mesh
-from cadder.part import MaterialPart, force_axis, push_axis
+from cadder.fem.mesh import Mesh, TriFace
+from cadder.part import FemSpec, force_axis, push_axis
 from cadder.types import Vec3
 
 #: Cores CalculiX may use in total (the performance cores of a laptop).
@@ -50,6 +51,11 @@ class Solved:
     #: the supports as each case ended: push-only ones keep only the nodes in contact
     supports: dict[str, list[Supports]]
     notes: list[str]  #: how much of each push-only support stayed in contact, per case
+    #: each body's mesh, numbered as in ``mesh`` (one, the whole mesh, for a single part)
+    views: list[Mesh] = dataclasses.field(default_factory=list)
+    #: the glued faces of each bond, its first member's and its second's, by label
+    #: (``"bond <first>-<second>"``)
+    bonded: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
 
 
 def proportional(base: Forces, other: Forces, tol: float = 1e-6) -> float | None:
@@ -137,8 +143,7 @@ def held_without_contact(mesh: Mesh, supports: Sequence[Supports]) -> bool:
 def _solve_case(
     name: str,
     mesh: Mesh,
-    material: SolverMaterial,
-    axis: Vec3,
+    bodies: Sequence[Body],
     supports: Sequence[Supports],
     ties: Sequence[RigidTie],
     forces: Mapping[str, Forces],
@@ -148,6 +153,7 @@ def _solve_case(
     threads: int,
     log: Callable[[str], None],
     start: Sequence[Supports] | None = None,
+    bonds: Sequence[BondTie] = (),
 ) -> tuple[Results, list[Supports], int]:
     """Write and solve one load case (its input file is ``<inp_stem>_<name>.inp``), again until
     its push-only supports hold only nodes in contact (from those in ``start``, if given); the
@@ -175,7 +181,7 @@ def _solve_case(
     changes: list[int] = []  # for each state in ``seen``, the nodes its own solve would change
     settle_on: list[Supports] | None = None  # a cycle's state, solved once more and kept
     for solves in range(1, MAX_CONTACT_SOLVES + 1):
-        write_input(inp, mesh, material, axis, active, forces[name], accelerations[name], solver, ties)
+        write_input(inp, mesh, bodies, active, forces[name], accelerations[name], solver, ties, bonds)
         log(
             f"    solving {name} on {len(mesh.tets)} tets ({threads} threads)"
             + (f", contact pass {solves}" if solves > 1 else "")
@@ -206,37 +212,44 @@ def _solve_case(
 
 
 def solve_cases(
-    part: MaterialPart,
+    spec: FemSpec,
     mesh: Mesh,
-    material: SolverMaterial,
+    bodies: Sequence[Body],
     work: Path,
     tag: str,
     log: Callable[[str], None],
     solver: str = DEFAULT_SOLVER,
+    bonds: Sequence[BondTie] = (),
 ) -> Solved:
-    """Solve every load case of ``part`` on ``mesh``."""
-    assert part.fem is not None
-    supports = applied.support_nodes(mesh, part.fem.supports)
-    ties = applied.rigid_ties(mesh, part.fem.rigid_bodies)
+    """Solve every load case of ``spec`` on ``mesh``, made of ``bodies`` tied by ``bonds``."""
+    supports = applied.support_nodes(mesh, spec.supports)
+    # a glued face is inside the joint: a support region reaching it doesn't hold it (CalculiX
+    # would leave the bond's forces on such a node out of the reactions)
+    glued = frozenset().union(*(b.glued for b in bonds))
+    supports = [dataclasses.replace(s, nodes=s.nodes - glued) for s in supports]
+    ties = applied.rigid_ties(mesh, spec.rigid_bodies)
+    # a node held by a support or a rigid body is not tied as well (CalculiX can't do both)
+    held = set().union(*(s.nodes for s in supports), *(t.nodes for t in ties))
+    bonds = [dataclasses.replace(b, nodes=b.nodes - held) for b in bonds]
     forces: dict[str, Forces] = {}
     body: dict[str, bool] = {}
     accelerations: dict[str, Vec3 | None] = {}
-    for case in part.fem.load_cases:
+    for case in spec.load_cases:
         f, acceleration = applied.case_loads(mesh, case, ties)
         forces[case.name], accelerations[case.name] = f, acceleration
         body[case.name] = acceleration is not None
 
     push_only = any(s.pushes is not None for s in supports)
-    preload = applied.preload_forces(mesh, part.fem.supports)
+    preload = applied.preload_forces(mesh, spec.supports)
     settle_solves, start, clamped, notes = 0, None, None, []
     if preload:
         supports, start, clamped, settle_solves = _settle(
-            supports, preload, mesh, material, part.axis, ties, solver, work / tag, log
+            supports, preload, mesh, bodies, ties, solver, work / tag, log, bonds
         )
         notes += _contact_notes("preload alone", supports, start)
     base_of: dict[str, tuple[str, float]] = {}
     bases: list[str] = []
-    for case in part.fem.load_cases:
+    for case in spec.load_cases:
         for earlier in bases:
             k = (
                 None
@@ -255,8 +268,7 @@ def solve_cases(
     run = partial(
         _solve_case,
         mesh=mesh,
-        material=material,
-        axis=part.axis,
+        bodies=bodies,
         supports=supports,
         ties=ties,
         forces=forces,
@@ -266,11 +278,12 @@ def solve_cases(
         threads=threads,
         log=log,
         start=start,
+        bonds=bonds,
     )
     with ThreadPoolExecutor(max_workers=len(bases)) as pool:
         solved = dict(zip(bases, pool.map(run, bases), strict=True))
     results, active = {}, {}
-    for case in part.fem.load_cases:
+    for case in spec.load_cases:
         base, k = base_of.get(case.name, (case.name, 1.0))
         if base != case.name:
             log(f"    {case.name}: {k:g} × {base} (linear, not solved again)")
@@ -280,7 +293,7 @@ def solve_cases(
         active[case.name] = solved[base][1]
         notes += _contact_notes(case.name, supports, solved[base][1])
     solves = settle_solves + sum(n for _, _, n in solved.values())
-    return Solved(mesh, results, forces, body, solves, ties, active, notes)
+    return Solved(mesh, results, forces, body, solves, ties, active, notes, [mesh])
 
 
 def _contact_notes(name: str, supports: Sequence[Supports], active: Sequence[Supports]) -> list[str]:
@@ -296,12 +309,12 @@ def _settle(
     supports: list[Supports],
     preload: Forces,
     mesh: Mesh,
-    material: SolverMaterial,
-    axis: Vec3,
+    bodies: Sequence[Body],
     ties: Sequence[RigidTie],
     solver: str,
     inp_stem: Path,
     log: Callable[[str], None],
+    bonds: Sequence[BondTie] = (),
 ) -> tuple[list[Supports], list[Supports], Results, int]:
     """Solve the screws' preloads alone, their head seats free along the screw: the supports with
     each seat then held where it settled, the contact the preload made, its results and the
@@ -317,8 +330,7 @@ def _settle(
     results, contact, solves = _solve_case(
         name,
         mesh,
-        material,
-        axis,
+        bodies,
         loose,
         ties,
         {name: preload},
@@ -327,6 +339,7 @@ def _settle(
         inp_stem,
         max(1, min(MAX_THREADS, os.cpu_count() or 1)),
         log,
+        bonds=bonds,
     )
     settled = []
     for s in supports:

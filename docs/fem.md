@@ -1,9 +1,10 @@
 # FEM checks
 
-How cadder checks that a part withstands its loads: how to write a part's FEM specification, how
-to run a check, and how to read a result. Code: `cadder.fem` (the runner), `cadder.part` (the
-specification), `cadder.regions` (where loads, supports and limits act). A project keeps its own
-list of which parts need a check, its materials and print profiles, and its shared load values.
+How cadder checks that a part (or several parts glued together) withstands its loads: how to write
+a part's FEM specification, how to run a check, and how to read a result. Code: `cadder.fem` (the
+runner), `cadder.part` (the specification), `cadder.regions` (where loads, supports and limits act).
+A project keeps its own list of which parts need a check, its materials and print profiles, and its
+shared load values.
 
 ## When a check is needed
 
@@ -229,6 +230,52 @@ from the recorded member results, and also after a `fem` of all its members. It 
 `fem/results/<assembly>/report.md` and `result.json` and records the verdict in
 `fem/verdicts.toml`; `fem-status` flags it stale when a member's recorded verdict changed.
 
+## Bonded checks: parts glued together
+
+A part's own check holds what it is fastened to as supports. That is wrong where parts are glued
+over whole faces, such as a plywood skin on timber stringers: each stiffens the other, and a part
+checked alone either pulls on a support where the glue line really is, or bends as the other part
+never lets it. A `BondedCheck` (`cadder.assembly`, the project's `bonded_checks` registry; C12)
+checks them in one model:
+
+```python
+BondedCheck(
+    name="panel",
+    description="skin glued on both rails",
+    members=(
+        Member.placed(model, "skin"),  # where the assembly places it
+        Member.placed(model, "rail_left"),
+        Member("rail_right", RAIL, handle([400, -12, 0]), mesh_size_mm=6),  # or placed by hand
+    ),
+    bonds=(Bond("skin", "rail_left", Box(...), "glue line"), Bond("skin", "rail_right", Box(...), "glue line")),
+    fem=FemSpec(load_cases=..., supports=..., displacement_limits=..., mesh_size_mm=4),
+)
+```
+
+- **Members** are registered `MaterialPart`s, each in its analysis frame, placed into the check's
+  frame by `placement` (a 4 × 4 matrix); `Member.placed(model, path)` takes it from a solved
+  assembly model. The same part may be placed twice under two member names. Each keeps its own
+  material, and its material axis turns with its placement. `mesh_size_mm` is a member's own
+  element size near loads and supports (default: the spec's).
+- **Bonds** glue two members where both have faces inside the bond's region that face each other
+  (opposite outward normals): give a thin box around the glued face. They are tied there: no
+  slip and no gap, as a glue line that holds (CalculiX's `*TIE`: the nodes of the finer mesh
+  follow the faces of the coarser one; nodes beyond the other's edge stay free, and the report
+  says how many). A node a support holds is not tied as well.
+- **Loads, supports and limits** are an ordinary `FemSpec` in the check's frame; a region acts on
+  the faces of every member it covers. Rigid bodies are not supported in a bonded check yet. A spec
+  has one set of supports, so load cases that need other supports are another check.
+- **Judging:** strength per member and load case (`strength/<member>/<case>`, by that member's
+  material), away from the edges of loaded and supported patches and from each bond's outline
+  (where a glued part ends on the other: a re-entrant corner, whose peak grows as the mesh gets
+  finer). Displacement limits look at the nodes of every member in their region.
+- **Running:** `cadder fem NAME` and `cadder part NAME --json` take a check's name; results go to
+  `fem/results/NAME/` (`member_<member>.stl` placed, `part_<part>.stl` as exported, one mesh per
+  member), the verdict to `fem/verdicts.toml` under the check's name. Its spec hash covers the
+  check with its members' part data, its geometry hash the parts' STLs; `cadder fem-status`
+  lists it after the parts. A structural part with no spec of its own that a bonded check covers
+  is listed as checked there.
+
 ## Limits of the method
 
 - FDM parts are not solid: the infill knockdown is a guess, and layer adhesion and under-extrusion
@@ -240,5 +287,7 @@ from the recorded member results, and also after a `fem` of all its members. It 
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin
   surfaces can give mesh-dependent local stresses. Read the pictures, not only the numbers.
-- One part at a time: effects across a machine (shaft sag, beam bending) need hand calculations
-  or an assembly check.
+- One part at a time, or glued parts in one bonded check: effects across a machine (shaft sag,
+  beam bending) need hand calculations or an assembly check. A bond is a glue line that holds:
+  the glue itself is not checked, and screws or other fasteners between members are not modeled
+  (only supports, or the bond).

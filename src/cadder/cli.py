@@ -96,9 +96,10 @@ def run_fem(
 
     assert isinstance(options, RunOptions)
     checks = project.assembly_checks()
+    bonded = project.bonded_checks()
     parts = project.material_parts()
     part_names = [n for n in names if n not in checks]
-    results = run_checks(parts, part_names, out, project.verdicts, options, record=record)
+    results = run_checks(parts, part_names, out, project.verdicts, options, record=record, bonded=bonded)
     statuses = [r.status.value for r in results]
     # an assembly is judged from its members' results, so after them
     wanted = [n for n in names if n in checks]
@@ -115,7 +116,8 @@ def fem_status(project: Project, check_geometry: bool) -> list[str]:
     from cadder.fem.report import status_lines
 
     parts = project.parts()
-    lines = status_lines(list(parts), parts, project.verdicts, check_geometry, project.spec)
+    bonded = project.bonded_checks()
+    lines = status_lines(list(parts), parts, project.verdicts, check_geometry, project.spec, bonded)
     checks = project.assembly_checks()
     return lines + assembly_status_lines(checks, project.material_parts(), project.verdicts)
 
@@ -236,8 +238,8 @@ def _csg_command(
 
 def _part_command(
     ctx: typer.Context,
-    name: Annotated[str | None, typer.Argument(help="Part name.")] = None,
-    list_all: Annotated[bool, typer.Option("--list", help="List all parts.")] = False,
+    name: Annotated[str | None, typer.Argument(help="Part name, or bonded check name.")] = None,
+    list_all: Annotated[bool, typer.Option("--list", help="List all parts and bonded checks.")] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print as JSON.")] = False,
     stl: Annotated[Path | None, typer.Option(help="Write the part (analysis frame) to this STL file.")] = None,
 ) -> None:
@@ -246,12 +248,15 @@ def _part_command(
     from cadder import report
 
     parts = project.parts()
+    bonded = project.bonded_checks()
     if stl is not None and name:
         report.export_part_stl(name, stl, parts)
     elif list_all or not name:
-        typer.echo(report.list_parts(parts))
+        typer.echo(report.list_parts(parts, bonded))
     else:
-        typer.echo(report.part_json(name, parts, project.notes) if as_json else report.part_text(name, parts))
+        typer.echo(
+            report.part_json(name, parts, project.notes, bonded) if as_json else report.part_text(name, parts, bonded)
+        )
 
 
 def _fem_command(
@@ -259,8 +264,8 @@ def _fem_command(
     names: Annotated[
         list[str],
         typer.Argument(
-            help="Part names, or assembly check names (judged from the members' recorded "
-            "results; checks whose members were all just checked are included)."
+            help="Part names, bonded check names, or assembly check names (judged from the members' "
+            "recorded results; checks whose members were all just checked are included)."
         ),
     ],
     size: Annotated[float | None, typer.Option(help="Element size near loads in mm (default by size).")] = None,

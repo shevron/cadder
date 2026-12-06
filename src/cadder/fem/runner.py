@@ -12,8 +12,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
+
+from cadder.assembly.bonded import Bond, BondedCheck
 from cadder.fem import applied
-from cadder.fem.ccx import DEFAULT_SOLVER, Results, SolverMaterial, Supports, Tensor
+from cadder.fem.ccx import BOND_TOLERANCE_MM, DEFAULT_SOLVER, Body, BondTie, Results, SolverMaterial, Tensor
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -28,17 +31,20 @@ from cadder.fem.mesh import (
     STRATEGIES,
     Mesh,
     SizeField,
+    TriFace,
     cover_region,
+    element_faces,
+    merge_meshes,
     mesh_stl,
     nodes_in_region,
     patch_edge_nodes,
 )
 from cadder.fem.solve import Forces, Solved, solve_cases
-from cadder.fem.stl import CleanStl, clean_stl
+from cadder.fem.stl import CleanStl, clean_stl, place_stl
 from cadder.fem.viz import node_utilization, render, write_case_data
-from cadder.part import MaterialPart
+from cadder.part import FemSpec, MaterialPart
 from cadder.regions import Region
-from cadder.types import Vec3
+from cadder.types import Matrix, Vec3
 
 #: Facet count for the part's STL: coarse holes keep the mesher fast.
 FEM_FACETS = 20
@@ -128,6 +134,51 @@ def export_part_stl(name: str, dest: Path, project: str) -> None:
         raise RuntimeError(f"STL export of {name} failed: {result.stderr.strip()[-300:]}")
 
 
+#: Two faces face each other (a bond) when the cosine between their normals is below minus this.
+FACING_COS = 0.95
+
+
+@dataclass(frozen=True)
+class Piece:
+    """One body of a check: a part, or a member of a bonded check placed in the check's frame."""
+
+    name: str
+    part: MaterialPart
+    axis: Vec3  #: the material axis in the check's frame
+    placement: Matrix | None = None  #: the part's analysis frame → the check's (``None``: the same)
+    mesh_size_mm: float | None = None  #: its own element size near loads (``None``: the spec's)
+
+
+@dataclass(frozen=True)
+class Subject:
+    """What a check analyzes: one part, or several bonded parts in one frame."""
+
+    target: MaterialPart | BondedCheck
+    spec: FemSpec
+    pieces: tuple[Piece, ...]
+    bonds: tuple[Bond, ...] = ()
+
+    @property
+    def name(self) -> str:
+        """The check's name (the part's, or the bonded check's)."""
+        return self.target.name
+
+    @property
+    def single(self) -> bool:
+        """It is one part's own check."""
+        return isinstance(self.target, MaterialPart)
+
+
+def subject_of(target: MaterialPart | BondedCheck) -> Subject:
+    """What a check of ``target`` analyzes."""
+    if isinstance(target, BondedCheck):
+        pieces = tuple(Piece(m.name, m.part, m.axis, m.placement, m.mesh_size_mm) for m in target.members)
+        return Subject(target, target.fem, pieces, target.bonds)
+    if target.fem is None:
+        raise applied.SpecError(f"{target.name} has no FEM spec (fem_status: {target.fem_status})")
+    return Subject(target, target.fem, (Piece(target.name, target, target.axis),))
+
+
 def _solver_material(part: MaterialPart) -> SolverMaterial:
     """The part's effective material in solver units."""
     eff = part.effective_properties()
@@ -142,29 +193,127 @@ def _solver_material(part: MaterialPart) -> SolverMaterial:
     )
 
 
+def _facing(faces: Sequence[TriFace], others: Sequence[TriFace]) -> list[TriFace]:
+    """The faces that lie on one of the ``others``, facing it: opposite outward normals, in its
+    plane (within the bond tolerance) and near it."""
+    if not faces or not others:
+        return []
+    centroids = np.array([f.centroid for f in others])
+    normals = np.array([f.normal for f in others])
+    reach = 2 * math.sqrt(2 * max(f.area for f in (*faces, *others)))  # about two element edges
+    found = []
+    for face in faces:
+        normal, offset = np.array(face.normal), centroids - np.array(face.centroid)
+        near = (
+            (normals @ normal < -FACING_COS)
+            & (np.abs(offset @ normal) <= BOND_TOLERANCE_MM)
+            & (np.linalg.norm(offset, axis=1) <= reach)
+        )
+        if near.any():
+            found.append(face)
+    return found
+
+
+def _bonded_faces(subject: Subject, views: Sequence[Mesh]) -> list[tuple[Bond, list[TriFace], list[TriFace]]]:
+    """Each bond with the faces of its first and second member that are glued: inside its region,
+    facing each other."""
+    names = [piece.name for piece in subject.pieces]
+    found = []
+    for bond in subject.bonds:
+        first = [c.face for c in cover_region(views[names.index(bond.first)], bond.region)]
+        second = [c.face for c in cover_region(views[names.index(bond.second)], bond.region)]
+        first, second = _facing(first, second), _facing(second, first)
+        if not first or not second:
+            raise applied.SpecError(
+                f"bond {bond.first}-{bond.second}: its region holds no faces of both members that face each other"
+            )
+        found.append((bond, first, second))
+    return found
+
+
+def _bond_ties(
+    subject: Subject,
+    mesh: Mesh,
+    views: Sequence[Mesh],
+    ranges: Sequence[range],
+    bonded: Sequence[tuple[Bond, list[TriFace], list[TriFace]]],
+) -> list[BondTie]:
+    """The ties of the bonds: the nodes of the member with the finer mesh tied to the other's faces."""
+    names = [piece.name for piece in subject.pieces]
+    ties = []
+    for bond, first, second in bonded:
+        one, other = names.index(bond.first), names.index(bond.second)
+        nodes_from, faces_of, master = (
+            (first, second, other)
+            if views[one].size <= views[other].size
+            else (
+                second,
+                first,
+                one,
+            )
+        )
+        ties.append(
+            BondTie(
+                f"{bond.first}-{bond.second}",
+                frozenset(n for f in nodes_from for n in f.nodes if bond.region.contains(mesh.nodes[n])),
+                tuple(element_faces(mesh, ranges[master], faces_of)),
+                frozenset(n for f in (*first, *second) for n in f.nodes),
+            )
+        )
+    return ties
+
+
 def _mesh_and_solve(
-    part: MaterialPart,
-    stl: Path,
-    size_field: SizeField,
+    subject: Subject,
+    stls: Sequence[Path],
+    size_fields: Sequence[SizeField],
     work: Path,
     tag: str,
     options: RunOptions,
     log: Callable[[str], None],
 ) -> Solved:
-    """Mesh and solve; if CalculiX fails on the mesh, mesh again with the next gmsh setting."""
-    material = _solver_material(part)
+    """Mesh every piece and solve; if CalculiX fails on the mesh, mesh again with the next gmsh
+    setting."""
     first = 0
     while first < len(STRATEGIES):
-        mesh = mesh_stl(stl, size_field, work, tag, first)
-        log(f"  {tag} mesh: {len(mesh.tets)} tets")
+        meshes = [
+            mesh_stl(stl, sizes, work, tag if subject.single else f"{tag}_mesh_{piece.name}", first)
+            for piece, stl, sizes in zip(subject.pieces, stls, size_fields, strict=True)
+        ]
+        mesh, views, ranges = merge_meshes(meshes)
+        sizes = (
+            ""
+            if subject.single
+            else " (" + ", ".join(f"{p.name} {len(v.tets)}" for p, v in zip(subject.pieces, views, strict=True)) + ")"
+        )
+        log(f"  {tag} mesh: {len(mesh.tets)} tets{sizes}")
+        bodies = [
+            Body(piece.name, _solver_material(piece.part), piece.axis, elements)
+            for piece, elements in zip(subject.pieces, ranges, strict=True)
+        ]
+        bonded = _bonded_faces(subject, views)
         try:
-            return solve_cases(part, mesh, material, work, tag, log, options.solver)
+            solved = solve_cases(
+                subject.spec,
+                mesh,
+                bodies,
+                work,
+                tag,
+                log,
+                options.solver,
+                _bond_ties(subject, mesh, views, ranges, bonded),
+            )
         except RuntimeError as exc:
-            if "CalculiX failed" not in str(exc) or mesh.strategy + 1 >= len(STRATEGIES):
+            strategy = max(m.strategy for m in meshes)
+            if "CalculiX failed" not in str(exc) or strategy + 1 >= len(STRATEGIES):
                 raise
             log(f"    CalculiX failed on the {tag} mesh ({str(exc)[:70]}); meshing again")
-            first = mesh.strategy + 1
-    raise RuntimeError(f"no usable {tag} mesh of {part.name}")
+            first = strategy + 1
+            continue
+        solved.views = views
+        solved.bonded = {f"bond {b.first}-{b.second}": (one, other) for b, one, other in bonded}
+        return solved
+    raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
 
 def _strengths(part: MaterialPart, sustained: bool) -> Strengths:
@@ -201,13 +350,12 @@ def _stress_detail(stress: Tensor, axis: Vec3, allow: Strengths, section_mean: f
     )
 
 
-def _named_regions(part: MaterialPart) -> list[tuple[str, Region]]:
-    """Labeled regions of the part's supports and loads (where the mesh needs to be fine)."""
-    assert part.fem is not None
-    named = [(f"support {sup.name}", sup.region) for sup in part.fem.supports]
-    for body in part.fem.rigid_bodies:
+def _named_regions(spec: FemSpec) -> list[tuple[str, Region]]:
+    """Labeled regions of the supports and loads (where the mesh needs to be fine)."""
+    named = [(f"support {sup.name}", sup.region) for sup in spec.supports]
+    for body in spec.rigid_bodies:
         named += [(f"rigid body {body.name} seat #{index}", seat) for index, seat in enumerate(body.seats, start=1)]
-    for case in part.fem.load_cases:
+    for case in spec.load_cases:
         for index, load in enumerate(case.loads, start=1):
             region = getattr(load, "region", None)
             if region is not None:
@@ -215,33 +363,35 @@ def _named_regions(part: MaterialPart) -> list[tuple[str, Region]]:
     return named
 
 
-def _load_regions(part: MaterialPart) -> list[Region]:
-    """Regions of the part's loads and supports."""
-    return [region for _, region in _named_regions(part)]
+def _load_regions(spec: FemSpec) -> list[Region]:
+    """Regions of the loads and supports."""
+    return [region for _, region in _named_regions(spec)]
 
 
-def _patch_edges(part: MaterialPart, mesh: Mesh, contact: Sequence[Supports] = ()) -> dict[str, set[int]]:
-    """Nodes on the outline of every loaded and supported patch, by label. A push-only support's
-    patch is the part of it still in contact (``contact``: the supports as a load case ended),
-    since its stress peaks at the edge of that contact, not at the edge of the region."""
-    touching = {s.name: s.nodes for s in contact if s.pushes is not None}
+def _patch_edges(spec: FemSpec, solved: Solved, case: str) -> dict[str, set[int]]:
+    """Nodes on the outline of every loaded, supported and bonded patch, by label. A push-only
+    support's patch is the part of it still in contact as the load case ended, since its stress
+    peaks at the edge of that contact, not at the edge of the region. A bond's outline is where a
+    glued part ends on the other: a re-entrant corner."""
+    mesh = solved.mesh
+    touching = {s.name: s.nodes for s in solved.supports.get(case, ()) if s.pushes is not None}
     edges = {}
-    for label, region in _named_regions(part):
+    for label, region in _named_regions(spec):
         faces = [c.face for c in cover_region(mesh, region)]
         held = touching.get(label.removeprefix("support ")) if label.startswith("support ") else None
         if held is not None:
             faces = [f for f in faces if held.issuperset(f.nodes)]
         edges[label] = patch_edge_nodes(faces)
+    for label, (first, second) in solved.bonded.items():
+        edges[label] = patch_edge_nodes(first) | patch_edge_nodes(second)
     return edges
 
 
-def _excluded_nodes(part: MaterialPart, mesh: Mesh, contact: Sequence[Supports] = ()) -> set[int]:
-    """Nodes near the edges of loaded and supported patches (push-only ones: of their contact),
-    where stress peaks are artifacts."""
-    edge: set[int] = set()
-    for nodes in _patch_edges(part, mesh, contact).values():
-        edge |= nodes
-    return near_nodes(mesh, edge, 1.5 * mesh.size)
+def _excluded_nodes(spec: FemSpec, solved: Solved, case: str, size: float) -> set[int]:
+    """Nodes near the edges of loaded, supported (push-only ones: of their contact) and bonded
+    patches, within 1.5 element sizes ``size``: stress peaks there are artifacts."""
+    edge: set[int] = set().union(*_patch_edges(spec, solved, case).values())
+    return near_nodes(solved.mesh, edge, 1.5 * size)
 
 
 def _nearest_patch(mesh: Mesh, node: int, edges: dict[str, set[int]]) -> tuple[str, float]:
@@ -287,9 +437,10 @@ class RunOptions:
     reference: Path | None = None
 
 
-def _size_field(part: MaterialPart, extent: float, options: RunOptions) -> SizeField:
-    """Element sizes: fine near the loads and supports, coarser elsewhere."""
-    spec_size = part.fem.mesh_size_mm if part.fem is not None else None
+def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: RunOptions) -> SizeField:
+    """Element sizes of a piece: fine near the loads and supports, coarser elsewhere. ``own_size``
+    is a bonded member's own size near loads (``None``: the spec's)."""
+    spec_size = own_size or spec.mesh_size_mm
     default = SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE
     near = options.size or spec_size or default
     if not options.graded:
@@ -297,7 +448,7 @@ def _size_field(part: MaterialPart, extent: float, options: RunOptions) -> SizeF
     far = GRADING * near if spec_size else min(GRADING * near, MAX_FAR_SIZE)
     margin = 2 * near
     boxes = []
-    for region in _load_regions(part):
+    for region in _load_regions(spec):
         low, high = region.bounds()
         boxes.append(
             (
@@ -308,57 +459,72 @@ def _size_field(part: MaterialPart, extent: float, options: RunOptions) -> SizeF
     return SizeField(near, far, tuple(boxes), transition=3 * near)
 
 
-def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list[Criterion]:
-    """Strength and displacement criteria of every load case on one mesh."""
-    spec = part.fem
-    assert spec is not None
+def _strength_name(subject: Subject, piece: Piece, case: str) -> str:
+    """``strength/<case>``, or for a bonded member ``strength/<member>/<case>``."""
+    return f"strength/{case}" if subject.single else f"strength/{piece.name}/{case}"
+
+
+def _piece_stress(solved: Solved, index: int, case: str) -> dict[int, Tensor]:
+    """The nodal stresses of one piece in a load case."""
+    stress = solved.results[case].stress
+    return {n: stress[n] for n in solved.views[index].nodes}
+
+
+def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[Criterion]:
+    """Strength (per piece) and displacement criteria of every load case on one mesh."""
+    spec = subject.spec
     mesh = solved.mesh
     rows = []
     for case in spec.load_cases:
-        edges = _patch_edges(part, mesh, solved.supports.get(case.name, ()))
-        excluded = near_nodes(mesh, set().union(*edges.values()), 1.5 * mesh.size)
-        excluded_ref = (
-            _excluded_nodes(part, reference.mesh, reference.supports.get(case.name, ())) if reference else set()
-        )
+        edges = _patch_edges(spec, solved, case.name)
+        seeds: set[int] = set().union(*edges.values())
         safety_factor = case.safety_factor or spec.safety_factor
         run = solved.results[case.name]
-        allow = _strengths(part, case.sustained)
-        stresses = stress_result(mesh, run.stress, part.axis, allow, excluded)
-        util = stresses.robust * safety_factor
-        status = status_for(util)
-        note = ""
-        if stresses.peak * safety_factor > 1 and status is not Status.FAIL:
-            status = worst([status, Status.MARGINAL])
-            note = f"; raw peak {stresses.peak * safety_factor:.2f} exceeds the limit next to a load or support edge"
-        if reference:
-            ref = stress_result(
-                reference.mesh,
-                reference.results[case.name].stress,
-                part.axis,
-                allow,
-                excluded_ref,
+        for index, piece in enumerate(subject.pieces):
+            view = solved.views[index]
+            excluded = near_nodes(mesh, seeds, 1.5 * view.size)
+            allow = _strengths(piece.part, case.sustained)
+            stresses = stress_result(view, _piece_stress(solved, index, case.name), piece.axis, allow, excluded)
+            util = stresses.robust * safety_factor
+            status = status_for(util)
+            note = ""
+            if stresses.peak * safety_factor > 1 and status is not Status.FAIL:
+                status = worst([status, Status.MARGINAL])
+                note = (
+                    f"; raw peak {stresses.peak * safety_factor:.2f} exceeds the limit next to a load or support edge"
+                )
+            if reference:
+                ref = stress_result(
+                    reference.views[index],
+                    _piece_stress(reference, index, case.name),
+                    piece.axis,
+                    allow,
+                    _excluded_nodes(spec, reference, case.name, reference.views[index].size),
+                )
+                drift = (stresses.robust - ref.robust) / max(ref.robust, 1e-12)
+                note += f"; peak stress changed {drift:+.0%} from the first mesh"
+                if abs(drift) > 0.25:
+                    note += " (sharp-corner singularity likely: judge with care)"
+            where = tuple(round(c, 1) for c in mesh.nodes[stresses.robust_node])
+            components = _stress_detail(
+                run.stress[stresses.robust_node], piece.axis, allow, stresses.robust_section_mean
             )
-            drift = (stresses.robust - ref.robust) / max(ref.robust, 1e-12)
-            note += f"; peak stress changed {drift:+.0%} from the first mesh"
-            if abs(drift) > 0.25:
-                note += " (sharp-corner singularity likely: judge with care)"
-        where = tuple(round(c, 1) for c in mesh.nodes[stresses.robust_node])
-        components = _stress_detail(run.stress[stresses.robust_node], part.axis, allow, stresses.robust_section_mean)
-        patch, distance = _nearest_patch(mesh, stresses.robust_node, edges)
-        rows.append(
-            Criterion(
-                f"strength/{case.name}",
-                case.name,
-                round(util, 3),
-                1.0,
-                "utilization (failure index × safety factor)",
-                round(util, 3),
-                status,
-                f"{stresses.robust_mode} governs at {where}, failure index "
-                f"{stresses.robust:.3f} × SF {safety_factor:g}; "
-                f"there: {components}; {distance:.1f} mm from the edge of {patch}{note}",
+            patch, distance = _nearest_patch(mesh, stresses.robust_node, edges)
+            rows.append(
+                Criterion(
+                    _strength_name(subject, piece, case.name),
+                    case.name,
+                    round(util, 3),
+                    1.0,
+                    "utilization (failure index × safety factor)",
+                    round(util, 3),
+                    status,
+                    ("" if subject.single else f"{piece.name} ({piece.part.material.name}): ")
+                    + f"{stresses.robust_mode} governs at {where}, failure index "
+                    f"{stresses.robust:.3f} × SF {safety_factor:g}; "
+                    f"there: {components}; {distance:.1f} mm from the edge of {patch}{note}",
+                )
             )
-        )
         limits = spec.displacement_limits
         if not spec.has_limits and spec.default_displacement_limit_mm is not None:
             value, node = displacement_value(run.displacement, list(mesh.nodes), None)
@@ -402,11 +568,10 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
     return rows
 
 
-def _equilibrium(part: MaterialPart, solved: Solved) -> list[Check]:
+def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
     """Reactions must balance the loads on the free directions."""
-    assert part.fem is not None
     checks = []
-    for case in part.fem.load_cases:
+    for case in spec.load_cases:
         supports = solved.supports[case.name]
         support_set = set().union(*(s.nodes for s in supports))
         run, forces = solved.results[case.name], solved.forces[case.name]
@@ -430,11 +595,10 @@ def _equilibrium(part: MaterialPart, solved: Solved) -> list[Check]:
     return checks
 
 
-def _convergence(part: MaterialPart, first: Solved, second: Solved) -> list[Check]:
+def _convergence(spec: FemSpec, first: Solved, second: Solved) -> list[Check]:
     """The compliance (external work) must agree between the two meshes."""
-    assert part.fem is not None
     checks = []
-    for case in part.fem.load_cases:
+    for case in spec.load_cases:
         a, b = first.results[case.name], second.results[case.name]
         max_a, max_b = _max_displacement(a), _max_displacement(b)
         work_a = _external_work(first.forces[case.name], a)
@@ -456,25 +620,29 @@ def _convergence(part: MaterialPart, first: Solved, second: Solved) -> list[Chec
 
 
 def _pictures(
-    part: MaterialPart,
+    subject: Subject,
     final: Solved,
     criteria: list[Criterion],
     work: Path,
     log: Callable[[str], None],
 ) -> list[str]:
     """Render pictures and a .vtu of every load case into ``work/viz``."""
-    spec = part.fem
-    assert spec is not None
+    spec = subject.spec
     data_files = []
     for case in spec.load_cases:
-        excluded = _excluded_nodes(part, final.mesh, final.supports.get(case.name, ()))
-        allow = _strengths(part, case.sustained)
         safety_factor = case.safety_factor or spec.safety_factor
         run = final.results[case.name]
-        util = node_utilization(final.mesh, run.stress, part.axis, allow, safety_factor)
-        hotspot = stress_result(final.mesh, run.stress, part.axis, allow, excluded)
+        util: dict[int, float] = {}
+        hotspots = []
+        for index, piece in enumerate(subject.pieces):
+            allow = _strengths(piece.part, case.sustained)
+            stresses = _piece_stress(final, index, case.name)
+            util |= node_utilization(final.views[index], stresses, piece.axis, allow, safety_factor)
+            excluded = _excluded_nodes(spec, final, case.name, final.views[index].size)
+            found = stress_result(final.views[index], stresses, piece.axis, allow, excluded)
+            hotspots.append((found.robust, found.robust_node))
         rows = [c for c in criteria if c.case == case.name]
-        lines = [f"{part.name} / {case.name}: {worst([c.status for c in rows]).value}"]
+        lines = [f"{subject.name} / {case.name}: {worst([c.status for c in rows]).value}"]
         lines += [
             f"{c.name}: {c.value:g} of {c.limit:g} {c.unit.split()[0]} ({c.utilization:.0%}) {c.status.value}"
             for c in rows
@@ -482,12 +650,12 @@ def _pictures(
         path = work / f"viz_{case.name}.json"
         write_case_data(
             path,
-            part=part.name,
+            part=subject.name,
             case=case.name,
             mesh=final.mesh,
             displacement=run.displacement,
             utilization=util,
-            hotspot=hotspot.robust_node,
+            hotspot=max(hotspots)[1],
             marks=[],
             lines=lines,
         )
@@ -528,55 +696,100 @@ def _keep_only(work: Path, tag: str) -> None:
             path.unlink()
 
 
+def _prepare_geometry(
+    subject: Subject,
+    work: Path,
+    options: RunOptions,
+    stl: Path | Mapping[str, Path] | None,
+    log: Callable[[str], None],
+) -> list[CleanStl]:
+    """The cleaned STL of every piece, in the check's frame. A part is exported (in its analysis
+    frame) unless ``stl`` gives it: its file, or for a bonded check its file by part name. A
+    bonded check keeps each part's cleaned STL as ``part_<part>.stl`` (what its geometry hash
+    is made of) and each placed member as ``member_<member>.stl``."""
+    log(f"  exporting and cleaning the STL ({FEM_FACETS} facets per hole)")
+    if subject.single:
+        raw = stl if isinstance(stl, Path) else work / "part_raw.stl"
+        if not isinstance(stl, Path):
+            export_part_stl(subject.name, raw, options.project)
+        return [clean_stl(raw, work / "part.stl")]
+    given = stl if isinstance(stl, Mapping) else {}
+    parts: dict[str, Path] = {}
+    for piece in subject.pieces:
+        name = piece.part.name
+        if name in parts:
+            continue
+        raw = given.get(name) or work / f"part_{name}_raw.stl"
+        if name not in given:
+            export_part_stl(name, raw, options.project)
+        parts[name] = clean_stl(raw, work / f"part_{name}.stl").path
+    cleaned = []
+    for piece in subject.pieces:
+        placed = work / f"member_{piece.name}_placed.stl"
+        place_stl(parts[piece.part.name], placed, piece.placement or np.eye(4).tolist())
+        cleaned.append(clean_stl(placed, work / f"member_{piece.name}.stl"))
+        placed.unlink()
+    return cleaned
+
+
+def _missed_ties(work: Path, tag: str) -> int:
+    """How many bonded nodes CalculiX found no face to tie to (in any load case of mesh ``tag``)."""
+    missed: set[str] = set()
+    for path in work.glob(f"{tag}_*WarnNodeMissTiedContact.nam"):
+        missed |= {line.strip() for line in path.read_text().splitlines()[1:] if line.strip()}
+    return len(missed)
+
+
 def analyze(
-    part: MaterialPart,
+    target: MaterialPart | BondedCheck,
     out_dir: Path,
     options: RunOptions = RunOptions(),
     log: Callable[[str], None] = print,
-    stl: Path | None = None,
+    stl: Path | Mapping[str, Path] | None = None,
 ) -> FemResult:
-    """Check ``part`` against its FEM spec; files go to ``out_dir/<part name>/``.
+    """Check a part (or a bonded check of several) against its FEM spec; files go to
+    ``out_dir/<name>/``.
 
     A first mesh is solved; a finer one only if a criterion is close enough to its limit for
-    discretization error to matter (or if asked). ``stl`` supplies the geometry directly (tests);
-    otherwise the part is exported.
+    discretization error to matter (or if asked). ``stl`` supplies the geometry directly (tests):
+    a part's file, or a bonded check's files by part name (each in its analysis frame); otherwise
+    the parts are exported.
     """
-    spec = part.fem
-    if spec is None:
-        raise applied.SpecError(f"{part.name} has no FEM spec (fem_status: {part.fem_status})")
+    subject = subject_of(target)
+    spec = subject.spec
     started = time.time()
-    work = out_dir / part.name
+    work = out_dir / subject.name
     work.mkdir(parents=True, exist_ok=True)
     if (work / "result.json").is_file():
         (work / "result.json").replace(work / PREVIOUS_RESULT)
     for old in work.glob("*"):
         if old.is_file() and old.name != PREVIOUS_RESULT:
             old.unlink()
-    result = FemResult(part.name, Status.PASS)
+    result = FemResult(subject.name, Status.PASS)
     if options.reference is not None:
-        result.baseline = _baseline(options.reference / part.name / "result.json", "the official result")
+        result.baseline = _baseline(options.reference / subject.name / "result.json", "the official result")
     else:
         result.baseline = _baseline(work / PREVIOUS_RESULT, "the previous run")
 
-    log(f"  exporting and cleaning the STL ({FEM_FACETS} facets per hole)")
-    raw = stl or work / "part_raw.stl"
-    if stl is None:
-        export_part_stl(part.name, raw, options.project)
-    clean: CleanStl = clean_stl(raw, work / "part.stl")
-    extent = max(clean.bbox[1][i] - clean.bbox[0][i] for i in range(3))
-    size_field = _size_field(part, extent, options)
+    cleans = _prepare_geometry(subject, work, options, stl, log)
+    size_fields = [
+        _size_field(spec, piece.mesh_size_mm, max(c.bbox[1][i] - c.bbox[0][i] for i in range(3)), options)
+        for piece, c in zip(subject.pieces, cleans, strict=True)
+    ]
+    stls = [c.path for c in cleans]
 
-    first = _mesh_and_solve(part, clean.path, size_field, work, "coarse", options, log)
-    criteria = _judge(part, first, None)
+    first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log)
+    criteria = _judge(subject, first, None)
     near_limit = any(REFINE_BAND[0] <= c.utilization <= REFINE_BAND[1] for c in criteria)
     refine = options.refine == "always" or (options.refine == "auto" and near_limit)
     final, tag = first, "coarse"
     if refine:
         log(f"  a criterion is within {REFINE_BAND} of its limit: refining the mesh")
-        final = _mesh_and_solve(part, clean.path, size_field.scaled(1 / REFINEMENT), work, "fine", options, log)
+        finer = [sizes.scaled(1 / REFINEMENT) for sizes in size_fields]
+        final = _mesh_and_solve(subject, stls, finer, work, "fine", options, log)
         tag = "fine"
-        criteria = _judge(part, final, first)
-        result.checks += _convergence(part, first, final)
+        criteria = _judge(subject, final, first)
+        result.checks += _convergence(spec, first, final)
         result.notes.append(f"two meshes ({len(first.mesh.tets)} and {len(final.mesh.tets)} tets)")
     else:
         result.notes.append(
@@ -585,23 +798,27 @@ def analyze(
         )
     result.criteria = criteria
     result.notes += final.notes
-    result.checks += _equilibrium(part, final)
+    result.checks += _equilibrium(spec, final)
     vol = final.mesh.volume()
+    stl_volume = sum(c.volume_mm3 for c in cleans)
     result.checks.append(
         Check(
             "volume",
-            abs(vol - clean.volume_mm3) / clean.volume_mm3 <= VOLUME_TOL,
-            f"mesh {vol:.0f} vs STL {clean.volume_mm3:.0f} mm³",
+            abs(vol - stl_volume) / stl_volume <= VOLUME_TOL,
+            f"mesh {vol:.0f} vs STL {stl_volume:.0f} mm³",
         )
     )
+    near_far = [{"near": f.near, "far": f.far} for f in size_fields]
     result.mesh = {
-        "element_size_mm": {"near": size_field.near, "far": size_field.far},
+        "element_size_mm": near_far[0]
+        if subject.single
+        else {piece.name: sizes for piece, sizes in zip(subject.pieces, near_far, strict=True)},
         "tets": len(final.mesh.tets),
         "solves": first.solves + (final.solves if refine else 0),
-        "stl_triangles": clean.triangles,
-        "stl_triangles_dropped": clean.dropped,
+        "stl_triangles": sum(c.triangles for c in cleans),
+        "stl_triangles_dropped": sum(c.dropped for c in cleans),
     }
-    result.assumed = _assumed_inputs(part)
+    result.assumed = _assumed_inputs(subject)
     result.notes.append(
         "Supports are fixed constraints (push-only ones keep only the nodes in contact, elastic ones are "
         "springs; no friction "
@@ -609,25 +826,41 @@ def analyze(
         f"strength is judged away from the edges of loaded and supported patches "
         f"({1.5 * final.mesh.size:.1f} mm)"
     )
+    if not subject.single:
+        missed = _missed_ties(work, tag)
+        tied = ", ".join(
+            f"{label.removeprefix('bond ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"
+            for label, sides in final.bonded.items()
+        )
+        result.notes.append(
+            "Members are separate meshes tied on their bonded faces (glued: no slip, no gap; CalculiX *TIE), "
+            f"each judged by its own material; bonded area {tied or 'none'}; strength is also judged away "
+            "from the outline of each bond (where a glued part ends on the other)"
+            + (
+                f"; {missed} nodes of the bonded faces found no face to tie to (beyond the other's edge)"
+                if missed
+                else ""
+            )
+        )
     result.status = (
         Status.INCONCLUSIVE if not all(c.ok for c in result.checks) else worst([c.status for c in result.criteria])
     )
     result.files = {
-        "stl": "part.stl",
-        "mesh": "final.msh",
+        "stl": "part.stl" if subject.single else "member_<member>.stl",
+        "mesh": "final.msh" if subject.single else "final_mesh_<member>.msh",
         "inputs": "final_<case>.inp",
         "results": "final_<case>.frd",
     }
     if options.viz:
         try:
-            result.pictures = _pictures(part, final, criteria, work, log)
+            result.pictures = _pictures(subject, final, criteria, work, log)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             result.notes.append(f"pictures not written: {exc}")
     result.seconds = round(time.time() - started, 1)
     result.finished = datetime.datetime.now().isoformat(timespec="seconds")
     _keep_only(work, tag)
     (work / "result.json").write_text(json.dumps(result.to_dict(), indent=2))
-    (work / "part.json").write_text(json.dumps(part.to_dict(), indent=2))
+    (work / "part.json").write_text(json.dumps(target.to_dict(), indent=2))
     return result
 
 
@@ -647,13 +880,15 @@ def _displacement_row(name: str, case: str, value: float, limit: float, node: in
     )
 
 
-def _assumed_inputs(part: MaterialPart) -> list[str]:
+def _assumed_inputs(subject: Subject) -> list[str]:
     """Inputs that are assumptions, not measurements."""
-    assert part.fem is not None
-    items = part.assumed_inputs()
-    items += [f"load case {c.name}: {c.source}" for c in part.fem.load_cases if c.assumed]
-    items += [f"limit {lim.name}" for lim in part.fem.displacement_limits if lim.assumed]
-    items += [f"limit {rigid.name}" for rigid in part.fem.rigid_limits if rigid.assumed]
+    spec = subject.spec
+    items: list[str] = []
+    for piece in subject.pieces:
+        items += [item for item in piece.part.assumed_inputs() if item not in items]
+    items += [f"load case {c.name}: {c.source}" for c in spec.load_cases if c.assumed]
+    items += [f"limit {lim.name}" for lim in spec.displacement_limits if lim.assumed]
+    items += [f"limit {rigid.name}" for rigid in spec.rigid_limits if rigid.assumed]
     return items
 
 
@@ -665,17 +900,20 @@ def run_checks(
     options: RunOptions = RunOptions(),
     log: Callable[[str], None] = print,
     record: bool = True,
+    bonded: Mapping[str, BondedCheck] | None = None,
 ) -> list[FemResult]:
-    """Check the named parts (of ``parts``, the project's parts with a material), write reports
-    and the verdicts file, print a summary."""
-    from cadder.fem.report import file_hash, markdown, update_verdicts
+    """Check the named parts (of ``parts``, the project's parts with a material) and bonded checks
+    (of ``bonded``), write reports and the verdicts file, print a summary."""
+    from cadder.fem.report import geometry_hash, markdown, update_verdicts
 
-    unknown = [n for n in names if n not in parts]
+    bonded = bonded or {}
+    unknown = [n for n in names if n not in parts and n not in bonded]
     if unknown:
-        raise SystemExit(f"No material or FEM data: {', '.join(unknown)}. Defined: {', '.join(parts)}")
+        defined = ", ".join([*parts, *bonded])
+        raise SystemExit(f"No material or FEM data: {', '.join(unknown)}. Defined: {defined}")
     targets: list[str] = []
     for name in names:
-        base = parts[name].mirror_of
+        base = parts[name].mirror_of if name in parts else None
         if base:
             log(f"{name}: exact mirror image of {base}; its check applies")
         if (base or name) not in targets:
@@ -683,9 +921,9 @@ def run_checks(
     results = []
     for name in targets:
         log(f"{name}:")
-        part = parts[name]
+        target: MaterialPart | BondedCheck = bonded[name] if name in bonded else parts[name]
         try:
-            result = analyze(part, out_dir, options, log)
+            result = analyze(target, out_dir, options, log)
         except (RuntimeError, applied.SpecError) as exc:
             log(f"  check could not be run: {exc}")
             result = FemResult(name, Status.INCONCLUSIVE, notes=[f"the check could not be run: {exc}"])
@@ -695,7 +933,7 @@ def run_checks(
             continue
         (out_dir / name / "report.md").write_text(markdown(result))
         if verdicts is not None and record:
-            update_verdicts(verdicts, part, result, file_hash(out_dir / name / "part.stl"))
+            update_verdicts(verdicts, target, result, geometry_hash(out_dir / name, target))
         results.append(result)
         log(f"  → {result.status.value}; report: {out_dir / name / 'report.md'}")
     return results

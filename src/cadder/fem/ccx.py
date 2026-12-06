@@ -205,40 +205,61 @@ def local_axes(axis: Vec3) -> tuple[Vec3, Vec3, Vec3]:
 DEFAULT_SOLVER = ""
 
 
+@dataclass(frozen=True)
+class Body:
+    """Elements of one material: a part, or a member of a bonded check (its own material and
+    material axis)."""
+
+    name: str
+    material: SolverMaterial
+    axis: Vec3
+    elements: range  #: indices into the mesh's tetrahedra
+
+
+@dataclass(frozen=True)
+class BondTie:
+    """Two bodies glued on a face: the ``nodes`` of one (the finer mesh) are tied to the
+    ``faces`` of the other (element number from 1, face number 1-4 as CalculiX counts them)."""
+
+    name: str
+    nodes: frozenset[int]
+    faces: tuple[tuple[int, int], ...]
+    #: every node of the glued faces, of both members (inside the joint: no support holds them)
+    glued: frozenset[int] = frozenset()
+
+
+#: How far a tied node may be from the face it is tied to (mm)
+BOND_TOLERANCE_MM = 0.2
+
+
 def write_input(
     path: Path,
     mesh: Mesh,
-    material: SolverMaterial,
-    axis: Vec3,
+    bodies: Sequence[Body],
     supports: Sequence[Supports],
     forces: Mapping[int, Vec3],
     acceleration: Vec3 | None = None,
     solver: str = DEFAULT_SOLVER,
     ties: Sequence[RigidTie] = (),
+    bonds: Sequence[BondTie] = (),
 ) -> None:
-    """Write a static analysis deck with the given supports, rigid ties, nodal forces (on mesh
-    nodes and on the ties' reference and rotation nodes) and body acceleration."""
-    e1, e2, _ = local_axes(axis)
-    m = material
-    g_transverse = m.modulus_transverse / (2 * (1 + m.nu_transverse))
+    """Write a static analysis deck with the given bodies (each its own material and axis),
+    supports, rigid ties, bonds, nodal forces (on mesh nodes and on the ties' reference and
+    rotation nodes) and body acceleration."""
     out = ["*NODE, NSET=ALL"]
     out += [f"{n},{p[0]:.6g},{p[1]:.6g},{p[2]:.6g}" for n, p in mesh.nodes.items()]
     for tie in ties:
         out += [f"{n},{tie.point[0]:.6g},{tie.point[1]:.6g},{tie.point[2]:.6g}" for n in _tie_nodes(tie)]
-    out.append("*ELEMENT, TYPE=C3D10, ELSET=EALL")
-    out += [f"{i + 1}," + ",".join(map(str, tet)) for i, tet in enumerate(mesh.tets)]
-    out += [
-        "*MATERIAL, NAME=MAT",
-        "*ELASTIC, TYPE=ENGINEERING CONSTANTS",
-        f"{m.modulus_transverse:g},{m.modulus_transverse:g},{m.modulus_axial:g},{m.nu_transverse:g},"
-        f"{m.nu_axial:g},{m.nu_axial:g},{g_transverse:g},{m.shear_modulus_axial:g},",
-        f"{m.shear_modulus_axial:g}",
-        "*DENSITY",
-        f"{m.density_g_cm3 * G_CM3_TO_T_MM3:g}",
-        "*ORIENTATION, NAME=OR, SYSTEM=RECTANGULAR",
-        ",".join(f"{c:.8g}" for c in (*e1, *e2)),
-        "*SOLID SECTION, ELSET=EALL, MATERIAL=MAT, ORIENTATION=OR",
-    ]
+    for index, body in enumerate(bodies):
+        out.append(f"*ELEMENT, TYPE=C3D10, ELSET=E{index}")
+        out += [f"{i + 1}," + ",".join(map(str, mesh.tets[i])) for i in body.elements]
+    out += ["*ELSET, ELSET=EALL", *(f"E{index}" for index in range(len(bodies)))]
+    for index, body in enumerate(bodies):
+        out += _section(index, body)
+    for index, bond in enumerate(bonds):
+        out += [f"*SURFACE, NAME=BS{index}, TYPE=NODE", *(str(n) for n in sorted(bond.nodes))]
+        out += [f"*SURFACE, NAME=BM{index}", *(f"{element},S{face}" for element, face in bond.faces)]
+        out += [f"*TIE, NAME=BOND{index}, POSITION TOLERANCE={BOND_TOLERANCE_MM:g}", f"BS{index},BM{index}"]
     for index, support in enumerate(supports):
         out.append(f"*NSET, NSET=SUP{index}")
         out += [str(n) for n in sorted(support.nodes)]
@@ -286,6 +307,25 @@ def write_input(
         out += ["*NODE PRINT, NSET=TIEPOINTS", "U"]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*END STEP"]
     path.write_text("\n".join(out) + "\n")
+
+
+def _section(index: int, body: Body) -> list[str]:
+    """The material, orientation and section of body ``index``."""
+    e1, e2, _ = local_axes(body.axis)
+    m = body.material
+    g_transverse = m.modulus_transverse / (2 * (1 + m.nu_transverse))
+    return [
+        f"*MATERIAL, NAME=MAT{index}",
+        "*ELASTIC, TYPE=ENGINEERING CONSTANTS",
+        f"{m.modulus_transverse:g},{m.modulus_transverse:g},{m.modulus_axial:g},{m.nu_transverse:g},"
+        f"{m.nu_axial:g},{m.nu_axial:g},{g_transverse:g},{m.shear_modulus_axial:g},",
+        f"{m.shear_modulus_axial:g}",
+        "*DENSITY",
+        f"{m.density_g_cm3 * G_CM3_TO_T_MM3:g}",
+        f"*ORIENTATION, NAME=OR{index}, SYSTEM=RECTANGULAR",
+        ",".join(f"{c:.8g}" for c in (*e1, *e2)),
+        f"*SOLID SECTION, ELSET=E{index}, MATERIAL=MAT{index}, ORIENTATION=OR{index}",
+    ]
 
 
 def _tie_nodes(tie: RigidTie) -> tuple[int, int]:

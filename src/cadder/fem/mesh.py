@@ -387,3 +387,44 @@ def patch_edge_nodes(faces: Sequence[TriFace]) -> set[int]:
         if n == 1:
             edge |= key | {mids[key]}
     return edge
+
+
+def merge_meshes(meshes: Sequence[Mesh]) -> tuple[Mesh, list[Mesh], list[range]]:
+    """One mesh of several separate ones (the parts of a bonded check): each one's nodes are
+    numbered after the last one's. Also each mesh as renumbered, and the range of its
+    tetrahedra in the merged mesh."""
+    nodes: dict[int, Vec3] = {}
+    tets: list[tuple[int, ...]] = []
+    faces: list[TriFace] = []
+    views: list[Mesh] = []
+    ranges: list[range] = []
+    for mesh in meshes:
+        offset = max(nodes, default=0)
+        own_nodes = {n + offset: p for n, p in mesh.nodes.items()}
+        own_tets = [tuple(n + offset for n in tet) for tet in mesh.tets]
+        own_faces = [TriFace(tuple(n + offset for n in f.nodes), f.centroid, f.normal, f.area) for f in mesh.faces]
+        views.append(Mesh(own_nodes, own_tets, own_faces, mesh.size, mesh.strategy))
+        ranges.append(range(len(tets), len(tets) + len(own_tets)))
+        nodes |= own_nodes
+        tets += own_tets
+        faces += own_faces
+    merged = Mesh(nodes, tets, faces, min(m.size for m in meshes), max(m.strategy for m in meshes))
+    return merged, views, ranges
+
+
+#: Corner nodes (C3D10 order) of a tetrahedron's faces 1-4 as CalculiX numbers them
+TET_FACES = ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0))
+
+
+def element_faces(mesh: Mesh, elements: range, faces: Sequence[TriFace]) -> list[tuple[int, int]]:
+    """The (element number from 1, face number 1-4) of each boundary face, among ``elements``
+    (indices into the mesh's tetrahedra)."""
+    wanted = {frozenset(f.nodes[:3]) for f in faces}
+    found: dict[frozenset[int], tuple[int, int]] = {}
+    for index in elements:
+        tet = mesh.tets[index]
+        for number, corners in enumerate(TET_FACES, start=1):
+            key = frozenset(tet[c] for c in corners)
+            if key in wanted:
+                found[key] = (index + 1, number)
+    return [found[frozenset(f.nodes[:3])] for f in faces if frozenset(f.nodes[:3]) in found]

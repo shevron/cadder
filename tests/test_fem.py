@@ -560,30 +560,35 @@ def test_a_large_part_sets_its_own_mesh_size():
     from cadder.fem.runner import GRADING, MAX_FAR_SIZE, RunOptions, _size_field
 
     part = beam_part((0, 0, 1))
-    default = _size_field(part, 2000, RunOptions())
-    assert default.far <= MAX_FAR_SIZE
     assert part.fem is not None
-    large = dataclasses.replace(part, fem=dataclasses.replace(part.fem, mesh_size_mm=8))
-    sized = _size_field(large, 2000, RunOptions())
+    default = _size_field(part.fem, None, 2000, RunOptions())
+    assert default.far <= MAX_FAR_SIZE
+    large = dataclasses.replace(part.fem, mesh_size_mm=8)
+    sized = _size_field(large, None, 2000, RunOptions())
     assert (sized.near, sized.far) == (8, GRADING * 8)
-    assert _size_field(large, 2000, RunOptions(size=3)).near == 3  # a diagnostic --size still wins
+    assert _size_field(large, None, 2000, RunOptions(size=3)).near == 3  # a diagnostic --size still wins
+    assert _size_field(large, 5, 2000, RunOptions()).near == 5  # a bonded member's own size
     with pytest.raises(ValueError, match="mesh_size_mm"):
         dataclasses.replace(part.fem, mesh_size_mm=0)
 
 
 def test_a_push_only_patch_is_its_contact_for_the_edge_exclusion():
     from cadder.fem.runner import _patch_edges
+    from cadder.fem.solve import Solved
 
     mesh, region = _plate_mesh(), Box((-1, -1, -1), (11, 11, 1), facing=(0, 0, 1))
     base = Support("base", region, "", constrain=(False, False, True), pushes=(0, 0, -1))
     spec = FemSpec((LoadCase("a", "", (), "test"),), (base,))
-    part = dataclasses.replace(beam_part((0, 0, 1)), fem=spec)
-    whole = _patch_edges(part, mesh)["support base"]
+
+    def solved(contact: list[Supports]) -> Solved:
+        return Solved(mesh, {}, {}, {}, 0, [], {"a": contact}, [])
+
+    whole = _patch_edges(spec, solved([]), "a")["support base"]
     assert whole == {1, 2, 3, 4, 5, 6, 8, 9}  # the square's outline
     face_a = Supports(frozenset({1, 2, 3, 5, 6, 7}), (False, False, True), "base", (0, 0, -1))
-    assert _patch_edges(part, mesh, [face_a])["support base"] == {1, 2, 3, 5, 6, 7}  # face A's outline
+    assert _patch_edges(spec, solved([face_a]), "a")["support base"] == {1, 2, 3, 5, 6, 7}  # face A's outline
     held = Supports(frozenset({1, 2, 3, 5, 6, 7}), (False, False, True), "base")  # not push-only
-    assert _patch_edges(part, mesh, [held])["support base"] == whole
+    assert _patch_edges(spec, solved([held]), "a")["support base"] == whole
 
 
 def test_a_support_with_play_takes_faces_back_only_past_its_clearance():

@@ -1,6 +1,7 @@
 """STL cleaning for the mesher: PythonSCAD leaves slivers that gmsh and CalculiX choke on."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -150,3 +151,16 @@ def clean_stl(source: Path, dest: Path) -> CleanStl:
         (max(p[0] for p in points), max(p[1] for p in points), max(p[2] for p in points)),
     )
     return CleanStl(dest, len(triangles), dropped, volume, bbox)
+
+
+def place_stl(source: Path, dest: Path, matrix: Sequence[Sequence[float]]) -> None:
+    """Write ``source`` moved by a 4×4 ``matrix`` (a mirroring one turns the triangles inside
+    out: :func:`clean_stl` turns them back)."""
+    rows = [[float(v) for v in row] for row in matrix]
+
+    def moved(match: re.Match[str]) -> str:
+        point = [float(match.group(i)) for i in (1, 2, 3)]
+        x, y, z = (sum(rows[r][c] * point[c] for c in range(3)) + rows[r][3] for r in range(3))
+        return f"vertex {x:.6f} {y:.6f} {z:.6f}"
+
+    dest.write_text(_VERTEX.sub(moved, source.read_text()))

@@ -1,6 +1,6 @@
 ---
 name: fem-analyst
-description: Independent FEM check of a 3D-printed part of a cadder project. Use after a structural part is designed or its load path changes (thickness, ribs, holes, fillets, material, print profile, orientation), and after changing its FEM spec. Give it the part name (as in `cadder part --list`) and what changed. Start a fresh one for each design iteration rather than resuming an old one. It runs the check, looks at the pictures and returns a verdict with an interpretation. It never edits CAD or specs.
+description: Independent FEM check of a part (printed, or of any material) or of a bonded check (several glued parts in one model) of a cadder project. Use after a structural part is designed or its load path changes (thickness, ribs, holes, fillets, material, print profile, orientation), and after changing its FEM spec. Give it the part or bonded check name (as in `cadder part --list`) and what changed. Start a fresh one for each design iteration rather than resuming an old one. It runs the check, looks at the pictures and returns a verdict with an interpretation. It never edits CAD or specs.
 tools: Bash, Read, Glob, Grep
 model: opus
 ---
@@ -52,6 +52,12 @@ the part's JSON (relative to the repository root), which describe its modeling c
   **since the official result**, sanity checks, assumed inputs), `result.json` (the same as data)
   and `viz/`. You never need to keep copies of old results or check out old revisions: the
   report compares for you.
+- **Bonded checks** (`"type": "bonded check"` in the JSON): several member parts, each with its
+  own material and material axis (`material_axis_in_check`), placed in one frame and tied where
+  a bond says they are glued (no slip, no gap). Strength is judged per member
+  (`strength/<member>/<case>`), also away from each bond's outline (where a glued part ends on
+  the other). Read each criterion against its member's material. The glue itself is not
+  checked, and fasteners between members are not modeled.
 - The FEM code is cadder's `cadder.fem` package (only if a tool error needs explaining).
 
 ## Workflow

@@ -1,12 +1,13 @@
 """The demo project: a block printed on a plate cut from sheet, which stands on a tube cut to
-length on the floor (reference geometry), an assembly, a FreeCAD assembly and the plate's drilling
-template."""
+length on the floor (reference geometry), an assembly, a FreeCAD assembly, the plate's drilling
+template, and the block glued on the plate checked as one (a bonded check)."""
 
 from collections.abc import Iterator
+from functools import cache
 
 from pythonscad import cube
 
-from cadder.assembly import Assembly, AssemblyBuilder
+from cadder.assembly import Assembly, AssemblyBuilder, Bond, BondedCheck, Member
 from cadder.drilling import DrilledBoard, Hole
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
 from cadder.handles import Handle, face_handle, handle
@@ -80,6 +81,35 @@ ASSEMBLIES = {
 }
 
 
+def _glued_stack() -> BondedCheck:
+    """The block glued on the plate, the plate held at one end: placed as the stack places them."""
+    stack = ASSEMBLIES["stack"].model()
+    return BondedCheck(
+        name="glued_stack",
+        description="The block glued on the plate, the plate a cantilever",
+        members=(Member.placed(stack, "plate"), Member.placed(stack, "block")),
+        bonds=(Bond("plate", "block", Box((9, 4, 1.5), (31, 16, 2.5)), "glued over the block's base"),),
+        fem=FemSpec(
+            load_cases=(
+                LoadCase(
+                    "press",
+                    "pressed on the block's top",
+                    (Force(Box((9, 4, 11.5), (31, 16, 12.5)), (0, 0, -20)),),
+                    "test",
+                ),
+            ),
+            supports=(Support("end", Box((-0.5, -1, -1), (0.5, 21, 3), facing=(-1, 0, 0)), "the plate's end, held"),),
+            default_displacement_limit_mm=None,
+        ),
+    )
+
+
+@cache
+def _bonded_checks() -> dict[str, BondedCheck]:
+    """Built on first use: placing the members solves the stack."""
+    return {"glued_stack": _glued_stack()}
+
+
 def _components() -> list[Component]:
     return [
         Component("plate", PLATE.solid(), "base", (200, 200, 200)),
@@ -123,6 +153,7 @@ PROJECT = Project(
     parts="demo.project:PARTS",
     assemblies="demo.project:ASSEMBLIES",
     root_assembly="slide",
+    bonded_checks=_bonded_checks,
     freecad_assemblies=lambda: {SLIDE.name: SLIDE},
     drilled_boards=lambda: {"plate": PLATE_HOLES},
     design_checks=_checks,
