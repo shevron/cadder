@@ -34,6 +34,7 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   `strength_axial_mpa` (tension along the axis: a print's interlayer strength),
   `strength_transverse_mpa` (in tension, and in compression unless
   `strength_transverse_compression_mpa` is given: wood's f_c,90 is several times its f_t,90),
+  `strength_bending_mpa` (optional: bending along the axis, wood's f_m, well above its f_t,0),
   `shear_strength_mpa` (shear in planes containing the axis: between
   a print's layers), `sustained_factor`. `Material.isotropic(e_mpa=, nu=, strength_mpa=, ...)`
   (in TOML: a table with `e_mpa`, `nu`, `strength_mpa`) makes a metal; its shear strength
@@ -185,7 +186,12 @@ after editing them, Reload.
   material axis: tension over the transverse strength, compression over the transverse compression
   strength) and an `axial` mode
   (tension along the axis over the axial strength and shear in planes containing it over the
-  shear strength, combined quadratically: a print's delamination). Compression along the axis is
+  shear strength, combined quadratically: a print's delamination). With a bending strength the
+  stress along the axis is split, as EN 1995 does for tension and bending: its section's mean
+  tension over the axial strength plus the rest over the bending strength. The section's mean is
+  the volume average over a slice across the axis, one element size thick: right for a member
+  along its axis (a beam, a board, a plate), not for a part whose slice cuts through several
+  members carrying different loads (the mean then hides one member's tension). Compression along the axis is
   not a failure mode there (it isn't for a print's layers; for wood along the grain, check it by
   hand). An isotropic material is judged by its von Mises stress over its strength (mode
   `von Mises`). The report's detail line for strength gives the

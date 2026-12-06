@@ -15,6 +15,7 @@ from cadder.fem.evaluate import (
     Status,
     Strengths,
     failure_index,
+    failure_indices,
     status_for,
     worst,
 )
@@ -723,3 +724,38 @@ def test_a_part_held_by_an_elastic_support_moves_by_its_load_over_the_stiffness(
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]  # the springs balance it
     stretch = next(c.value for c in result.criteria if c.name == "tip")
     assert stretch == pytest.approx(1.0, rel=0.02)
+
+
+def test_bending_is_judged_against_the_bending_strength_and_the_section_mean_against_tension():
+    allow = Strengths(axial=10, transverse=5, shear=100, bending=20)
+    along_x = np.array([[12.0, 0, 0, 0, 0, 0]] * 3)
+    means = np.array([0.0, 12.0, 4.0])  # all bending, all tension, a mix
+    values, _ = failure_indices(along_x, (1, 0, 0), allow, means)
+    assert values.tolist() == pytest.approx([12 / 20, 12 / 10, 4 / 10 + 8 / 20])
+    plain_values, _ = failure_indices(along_x, (1, 0, 0), dataclasses.replace(allow, bending=None), means)
+    assert plain_values.tolist() == pytest.approx([1.2] * 3)
+
+
+@needs_solvers
+def test_a_beam_with_a_bending_strength_is_judged_by_it_in_bending_and_by_tension_when_pulled(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=2.0, refine="never", graded=False)
+    beam = beam_part((1, 0, 0))  # its material axis along the beam
+    assert beam.fem is not None
+    tip = Box((L - 0.5, -1, -1), (L + 0.5, W + 1, H + 1), facing=(1, 0, 0))
+    strong = dataclasses.replace(beam.material, strength_bending_mpa=2 * beam.material.strength_axial_mpa)
+
+    def utilization(part: PrintedPart, out: str) -> tuple[float, str]:
+        result = analyze(part, tmp_path / out, options, lambda _: None, stl)
+        row = next(c for c in result.criteria if c.name.startswith("strength/"))
+        return row.utilization, row.detail
+
+    bent, bent_detail = utilization(dataclasses.replace(beam, material=strong), "bent")
+    unsplit, _ = utilization(beam, "plain")
+    assert bent == pytest.approx(unsplit / 2, rel=0.1)
+    assert "bending" in bent_detail
+    pull = dataclasses.replace(beam.fem, load_cases=(LoadCase("tip", "", (Force(tip, (LOAD_N, 0, 0)),), "test"),))
+    pulled, _ = utilization(dataclasses.replace(beam, material=strong, fem=pull), "pulled")
+    pulled_plain, _ = utilization(dataclasses.replace(beam, fem=pull), "pulled_plain")
+    assert pulled == pytest.approx(pulled_plain, rel=0.05)

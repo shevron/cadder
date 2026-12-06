@@ -64,6 +64,10 @@ class Material:
     #: strength across the axis in compression, when it differs from the tension one (wood:
     #: f_c,90 is several times f_t,90); ``None``: the same as :attr:`strength_transverse_mpa`
     strength_transverse_compression_mpa: float | None = None
+    #: bending strength along the axis, when it differs from the tension one (wood: f_m is well
+    #: above f_t,0). The FEM check then splits the stress along the axis into its section's mean
+    #: (tension) and the rest (bending); ``None``: all of it is judged as tension
+    strength_bending_mpa: float | None = None
 
     @property
     def compression_transverse_mpa(self) -> float:
@@ -83,6 +87,7 @@ class Material:
             self.strength_transverse_mpa,
             self.shear_strength_mpa,
             self.compression_transverse_mpa,
+            1.0 if self.strength_bending_mpa is None else self.strength_bending_mpa,
         )
         if min(positive) <= 0:
             raise ValueError(f"material {self.name}: moduli, strengths and density must be > 0")

@@ -49,6 +49,8 @@ class Strengths:
     #: judge by the von Mises stress over ``transverse`` (an isotropic material) instead
     isotropic: bool = False
     transverse_compression: float | None = None  #: across the axis in compression
+    #: bending along the axis: the stress along it beyond its section's mean tension
+    bending: float | None = None
 
     @property
     def compression(self) -> float:
@@ -82,8 +84,36 @@ def von_mises(stresses: NDArray[np.float64]) -> NDArray[np.float64]:
     return result
 
 
+def section_means(mesh: Mesh, stresses: Mapping[int, Tensor], axis: Vec3) -> NDArray[np.float64]:
+    """For every node of ``stresses`` (in its order), the mean stress along the axis over the
+    part's cross-section through it: the elements are cut into slices across the axis, one
+    element size thick, and each slice's stress is averaged by volume. For a member along the
+    axis (a beam, a board, a plate) that is its tension or compression; the rest is bending."""
+    unit = np.asarray(axis, dtype=float) / np.linalg.norm(axis)
+    order = {n: i for i, n in enumerate(stresses)}
+    along = to_local(np.array(list(stresses.values())), axis)[:, 2, 2]
+    positions = np.array([mesh.nodes[n] for n in stresses])
+    tets = np.array([[order[n] for n in tet] for tet in mesh.tets])
+    corners = positions[tets[:, :4]]
+    volumes = np.abs(np.linalg.det(corners[:, 1:] - corners[:, :1])) / 6
+    width = max(mesh.size, 1e-6)
+    tet_slice = np.floor(corners.mean(axis=1) @ unit / width).astype(np.int64)
+    node_slice = np.floor(positions @ unit / width).astype(np.int64)
+    low = min(int(tet_slice.min()), int(node_slice.min()))
+    count = max(int(tet_slice.max()), int(node_slice.max())) - low + 1
+    volume = np.bincount(tet_slice - low, volumes, count)
+    weighted = np.bincount(tet_slice - low, volumes * along[tets].mean(axis=1), count)
+    means = np.divide(weighted, volume, out=np.zeros(count), where=volume > 0)
+    # a node beyond the last slice with elements (an end face) is taken as all tension
+    result: NDArray[np.float64] = np.where(volume[node_slice - low] > 0, means[node_slice - low], along)
+    return result
+
+
 def failure_indices(
-    stresses: NDArray[np.float64], axis: Vec3, allow: Strengths
+    stresses: NDArray[np.float64],
+    axis: Vec3,
+    allow: Strengths,
+    section_mean: NDArray[np.float64] | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
     """Failure index of every stress row (1 = at the allowable), and the mode that governs it (an
     index into :data:`MODES`).
@@ -92,6 +122,10 @@ def failure_indices(
     transverse strength and compression over the transverse compression strength) and ``axial``
     (tension along the axis and shear in planes that contain it, combined quadratically: a
     print's delamination); an isotropic material has one, ``von Mises``.
+
+    With a bending strength and the stress's ``section_mean`` along the axis (see
+    :func:`section_means`), tension along the axis is the section's mean tension over the axial
+    strength plus the rest over the bending strength (EN 1995's tension and bending).
     """
     if allow.isotropic:
         return von_mises(stresses) / allow.transverse, np.full(len(stresses), MODES.index("von Mises"))
@@ -101,7 +135,13 @@ def failure_indices(
     tension_across = np.maximum(mean + radius, 0.0) / allow.transverse
     compression_across = np.maximum(radius - mean, 0.0) / allow.compression
     transverse = np.maximum(tension_across, compression_across)
-    tension = np.maximum(local_stress[:, 2, 2], 0.0) / allow.axial
+    along = local_stress[:, 2, 2]
+    if allow.bending is None or section_mean is None:
+        tension = np.maximum(along, 0.0) / allow.axial
+    else:
+        mean_tension = np.maximum(section_mean, 0.0)
+        bent = np.maximum(along - mean_tension, 0.0)
+        tension = np.where(along > 0, np.minimum(along, mean_tension) / allow.axial + bent / allow.bending, 0.0)
     shear = np.hypot(local_stress[:, 0, 2], local_stress[:, 1, 2]) / allow.shear
     axial = np.hypot(tension, shear)
     modes = np.where(transverse >= axial, MODES.index("transverse"), MODES.index("axial"))
@@ -135,6 +175,9 @@ class StressResult:
     robust: float  #: excluding nodes near the edges of loaded and supported patches
     robust_node: int
     robust_mode: str
+    #: the mean stress along the axis over the section through the robust peak (with a bending
+    #: strength)
+    robust_section_mean: float | None = None
 
 
 def stress_result(
@@ -146,7 +189,8 @@ def stress_result(
 ) -> StressResult:
     """Failure index over all nodes, and over the nodes away from loads and supports."""
     nodes = np.fromiter(stresses, dtype=np.int64, count=len(stresses))
-    values, modes = failure_indices(np.array(list(stresses.values())), axis, allow)
+    means = section_means(mesh, stresses, axis) if allow.bending is not None else None
+    values, modes = failure_indices(np.array(list(stresses.values())), axis, allow, means)
     peak = int(np.argmax(values))
     kept = ~np.isin(nodes, np.fromiter(excluded, dtype=np.int64, count=len(excluded)))
     robust = int(np.flatnonzero(kept)[np.argmax(values[kept])]) if kept.any() else peak
@@ -157,6 +201,7 @@ def stress_result(
         float(values[robust]),
         int(nodes[robust]),
         MODES[int(modes[robust])],
+        None if means is None else float(means[robust]),
     )
 
 

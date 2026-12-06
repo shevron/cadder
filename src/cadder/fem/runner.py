@@ -177,18 +177,27 @@ def _strengths(part: MaterialPart, sustained: bool) -> Strengths:
         eff[f"{prefix}shear_strength_mpa"],
         part.material.is_isotropic,
         eff[f"{prefix}strength_transverse_compression_mpa"],
+        eff.get(f"{prefix}strength_bending_mpa"),
     )
 
 
-def _stress_detail(stress: Tensor, axis: Vec3, allow: Strengths) -> str:
-    """The stresses at a point that the failure index is made of, with their allowables."""
+def _stress_detail(stress: Tensor, axis: Vec3, allow: Strengths, section_mean: float | None = None) -> str:
+    """The stresses at a point that the failure index is made of, with their allowables (with a
+    bending strength, the stress along the axis split into its section's mean and bending)."""
     principal, along, shear, equivalent = stress_components(stress, axis)
     if allow.isotropic:
         return f"von Mises {equivalent:.1f} MPa (allowable {allow.transverse:.1f})"
+    if allow.bending is not None and section_mean is not None:
+        tension = max(section_mean, 0.0)
+        along_text = (
+            f"along the material axis {along:+.1f} MPa: {tension:.1f} tension in the section (allowable "
+            f"{allow.axial:.1f}) and {along - tension:+.1f} bending (allowable {allow.bending:.1f})"
+        )
+    else:
+        along_text = f"along the material axis {along:+.1f} MPa (allowable {allow.axial:.1f} in tension)"
     return (
-        f"transverse principal {principal:.1f} MPa (allowable {allow.across(principal):.1f}), along the "
-        f"material axis {along:+.1f} MPa (allowable {allow.axial:.1f} in tension) and shear "
-        f"{shear:.1f} MPa (allowable {allow.shear:.1f})"
+        f"transverse principal {principal:.1f} MPa (allowable {allow.across(principal):.1f}), {along_text} and "
+        f"shear {shear:.1f} MPa (allowable {allow.shear:.1f})"
     )
 
 
@@ -334,7 +343,7 @@ def _judge(part: MaterialPart, solved: Solved, reference: Solved | None) -> list
             if abs(drift) > 0.25:
                 note += " (sharp-corner singularity likely: judge with care)"
         where = tuple(round(c, 1) for c in mesh.nodes[stresses.robust_node])
-        components = _stress_detail(run.stress[stresses.robust_node], part.axis, allow)
+        components = _stress_detail(run.stress[stresses.robust_node], part.axis, allow, stresses.robust_section_mean)
         patch, distance = _nearest_patch(mesh, stresses.robust_node, edges)
         rows.append(
             Criterion(
@@ -462,7 +471,7 @@ def _pictures(
         allow = _strengths(part, case.sustained)
         safety_factor = case.safety_factor or spec.safety_factor
         run = final.results[case.name]
-        util = node_utilization(run.stress, part.axis, allow, safety_factor)
+        util = node_utilization(final.mesh, run.stress, part.axis, allow, safety_factor)
         hotspot = stress_result(final.mesh, run.stress, part.axis, allow, excluded)
         rows = [c for c in criteria if c.case == case.name]
         lines = [f"{part.name} / {case.name}: {worst([c.status for c in rows]).value}"]

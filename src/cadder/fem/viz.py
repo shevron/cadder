@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from cadder.fem.ccx import Tensor
-from cadder.fem.evaluate import Strengths, failure_indices
+from cadder.fem.evaluate import Strengths, failure_indices, section_means
 from cadder.fem.mesh import Mesh
 from cadder.tools import vtk_python
 from cadder.types import Vec3
@@ -19,10 +19,11 @@ RENDER_TIMEOUT_S = 300
 
 
 def node_utilization(
-    stresses: dict[int, Tensor], axis: Vec3, allow: Strengths, safety_factor: float
+    mesh: Mesh, stresses: dict[int, Tensor], axis: Vec3, allow: Strengths, safety_factor: float
 ) -> dict[int, float]:
     """Failure index × safety factor at every node (1.0 = at the allowable)."""
-    values, _ = failure_indices(np.array(list(stresses.values())), axis, allow)
+    means = section_means(mesh, stresses, axis) if allow.bending is not None else None
+    values, _ = failure_indices(np.array(list(stresses.values())), axis, allow, means)
     return dict(zip(stresses, (values * safety_factor).tolist(), strict=True))
 
 

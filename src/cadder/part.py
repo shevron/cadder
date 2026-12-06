@@ -570,6 +570,11 @@ class MaterialPart(Part):
             "strength_transverse_mpa": material.strength_transverse_mpa * strength,
             "shear_strength_mpa": material.shear_strength_mpa * strength,
             "strength_transverse_compression_mpa": material.compression_transverse_mpa * strength,
+            **(
+                {}
+                if material.strength_bending_mpa is None
+                else {"strength_bending_mpa": material.strength_bending_mpa * strength}
+            ),
         }
         return {
             "e_axial_mpa": material.e_axial_mpa * stiffness,
