@@ -1,8 +1,11 @@
 """The FEM runner against closed-form results, and its building blocks."""
 
+import _thread
 import dataclasses
 import json
 import math
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +14,18 @@ from demo.project import LIBRARY
 from pythonscad import cube, export
 
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
-from cadder.fem.ccx import Results, RigidTie, SolverMissingError, Supports, local_axes, run_ccx
+from cadder.fem.ccx import (
+    Results,
+    RigidTie,
+    SolveCancelledError,
+    SolverMissingError,
+    SolverTimeoutError,
+    Supports,
+    local_axes,
+    run_ccx,
+    scaled_limit,
+    size_limit,
+)
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -22,7 +36,7 @@ from cadder.fem.evaluate import (
 )
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
 from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spec_hash, status_lines
-from cadder.fem.runner import FemResult, RunOptions, analyze, criterion_key
+from cadder.fem.runner import FemResult, RunOptions, analyze, ccx_limit, criterion_key
 from cadder.fem.solve import map_contact, proportional, update_contact
 from cadder.fem.stl import clean_stl
 from cadder.part import (
@@ -40,6 +54,7 @@ from cadder.part import (
 )
 from cadder.regions import Box, Cylinder, Placement, clamp_zone
 from cadder.testing.plugin import needs_solvers
+from cadder.tools import find_ccx
 
 L, W, H = 100.0, 10.0, 5.0
 
@@ -909,3 +924,105 @@ def test_a_beam_with_a_bending_strength_is_judged_by_it_in_bending_and_by_tensio
     pulled, _ = utilization(dataclasses.replace(beam, material=strong, fem=pull), "pulled")
     pulled_plain, _ = utilization(dataclasses.replace(beam, fem=pull), "pulled_plain")
     assert pulled == pytest.approx(pulled_plain, rel=0.05)
+
+
+def _fake_ccx(folder: Path, body: str) -> Path:
+    """A stand-in ``ccx`` that runs the shell ``body`` (``$1``: the input's name without .inp)."""
+    script = folder / "fake_ccx"
+    script.write_text(f"#!/bin/sh\n{body}\n")
+    script.chmod(0o755)
+    return script
+
+
+def test_a_run_over_its_cpu_limit_is_stopped_and_says_how_long_it_ran(tmp_path, monkeypatch):
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "while :; do :; done")))
+    (tmp_path / "case.inp").write_text("")
+    with pytest.raises(SolverTimeoutError, match=r"case\.inp after \d+ CPU s .*limit being 1 CPU s") as caught:
+        run_ccx(tmp_path / "case.inp", limit_s=1)
+    assert caught.value.cpu_s >= 0.9
+    assert "contact pass 3" in str(caught.value.on_pass(3))
+
+
+def test_a_run_that_hangs_without_working_is_stopped_by_wall_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "exec sleep 30")))
+    (tmp_path / "case.inp").write_text("")
+    began = time.monotonic()
+    with pytest.raises(SolverTimeoutError):
+        run_ccx(tmp_path / "case.inp", limit_s=0.5)
+    assert time.monotonic() - began < 5
+
+
+def test_a_run_is_stopped_when_asked(tmp_path, monkeypatch):
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "exec sleep 30")))
+    (tmp_path / "case.inp").write_text("")
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    began = time.monotonic()
+    with pytest.raises(SolveCancelledError):
+        run_ccx(tmp_path / "case.inp", stop=stop)
+    assert time.monotonic() - began < 5
+
+
+def test_the_fine_limit_follows_the_coarse_runs_and_an_override_replaces_it():
+    assert size_limit(1000) == size_limit(10_000) > 0  # small meshes get the floor
+    assert size_limit(600_000) > size_limit(200_000) > size_limit(10_000)
+    # a slower coarse run, or a finer mesh, allows a fine run more time
+    assert scaled_limit(400, 60_000, 250_000) > scaled_limit(200, 60_000, 250_000) > size_limit(1000)
+    assert scaled_limit(400, 60_000, 500_000) > scaled_limit(400, 60_000, 250_000)
+    assert ccx_limit(RunOptions(ccx_timeout=120), 500_000) == 120
+    assert ccx_limit(RunOptions(ccx_timeout=0), 500_000) is None
+    assert ccx_limit(RunOptions(), 500_000) == size_limit(500_000)
+
+
+@needs_solvers
+def test_a_fine_mesh_out_of_time_keeps_the_coarse_results_and_is_inconclusive(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    burn_fine = f'case "$1" in fine_*) while :; do :; done;; esac\nexec "{find_ccx()}" "$@"'
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, burn_fine)))
+    options = RunOptions(size=4.0, refine="always", graded=False, ccx_timeout=2)
+    result = analyze(beam_part((0, 0, 1)), tmp_path / "out", options, lambda _: None, stl)
+    assert result.status == Status.INCONCLUSIVE
+    assert result.criteria and all(c.detail.endswith("coarse mesh") for c in result.criteria)
+    stopped = next(c for c in result.checks if c.name == "fine mesh solved")
+    assert not stopped.ok and "fine_tip.inp" in stopped.detail
+    assert (tmp_path / "out" / "beam" / "result.json").is_file()
+
+
+def two_case_beam_part() -> PrintedPart:
+    """The cantilever with a second load case that is not a multiple of the first (``slow``, ``bad``)."""
+    part = beam_part((0, 0, 1))
+    tip = part.fem.load_cases[0]
+    side = dataclasses.replace(tip, loads=(dataclasses.replace(tip.loads[0], vector=(0, LOAD_N, 0)),))
+    cases = (dataclasses.replace(tip, name="slow"), dataclasses.replace(side, name="bad"))
+    fem = dataclasses.replace(part.fem, load_cases=cases, displacement_limits=())
+    return dataclasses.replace(part, fem=fem)
+
+
+@needs_solvers
+def test_a_failed_load_case_stops_those_solved_beside_it(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    fail_or_hang = (
+        'case "$1" in *_bad) echo " *ERROR in linstatic: the PASTIX library is not linked"; exit 201;; esac\n'
+        "exec sleep 60"
+    )
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, fail_or_hang)))
+    lines: list[str] = []
+    began = time.monotonic()
+    with pytest.raises(SolverMissingError):
+        analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lines.append, stl)
+    assert time.monotonic() - began < 30
+    assert any("stopping the others" in line for line in lines)
+
+
+@needs_solvers
+def test_an_interrupt_stops_the_load_cases_solving_in_parallel(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "exec sleep 60")))
+    threading.Timer(3, _thread.interrupt_main).start()  # Ctrl-C once both cases are solving
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lambda _: None, stl)
+    assert time.monotonic() - began < 30
