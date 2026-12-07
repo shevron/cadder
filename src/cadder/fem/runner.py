@@ -659,7 +659,7 @@ def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
             Check(
                 f"equilibrium/{case.name}",
                 unbalance <= EQUILIBRIUM_TOL,
-                f"reactions {tuple(round(c, 3) for c in reaction)} vs applied "
+                f"reactions {tuple(round(c, 3) for c in reaction)} vs applied on free directions "
                 f"{tuple(round(c, 3) for c in total)}"
                 + (f" (body load {tuple(round(c, 3) for c in inertia)})" if body else "")
                 + f": unbalance {unbalance:.2%}",

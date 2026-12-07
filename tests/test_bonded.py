@@ -1,6 +1,8 @@
 """Bonded checks: several parts of their own materials, glued, in one FEM model."""
 
+import dataclasses
 import json
+import re
 from pathlib import Path
 
 import demo
@@ -15,7 +17,7 @@ from cadder.fem.applied import SpecError
 from cadder.fem.report import status_lines
 from cadder.fem.runner import RunOptions, analyze, run_checks
 from cadder.handles import handle
-from cadder.part import DisplacementLimit, FemSpec, Force, LoadCase, MaterialPart, PartKind, Support
+from cadder.part import Acceleration, DisplacementLimit, FemSpec, Force, LoadCase, MaterialPart, PartKind, Support
 from cadder.regions import Box
 from cadder.testing.plugin import needs_solvers
 
@@ -170,3 +172,22 @@ def test_a_bonded_check_records_its_verdict_and_goes_stale(tmp_path, monkeypatch
     moved = Member(check.members[1].name, check.members[1].part, handle([10, 5, 3]))
     changed = BondedCheck(check.name, check.description, (check.members[0], moved), check.bonds, check.fem)
     assert state({"glued_stack": changed}).startswith("STALE (spec changed")
+
+
+@needs_solvers
+def test_a_bonded_check_under_its_own_weight_balances_each_members_weight(tmp_path):
+    """The members' weights (each its own density) are part of the equilibrium check, through
+    the bond's ties."""
+    check = glued_beam("petg")
+    weight = Acceleration((0, 0, 9810.0))  # the frame accelerates up: the parts weigh down
+    case = LoadCase("weight", "", (weight,), "test")
+    check = dataclasses.replace(check, fem=dataclasses.replace(check.fem, load_cases=(case,), displacement_limits=()))
+    options = RunOptions(refine="never", graded=False)
+    result = analyze(check, tmp_path, options, lambda _: None, layer_stls(tmp_path, check))
+    equilibrium = next(c for c in result.checks if c.name == "equilibrium/weight")
+    assert equilibrium.ok, equilibrium.detail
+    assert float(re.search(r"unbalance ([\d.]+)%", equilibrium.detail)[1]) < 0.1, equilibrium.detail  # type: ignore[index]
+    body = re.search(r"body load \(([^)]*)\)", equilibrium.detail)
+    assert body is not None, equilibrium.detail
+    weights = sum(m.part.material.density_g_cm3 * 1e-9 * L * W * H / 2 * 9810.0 for m in check.members)
+    assert float(body[1].split(",")[2]) == pytest.approx(-weights, rel=0.01)

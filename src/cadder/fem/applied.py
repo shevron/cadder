@@ -180,6 +180,8 @@ def body_forces(mesh: Mesh, bodies: Sequence[Body], acceleration: Vec3) -> dict[
     applies them: each element's force, its mass times the acceleration against it, shared
     among its nodes by :data:`CORNER_SHARE` and :data:`EDGE_SHARE`."""
     tets = np.array(mesh.tets, dtype=np.intp)
+    if tets.shape[1] != 10:  # the shares are those of quadratic tetrahedra
+        raise ValueError(f"body loads need 10-node tetrahedra, not {tets.shape[1]}-node ones")
     xyz = np.zeros((max(mesh.nodes) + 1, 3))
     xyz[list(mesh.nodes)] = list(mesh.nodes.values())
     p0, p1, p2, p3 = (xyz[tets[:, k]] for k in range(4))
