@@ -27,6 +27,7 @@ from cadder.fem.ccx import (
     run_ccx,
     scaled_limit,
     size_limit,
+    write_input,
 )
 from cadder.fem.evaluate import (
     Status,
@@ -223,6 +224,17 @@ def test_a_held_rigid_body_is_a_pin_that_carries_no_moment(tmp_path):
     assert slope.value == pytest.approx(math.degrees(LOAD_N * L**2 / (16 * modulus * inertia)), rel=0.1)
     balance = next(c for c in result.checks if c.name == "equilibrium/middle")
     assert "reactions (0.0, 0.0, 1.0)" in balance.detail.replace("-0.0", "0.0"), balance.detail
+
+
+def test_many_rigid_bodies_keep_the_deck_within_calculix_line_length(tmp_path):
+    """CalculiX cuts a deck's lines at 132 characters: the tie points' node set must not run on."""
+    ties = [RigidTie(f"t{i}", frozenset(), 1_000_000 + 2 * i, 1_000_001 + 2 * i, (0.0, 0.0, 0.0)) for i in range(30)]
+    deck = tmp_path / "case.inp"
+    write_input(deck, Mesh({}, [], [], 1.0), (), (), {}, ties=ties)
+    lines = deck.read_text().splitlines()
+    assert max(len(line) for line in lines) <= 132
+    start = lines.index("*NSET, NSET=TIEPOINTS") + 1
+    assert lines[start : start + 60] == [str(n) for tie in ties for n in (tie.reference_node, tie.rotation_node)]
 
 
 def test_a_held_rigid_body_is_described_and_hashed_only_when_held():

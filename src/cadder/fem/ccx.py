@@ -341,7 +341,8 @@ def write_input(
         out += [str(n) for n in sorted(tie.nodes)]
         out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
     if ties:
-        out += ["*NSET, NSET=TIEPOINTS", ",".join(str(n) for tie in ties for n in _tie_nodes(tie))]
+        # one node a line: CalculiX cuts a deck's lines at 132 characters
+        out += ["*NSET, NSET=TIEPOINTS", *(str(n) for tie in ties for n in _tie_nodes(tie))]
     # elastic supports: grounded springs; a seat with play has their far ends that far off (a force
     # k * offset on the node)
     loads = {n: list(f) for n, f in forces.items()}
