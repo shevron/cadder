@@ -220,7 +220,8 @@ def test_source_folders_skips_folders_that_only_older_revisions_have(tmp_path: P
 def test_bom_comes_with_the_scene_and_as_csv(client):
     project = client.get("/api/project").json()
     assert project["root_assembly"] == "slide"
-    tree = project["assembly_tree"]
+    assert [t["assembly"] for t in project["assembly_trees"]] == ["slide", "stack"]
+    tree = project["assembly_trees"][0]
     assert tree["path"] == "" and tree["children"]
     data = client.get("/api/assembly/slide").json()
     sub = tree["children"][0]["path"]

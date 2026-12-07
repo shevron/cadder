@@ -636,27 +636,37 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
 
 
 def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
-    """Reactions must balance the loads on the free directions."""
+    """Reactions must balance the loads on the free directions, the body load's included."""
     checks = []
     for case in spec.load_cases:
         supports = solved.supports[case.name]
-        support_set = set().union(*(s.nodes for s in supports))
-        run, forces = solved.results[case.name], solved.forces[case.name]
-        total = applied.net_force(forces, supports, solved.ties)
+        # CalculiX reports a node's applied load as its reaction along an axis nothing holds
+        held: dict[int, list[bool]] = {}
+        for support in supports:
+            for n in support.nodes:
+                axes = held.setdefault(n, [False, False, False])
+                held[n] = [axes[i] or support.constrain[i] for i in range(3)]
+        run, forces, body = solved.results[case.name], solved.forces[case.name], solved.body_forces[case.name]
+        loads = dict(forces)
+        for n, f in body.items():
+            old = loads.get(n, (0.0, 0.0, 0.0))
+            loads[n] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
+        total = applied.net_force(loads, supports, solved.ties)
         reaction = [0.0, 0.0, 0.0]
-        for n in support_set:
+        for n, axes in held.items():
             support_reaction = run.reaction.get(n, (0.0, 0.0, 0.0))
-            reaction = [reaction[i] + support_reaction[i] for i in range(3)]
-        scale = sum(math.sqrt(sum(c * c for c in f)) for f in forces.values()) or 1.0
-        unbalance = math.sqrt(sum((total[i] + reaction[i]) ** 2 for i in range(3))) / scale
-        body = solved.body_load[case.name]
+            reaction = [reaction[i] + (support_reaction[i] if axes[i] else 0.0) for i in range(3)]
+        inertia = applied.net_force(body)
+        scale = sum(math.sqrt(sum(c * c for c in f)) for f in forces.values()) + math.sqrt(sum(c * c for c in inertia))
+        unbalance = math.sqrt(sum((total[i] + reaction[i]) ** 2 for i in range(3))) / (scale or 1.0)
         checks.append(
             Check(
                 f"equilibrium/{case.name}",
-                body or unbalance <= EQUILIBRIUM_TOL,
-                f"reactions {tuple(round(c, 3) for c in reaction)} vs applied "
-                f"{tuple(round(c, 3) for c in total)}: unbalance {unbalance:.2%}"
-                + (" (body load: not checked)" if body else ""),
+                unbalance <= EQUILIBRIUM_TOL,
+                f"reactions {tuple(round(c, 3) for c in reaction)} vs applied on free directions "
+                f"{tuple(round(c, 3) for c in total)}"
+                + (f" (body load {tuple(round(c, 3) for c in inertia)})" if body else "")
+                + f": unbalance {unbalance:.2%}",
             )
         )
     return checks

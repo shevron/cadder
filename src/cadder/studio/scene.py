@@ -59,8 +59,8 @@ class PartIds:
 
 
 def project_summary(project: Project, ids: PartIds) -> dict[str, object]:
-    """The project's name, parts (registered ones, by name) and assemblies with their
-    parameters."""
+    """The project's name, parts (registered ones, by name), assemblies with their
+    parameters, and the trees of the assemblies no other one holds (the root's first)."""
     parts = project.parts()
     assemblies = project.assemblies()
     return {
@@ -75,7 +75,7 @@ def project_summary(project: Project, ids: PartIds) -> dict[str, object]:
             for name, assembly in assemblies.items()
         ],
         "root_assembly": project.root_assembly,
-        "assembly_tree": project.assembly_tree().to_dict() if project.root_assembly else None,
+        "assembly_trees": [tree.to_dict() for tree in project.assembly_trees()],
         "settings": {"bed_mm": list(project.print_bed_mm), "height_mm": project.print_height_mm},
     }
 

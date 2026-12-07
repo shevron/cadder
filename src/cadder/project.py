@@ -164,6 +164,21 @@ class Project:
         """The root assembly and its sub-assemblies as a tree (at default parameters)."""
         return self.top_assembly().tree()
 
+    def assembly_trees(self) -> list[AssemblyNode]:
+        """The trees (at default parameters) of the registered assemblies that no other one holds
+        as a sub-assembly: :attr:`root_assembly`'s first, then in registration order. Each
+        assembly is built at most once."""
+        assemblies = self.assemblies()
+        order = sorted(assemblies, key=lambda name: name != self.root_assembly)
+        trees: dict[str, AssemblyNode] = {}
+        held: set[str] = set()
+        for name in order:
+            if name in held:
+                continue
+            trees[name] = assemblies[name].tree()
+            held.update(node.assembly.name for node in trees[name].walk() if node.path)
+        return [tree for name, tree in trees.items() if name not in held]
+
     @property
     def verdicts(self) -> Path:
         """The FEM verdicts file."""

@@ -12,7 +12,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder part NAME [--json]    # a part's print/FEM properties (--json: for an FEM reviewer)
     cadder fem-status            # FEM state of every part, stale verdicts flagged
     cadder fem NAME...           # FEM check of parts → fem/results/, fem/verdicts.toml
-    cadder fem-setup             # install CalculiX for the FEM checks, show the tools in use
+    cadder fem-setup             # install CalculiX for the FEM checks, show the tools in use (needs no project)
     cadder diff [A [B]]          # parts changed between git revisions
     cadder plates ASSEMBLY       # an assembly's printed parts laid out on print beds → plates/
     cadder cutlist ASSEMBLY      # an assembly's cut stock and sheet parts → cutlist/
@@ -602,6 +602,11 @@ def main() -> None:
         spec, args = args[1], args[2:]
     elif args and args[0].startswith("--project="):
         spec, args = args[0].split("=", 1)[1], args[1:]
+    if args[:1] == ["fem-setup"]:  # installs a tool for every project: needs none
+        app = typer.Typer(add_completion=False)
+        app.command()(reports_errors(_fem_setup_command))
+        app(args=args[1:], prog_name="cadder fem-setup")
+        return
     spec = spec or find_spec()
     if not spec:
         typer.secho(

@@ -103,6 +103,15 @@ def test_the_project_has_a_root_assembly_with_a_tree_of_sub_assemblies():
         replace(PROJECT, root_assembly=None).top_assembly()
 
 
+def test_assembly_trees_list_each_assembly_once_in_the_tree_that_holds_it():
+    # slide holds sled; stack is on its own
+    assert [tree.assembly.name for tree in PROJECT.assembly_trees()] == ["slide", "stack"]
+    # without a declared root, the trees come in registration order: sled is still held by slide
+    trees = replace(PROJECT, root_assembly=None).assembly_trees()
+    assert [tree.assembly.name for tree in trees] == ["stack", "slide"]
+    assert [child.assembly.name for child in trees[1].children] == ["sled"]
+
+
 def test_the_root_bom_counts_the_parts_of_every_sub_assembly():
     model = PROJECT.top_assembly().model()
     whole = bom(model)
