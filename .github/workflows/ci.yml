@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # publishes no major-version tag
         with:
           enable-cache: true
       - run: make check
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # publishes no major-version tag
         with:
           enable-cache: true
       # gmsh's wheel links to X11 and GLU; VTK renders the FEM pictures off screen (OSMesa)
