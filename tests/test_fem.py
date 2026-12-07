@@ -14,6 +14,7 @@ import pytest
 from demo.project import LIBRARY
 from pythonscad import cube, export
 
+from cadder.fem import ccx
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
     Results,
@@ -951,13 +952,25 @@ def test_a_run_over_its_cpu_limit_is_stopped_and_says_how_long_it_ran(tmp_path, 
     assert "contact pass 3" in str(caught.value.on_pass(3))
 
 
-def test_a_run_that_hangs_without_working_is_stopped_by_wall_time(tmp_path, monkeypatch):
+def test_a_run_that_hangs_without_working_is_stopped_for_lack_of_cpu_progress(tmp_path, monkeypatch):
     monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "exec sleep 30")))
+    monkeypatch.setattr(ccx, "CCX_STALL_S", 1.0)
     (tmp_path / "case.inp").write_text("")
     began = time.monotonic()
-    with pytest.raises(SolverTimeoutError):
-        run_ccx(tmp_path / "case.inp", limit_s=0.5)
-    assert time.monotonic() - began < 5
+    with pytest.raises(SolverTimeoutError, match=r"case\.inp after .*no CPU progress for 1 s") as caught:
+        run_ccx(tmp_path / "case.inp", limit_s=600)
+    assert 1 <= time.monotonic() - began < 5
+    assert "no CPU progress" in str(caught.value.on_pass(2))
+
+
+def test_a_run_that_keeps_working_is_not_stopped_for_lack_of_progress(tmp_path, monkeypatch):
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "while :; do :; done")))
+    monkeypatch.setattr(ccx, "CCX_STALL_S", 0.5)
+    (tmp_path / "case.inp").write_text("")
+    stop = threading.Event()
+    threading.Timer(2.5, stop.set).start()
+    with pytest.raises(SolveCancelledError):  # it ran until asked to stop, five times the window
+        run_ccx(tmp_path / "case.inp", limit_s=600, stop=stop)
 
 
 def test_a_run_is_stopped_when_asked(tmp_path, monkeypatch):
