@@ -56,8 +56,8 @@ export interface ProjectData {
   name: string;
   parts: (PartLabel & { id: string })[];
   assemblies: { name: string; description: string; parameters: ParameterData[] }[];
-  root_assembly: string | null; // the assembly that is the whole project
-  assembly_tree: AssemblyTreeData | null; // its sub-assemblies, as a tree
+  root_assembly: string | null; // the assembly that is the whole project, if the project names it
+  assembly_trees: AssemblyTreeData[]; // the assemblies no other one holds, as trees (the root's first)
   settings: { bed_mm: [number, number]; height_mm: number | null };
 }
 

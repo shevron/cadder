@@ -3,7 +3,7 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 
 | Endpoint | Returns |
 |---|---|
-| ``GET /api/project`` | name, parts, assemblies (with parameters), settings defaults |
+| ``GET /api/project`` | name, parts, assemblies (with parameters) and their trees, settings defaults |
 | ``GET /api/assembly/{name}?values={json}`` | the tree, placements, connections, BOM, problems |
 | ``GET /api/part/{id}`` | the part's information (handles, size, mass, source) |
 | ``GET /api/part/{id}/fem?geometry=false`` | its FEM state (:func:`cadder.fem.report.fem_state`) |
