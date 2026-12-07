@@ -3,12 +3,18 @@
 import math
 from collections.abc import Sequence
 
-from cadder.fem.ccx import RigidTie, Supports
+import numpy as np
+
+from cadder.fem.ccx import G_CM3_TO_T_MM3, Body, RigidTie, Supports, spring_axes
 from cadder.fem.mesh import Cover, Mesh, TriFace, cover_region, covered_nodes, covered_weights
 from cadder.geometry import lever_couple
 from cadder.part import Acceleration, Force, Load, LoadCase, Moment, RigidBody, RigidLoad, Support
 from cadder.regions import Region
 from cadder.types import Vec3
+
+#: Share of a quadratic tetrahedron's (C3D10) uniform body load on each of its corner nodes and
+#: each of its mid-edge nodes, as CalculiX applies it (consistent nodal loads).
+CORNER_SHARE, EDGE_SHARE = -1 / 20, 1 / 5
 
 
 class SpecError(ValueError):
@@ -149,15 +155,17 @@ def preload_forces(mesh: Mesh, supports: Sequence[Support]) -> dict[int, Vec3]:
 
 
 def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: Sequence[RigidTie] = ()) -> Vec3:
-    """Sum of the nodal forces on free directions (supports carry the rest directly; the couples
-    on rigid ties' rotation nodes are not forces)."""
+    """Sum of the nodal forces on free directions (rigid supports carry the rest directly; an
+    elastic support's springs leave their nodes free; the couples on rigid ties' rotation nodes
+    are not forces)."""
     couples = {tie.rotation_node for tie in ties}
     forces = {n: f for n, f in forces.items() if n not in couples}
     fixed: dict[int, list[bool]] = {}
     for support in supports:
+        rigid = [support.constrain[i] and i not in spring_axes(support) for i in range(3)]
         for n in support.nodes:
             old = fixed.setdefault(n, [False, False, False])
-            fixed[n] = [old[i] or support.constrain[i] for i in range(3)]
+            fixed[n] = [old[i] or rigid[i] for i in range(3)]
     total = [0.0, 0.0, 0.0]
     for n, f in forces.items():
         mask = fixed.get(n, [False, False, False])
@@ -165,3 +173,25 @@ def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: 
             if not mask[i]:
                 total[i] += f[i]
     return total[0], total[1], total[2]
+
+
+def body_forces(mesh: Mesh, bodies: Sequence[Body], acceleration: Vec3) -> dict[int, Vec3]:
+    """The nodal forces of the inertia of ``bodies`` under ``acceleration`` (mm/s²), as CalculiX
+    applies them: each element's force, its mass times the acceleration against it, shared
+    among its nodes by :data:`CORNER_SHARE` and :data:`EDGE_SHARE`."""
+    tets = np.array(mesh.tets, dtype=np.intp)
+    if tets.shape[1] != 10:  # the shares are those of quadratic tetrahedra
+        raise ValueError(f"body loads need 10-node tetrahedra, not {tets.shape[1]}-node ones")
+    xyz = np.zeros((max(mesh.nodes) + 1, 3))
+    xyz[list(mesh.nodes)] = list(mesh.nodes.values())
+    p0, p1, p2, p3 = (xyz[tets[:, k]] for k in range(4))
+    volume = np.abs(np.einsum("ij,ij->i", p1 - p0, np.cross(p2 - p0, p3 - p0))) / 6
+    density = np.zeros(len(tets))
+    for body in bodies:
+        density[np.asarray(body.elements)] = body.material.density_g_cm3 * G_CM3_TO_T_MM3
+    force = -(density * volume)[:, None] * np.asarray(acceleration)[None, :]
+    nodal = np.zeros_like(xyz)
+    for k in range(tets.shape[1]):
+        np.add.at(nodal, tets[:, k], (CORNER_SHARE if k < 4 else EDGE_SHARE) * force)
+    used = np.unique(tets)
+    return {int(n): (float(f[0]), float(f[1]), float(f[2])) for n, f in zip(used, nodal[used], strict=True)}

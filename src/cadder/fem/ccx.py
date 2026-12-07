@@ -145,13 +145,7 @@ def springs(mesh: Mesh, supports: Sequence[Supports]) -> list[Spring]:
     axes, their stiffness times the area the node carries, shared as an even pressure is (a 6-node
     face's mid-edge nodes take a third of its area each, its corners none). A node a rigid support
     holds along an axis gets no spring along it."""
-    rigid = {
-        (n, axis)
-        for s in supports
-        for axis in range(3)
-        if s.constrain[axis] and axis not in spring_axes(s)
-        for n in s.nodes
-    }
+    rigid = _rigid_dofs(supports)
     found = []
     for support in supports:
         axes = spring_axes(support)
@@ -172,11 +166,26 @@ def springs(mesh: Mesh, supports: Sequence[Supports]) -> list[Spring]:
     return found
 
 
+def _rigid_dofs(supports: Sequence[Supports]) -> set[tuple[int, int]]:
+    """The (node, axis) pairs a rigid support holds."""
+    return {
+        (n, axis)
+        for s in supports
+        for axis in range(3)
+        if s.constrain[axis] and axis not in spring_axes(s)
+        for n in s.nodes
+    }
+
+
 def with_spring_reactions(results: Results, mesh: Mesh, supports: Sequence[Supports]) -> Results:
-    """``results`` with the springs' forces as the reactions of their nodes along their axes.
-    CalculiX reports there no spring force, only the nodal forces the deck applied (a seat's
-    play), which are not reactions."""
-    force: dict[tuple[int, int], float] = {}
+    """``results`` with the springs' forces as the reactions of an elastic support's nodes along
+    its spring axes (none on a node without a spring, such as a face's corner). CalculiX reports
+    there no spring force, only the nodal forces applied to the node (a seat's play, a body
+    load's share), which are not reactions."""
+    rigid = _rigid_dofs(supports)
+    force: dict[tuple[int, int], float] = {
+        (n, axis): 0.0 for s in supports for axis in spring_axes(s) for n in s.nodes if (n, axis) not in rigid
+    }
     for spring in springs(mesh, supports):
         key = (spring.node, spring.axis)
         force[key] = force.get(key, 0.0) - spring.stiffness * (

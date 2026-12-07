@@ -51,7 +51,8 @@ class Solved:
     mesh: Mesh
     results: dict[str, Results]
     forces: dict[str, Forces]
-    body_load: dict[str, bool]
+    #: the nodal forces of each case's body load (its acceleration; empty without one)
+    body_forces: dict[str, Forces]
     solves: int  #: how many CalculiX runs it took (proportional cases are scaled, not run)
     ties: list[RigidTie]  #: the part's rigid bodies on this mesh
     #: the supports as each case ended: push-only ones keep only the nodes in contact
@@ -303,12 +304,12 @@ def solve_cases(
     held = set().union(*(s.nodes for s in supports), *(t.nodes for t in ties))
     bonds = [dataclasses.replace(b, nodes=b.nodes - held) for b in bonds]
     forces: dict[str, Forces] = {}
-    body: dict[str, bool] = {}
+    body: dict[str, Forces] = {}
     accelerations: dict[str, Vec3 | None] = {}
     for case in spec.load_cases:
         f, acceleration = applied.case_loads(mesh, case, ties)
         forces[case.name], accelerations[case.name] = f, acceleration
-        body[case.name] = acceleration is not None
+        body[case.name] = {} if acceleration is None else applied.body_forces(mesh, bodies, acceleration)
 
     push_only = any(s.pushes is not None for s in supports)
     # a gap closes under a larger load: the contact of a support with play doesn't scale with it
