@@ -84,7 +84,8 @@ def rigid_ties(mesh: Mesh, bodies: Sequence[RigidBody]) -> list[RigidTie]:
         if nodes & claimed:
             raise SpecError(f"rigid body {body.name}: its seats share nodes with another rigid body")
         claimed |= nodes
-        ties.append(RigidTie(body.name, frozenset(nodes), first + 2 * index, first + 2 * index + 1, body.reference))
+        reference, rotation = first + 2 * index, first + 2 * index + 1
+        ties.append(RigidTie(body.name, frozenset(nodes), reference, rotation, body.reference, body.held))
     return ties
 
 
@@ -156,8 +157,8 @@ def preload_forces(mesh: Mesh, supports: Sequence[Support]) -> dict[int, Vec3]:
 
 def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: Sequence[RigidTie] = ()) -> Vec3:
     """Sum of the nodal forces on free directions (rigid supports carry the rest directly; an
-    elastic support's springs leave their nodes free; the couples on rigid ties' rotation nodes
-    are not forces)."""
+    elastic support's springs leave their nodes free; a held rigid tie's reference node carries
+    the rest along its held axes; the couples on rigid ties' rotation nodes are not forces)."""
     couples = {tie.rotation_node for tie in ties}
     forces = {n: f for n, f in forces.items() if n not in couples}
     fixed: dict[int, list[bool]] = {}
@@ -166,6 +167,8 @@ def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: 
         for n in support.nodes:
             old = fixed.setdefault(n, [False, False, False])
             fixed[n] = [old[i] or rigid[i] for i in range(3)]
+    for tie in ties:
+        fixed[tie.reference_node] = list(tie.held)
     total = [0.0, 0.0, 0.0]
     for n, f in forces.items():
         mask = fixed.get(n, [False, False, False])

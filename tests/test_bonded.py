@@ -17,7 +17,17 @@ from cadder.fem.applied import SpecError
 from cadder.fem.report import status_lines
 from cadder.fem.runner import RunOptions, analyze, run_checks
 from cadder.handles import handle
-from cadder.part import Acceleration, DisplacementLimit, FemSpec, Force, LoadCase, MaterialPart, PartKind, Support
+from cadder.part import (
+    Acceleration,
+    DisplacementLimit,
+    FemSpec,
+    Force,
+    LoadCase,
+    MaterialPart,
+    PartKind,
+    RigidBody,
+    Support,
+)
 from cadder.regions import Box
 from cadder.testing.plugin import needs_solvers
 
@@ -96,6 +106,39 @@ def test_two_glued_layers_bend_as_one_beam(tmp_path):
         b * (H / 2) ** 3 / 12 + a * (c - neutral) ** 2 for b, a, c in zip((W, width), areas, centers, strict=True)
     )
     assert mixed_tip == pytest.approx(LOAD_N * L**3 / (3 * modulus * inertia), rel=0.05)
+
+
+@needs_solvers
+def test_a_bonded_check_can_hang_on_held_rigid_bodies(tmp_path):
+    """Two steel layers glued, on a pin at each end (a rigid block over both layers' end faces,
+    held at its middle and free to turn), bend as one simply supported beam; the blocks'
+    reactions balance the load."""
+    check = glued_beam()
+    ends = [Box((x - 0.5, -1, -1), (x + 0.5, W + 1, H + 1), facing=(sign, 0, 0)) for x, sign in ((0, -1), (L, 1))]
+    middle = Box((L / 2 - 2, -1, H - 0.5), (L / 2 + 2, W + 1, H + 0.5), facing=(0, 0, 1))
+    spec = FemSpec(
+        load_cases=(LoadCase("middle", "", (Force(middle, (0, 0, -LOAD_N)),), "test"),),
+        supports=(
+            Support("no_spin", Box((3, -1, H - 0.5), (6, W + 1, H + 0.5), facing=(0, 0, 1)), "", (False, True, False)),
+        ),
+        rigid_bodies=(
+            RigidBody("pin", (ends[0],), (0, W / 2, H / 2), "", held=(True, True, True)),
+            RigidBody("roller", (ends[1],), (L, W / 2, H / 2), "", held=(False, True, True)),
+        ),
+        displacement_limits=(
+            DisplacementLimit("middle", Box((L / 2 - 0.5, -1, -1), (L / 2 + 0.5, W + 1, H + 1)), 5.0, (0, 0, 1)),
+        ),
+    )
+    pinned = BondedCheck(check.name, "", check.members, check.bonds, spec)
+    result = analyze(
+        pinned, tmp_path, RunOptions(refine="never", graded=False), lambda _: None, layer_stls(tmp_path, pinned)
+    )
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    modulus, poisson = STEEL.e_transverse_mpa, STEEL.nu_transverse
+    expected = LOAD_N * L**3 / (48 * modulus * W * H**3 / 12) + LOAD_N * L / (
+        4 * 5 / 6 * modulus / (2 + 2 * poisson) * W * H
+    )
+    assert next(c.value for c in result.criteria if c.name == "middle") == pytest.approx(expected, rel=0.08)
 
 
 @needs_solvers

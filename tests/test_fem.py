@@ -173,6 +173,67 @@ def test_a_rigid_body_moves_with_the_beam_end_it_is_fastened_to(tmp_path):
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
 
 
+def pinned_beam_part() -> PrintedPart:
+    """The beam simply supported: each end face on a rigid block held at the face's middle, free
+    to turn (a pin), the far one free along the beam; a small patch on the top edge stops the
+    beam spinning about its axis. Loaded by LOAD_N down at mid-span."""
+    ends = [Box((x - 0.5, -1, -1), (x + 0.5, W + 1, H + 1), facing=(sign, 0, 0)) for x, sign in ((0, -1), (L, 1))]
+    middle = Box((L / 2 - 2, -1, H - 0.5), (L / 2 + 2, W + 1, H + 0.5), facing=(0, 0, 1))
+    spec = FemSpec(
+        load_cases=(LoadCase("middle", "", (Force(middle, (0, 0, -LOAD_N)),), "test"),),
+        supports=(
+            Support("no_spin", Box((3, -1, H - 0.5), (6, W + 1, H + 0.5), facing=(0, 0, 1)), "", (False, True, False)),
+        ),
+        rigid_bodies=(
+            RigidBody("pin", (ends[0],), (0, W / 2, H / 2), "", held=(True, True, True)),
+            RigidBody("roller", (ends[1],), (L, W / 2, H / 2), "", held=(False, True, True)),
+        ),
+        displacement_limits=(
+            DisplacementLimit("middle", Box((L / 2 - 0.5, -1, -1), (L / 2 + 0.5, W + 1, H + 1)), 5.0, (0, 0, 1)),
+        ),
+        rigid_limits=(RigidTiltLimit("slope", "pin", 5.0, (1, 0, 0)),),
+    )
+    profile = LIBRARY.profile()
+    return PrintedPart(
+        name="pinned_beam",
+        description="test beam on two pins",
+        builder=lambda: cube([L, W, H]),
+        build_direction=(0, 0, 1),
+        profile=profile,
+        material=LIBRARY.material(profile.material),
+        fem=spec,
+    )
+
+
+@needs_solvers
+def test_a_held_rigid_body_is_a_pin_that_carries_no_moment(tmp_path):
+    """On two held blocks the beam bends as a simply supported one (Timoshenko) and its ends turn
+    freely (PL²/16EI); the blocks' reactions balance the load."""
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = pinned_beam_part()
+    result = analyze(part, tmp_path, RunOptions(size=4.0, refine="never", graded=False), lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    eff = part.effective_properties()
+    modulus, shear_modulus, inertia = eff["e_transverse_mpa"], eff["g_axial_mpa"], W * H**3 / 12
+    expected = LOAD_N * L**3 / (48 * modulus * inertia) + LOAD_N * L / (4 * 5 / 6 * shear_modulus * W * H)
+    middle = next(c for c in result.criteria if c.name == "middle")
+    assert middle.value == pytest.approx(expected, rel=0.08)
+    slope = next(c for c in result.criteria if c.name == "slope")
+    assert slope.value == pytest.approx(math.degrees(LOAD_N * L**2 / (16 * modulus * inertia)), rel=0.1)
+    balance = next(c for c in result.checks if c.name == "equilibrium/middle")
+    assert "reactions (0.0, 0.0, 1.0)" in balance.detail.replace("-0.0", "0.0"), balance.detail
+
+
+def test_a_held_rigid_body_is_described_and_hashed_only_when_held():
+    body = RigidBody("pin", (Box((0, 0, 0), (1, 1, 1)),), (0.0, 0.0, 0.0), "a pin")
+    assert "held" not in json.dumps(plain(body))
+    held = dataclasses.replace(body, held=(False, True, True))
+    assert plain(held)["held"] == [False, True, True]
+    spec = FemSpec((LoadCase("a", "", (), "test"),), (), rigid_bodies=(held,))
+    assert any("held along yz" in line for line in spec.describe())
+
+
 def test_a_rigid_load_away_from_the_reference_adds_its_couple():
     tie = RigidTie("motor", frozenset({1, 2}), 10, 11, (0.0, 0.0, 0.0))
     forces = rigid_load(tie, RigidLoad("motor", force=(2.0, 0.0, 0.0), moment=(0, 0, 1.0), point=(0.0, 3.0, 0.0)))

@@ -131,12 +131,18 @@ class RigidBody:
     its ``seats`` (the clamped areas, e.g. :func:`cadder.regions.clamp_zone`) move with it as one
     rigid body. Its loads (:class:`RigidLoad`) act on it, and its limits
     (:class:`RigidShiftLimit`, :class:`RigidTiltLimit`) judge its motion, at ``reference``: the
-    point that matters, such as a pulley's belt center."""
+    point that matters, such as a pulley's belt center.
+
+    With ``held`` (x, y, z) the body is held at its reference along the marked axes, free to turn
+    about it: a pin or a ball joint. A hinge's leaf held at its pin, a cable's eye held along the
+    cable: the part is held through the body's seats, without the couples a support on the part's
+    faces would carry."""
 
     name: str
     seats: tuple[Region, ...]
     reference: Vec3
     description: str
+    held: tuple[bool, bool, bool] = field(default=(False, False, False), metadata={OMIT_DEFAULT: True})
 
 
 @dataclass(frozen=True)
@@ -337,8 +343,8 @@ class FemSpec:
         names = [c.name for c in self.load_cases]
         if not names or len(set(names)) != len(names):
             raise ValueError("load case names must be unique and there must be at least one")
-        if not self.supports:
-            raise ValueError("a part needs at least one support")
+        if not self.supports and not any(any(b.held) for b in self.rigid_bodies):
+            raise ValueError("a part needs at least one support (or a held rigid body)")
         known = set(names)
         for limit in self.displacement_limits:
             if limit.limit_mm <= 0 or not set(limit.load_cases) <= known:
@@ -368,7 +374,12 @@ class FemSpec:
         for limit in self.displacement_limits:
             along = f"along {limit.direction}" if limit.direction else "magnitude"
             lines.append(f"  limit {limit.name}: {limit.limit_mm:g} mm {along}")
-        lines += [f"  rigid body {b.name} (reference {b.reference}): {b.description}" for b in self.rigid_bodies]
+        lines += [
+            f"  rigid body {b.name} (reference {b.reference}"
+            + (f", held along {''.join(a for a, h in zip('xyz', b.held, strict=True) if h)}" if any(b.held) else "")
+            + f"): {b.description}"
+            for b in self.rigid_bodies
+        ]
         lines += [f"  limit {r.name}: {r.limit:g} {r.unit} of rigid body {r.body}" for r in self.rigid_limits]
         return lines
 

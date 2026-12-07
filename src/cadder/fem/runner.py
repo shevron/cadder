@@ -646,6 +646,8 @@ def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
             for n in support.nodes:
                 axes = held.setdefault(n, [False, False, False])
                 held[n] = [axes[i] or support.constrain[i] for i in range(3)]
+        for tie in solved.ties:  # a held rigid body's reaction is on its reference node
+            held[tie.reference_node] = list(tie.held)
         run, forces, body = solved.results[case.name], solved.forces[case.name], solved.body_forces[case.name]
         loads = dict(forces)
         for n, f in body.items():

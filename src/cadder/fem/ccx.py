@@ -215,6 +215,7 @@ class RigidTie:
     reference_node: int
     rotation_node: int
     point: Vec3
+    held: tuple[bool, bool, bool] = (False, False, False)  #: the reference node's translations held
 
 
 @dataclass(frozen=True)
@@ -367,6 +368,8 @@ def write_input(
             out += [f"{n},{moved + 1},{moved + 1},{u:.8g}" for n, u in support.settled]
         if shift is not None and seat is not None:
             out.append(f"SUP{index},{seat + 1},{seat + 1},{shift:.8g}")
+    for tie in ties:  # a held body: its reference node held, free to turn about it
+        out += [f"{tie.reference_node},{dof},{dof}" for dof, fixed in enumerate(tie.held, start=1) if fixed]
     if loads:
         out.append("*CLOAD")
         for node, f in loads.items():
@@ -376,7 +379,7 @@ def write_input(
         direction = ",".join(f"{-c / acceleration_magnitude:.8g}" for c in acceleration)
         out += ["*DLOAD", f"EALL,GRAV,{acceleration_magnitude:.8g},{direction}"]
     if ties:  # the extra nodes belong to no element, so the .frd leaves them out
-        out += ["*NODE PRINT, NSET=TIEPOINTS", "U"]
+        out += ["*NODE PRINT, NSET=TIEPOINTS", "U,RF"]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*END STEP"]
     path.write_text("\n".join(out) + "\n")
 
@@ -442,7 +445,9 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
     dat = inp.with_suffix(".dat")
     if not dat.is_file():
         return results
-    return dataclasses.replace(results, tie_motion=read_dat_displacements(dat))
+    # a held body's reaction is on its reference node, which the .frd leaves out
+    reaction = {**results.reaction, **read_dat_vectors(dat, "forces")}
+    return dataclasses.replace(results, tie_motion=read_dat_displacements(dat), reaction=reaction)
 
 
 def _wait(
@@ -518,10 +523,16 @@ def _thread_env(threads: int) -> dict[str, str]:
 
 def read_dat_displacements(path: Path) -> dict[int, Vec3]:
     """Nodal displacements printed to a .dat file (``*NODE PRINT``)."""
+    return read_dat_vectors(path, "displacements")
+
+
+def read_dat_vectors(path: Path, block: str) -> dict[int, Vec3]:
+    """Nodal vectors of the ``block`` blocks (``displacements``, ``forces``) printed to a .dat file
+    (``*NODE PRINT``)."""
     found: dict[int, Vec3] = {}
     reading = False
     for line in path.read_text().splitlines():
-        if line.lstrip().startswith("displacements"):
+        if line.lstrip().startswith(block):
             reading = True
             continue
         fields = line.split()
