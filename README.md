@@ -139,7 +139,8 @@ shows under `cadder` too. Output folders: `Project.outputs` (defaults:
 `cadder.project.DEFAULT_OUTPUTS`).
 
 Environment: `CADDER_FN` lowers the facet count (the FEM export uses 20);
-`CADDER_CCX` picks the CalculiX binary for the FEM checks, `CADDER_TOOLS_DIR` where
+`CADDER_CCX` picks the CalculiX binary for the FEM checks, `CADDER_FEM_MEMORY_GB` the memory
+their solves may take together (default 60 % of the machine's), `CADDER_TOOLS_DIR` where
 `cadder fem-setup` installs it (default `~/.cache/cadder/tools`); `CADDER_FREECAD_BIN_DIR` points
 to FreeCAD's `bin` folder (`freecadcmd`, and the fallback `ccx`, `gmsh` and Python with VTK;
 default: `/Applications/FreeCAD.app/Contents/Resources/bin`); `PYTHONSCAD` to the PythonSCAD app.

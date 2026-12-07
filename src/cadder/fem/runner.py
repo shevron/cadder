@@ -25,6 +25,7 @@ from cadder.fem.ccx import (
     DeckError,
     Results,
     SolverMaterial,
+    SolverMemoryError,
     SolverMissingError,
     SolverTimeoutError,
     Tensor,
@@ -328,7 +329,7 @@ def _mesh_and_solve(
                 seed,
                 limit_s,
             )
-        except SolverMissingError, SolverTimeoutError, DeckError:
+        except SolverMissingError, SolverTimeoutError, SolverMemoryError, DeckError:
             raise  # no mesh helps
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
@@ -887,7 +888,7 @@ def analyze(
         seed = first if options.seed_contact else None
         try:
             final = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed, first)
-        except SolverTimeoutError as exc:
+        except (SolverTimeoutError, SolverMemoryError) as exc:
             log(f"    {exc}: keeping the coarse mesh's results")
             criteria = _coarse_only(result, first, criteria, exc)
         else:
@@ -973,15 +974,23 @@ def analyze(
 
 
 def _coarse_only(
-    result: FemResult, coarse: Solved, criteria: list[Criterion], timeout: SolverTimeoutError
+    result: FemResult,
+    coarse: Solved,
+    criteria: list[Criterion],
+    why: SolverTimeoutError | SolverMemoryError,
 ) -> list[Criterion]:
-    """The coarse mesh's ``criteria``, marked as such, when the fine mesh's solve ran out of
-    time: the check is inconclusive (a criterion is too close to its limit for the coarse mesh to
-    decide it), and says how far the fine solve got."""
-    result.checks.append(Check("fine mesh solved", False, str(timeout)))
+    """The coarse mesh's ``criteria``, marked as such, when the fine mesh couldn't be solved (out of
+    time, or too large for the machine's memory): the check is inconclusive (a criterion is too close
+    to its limit for the coarse mesh to decide it), and says why."""
+    result.checks.append(Check("fine mesh solved", False, str(why)))
+    stopped = (
+        "was stopped at its time limit"
+        if isinstance(why, SolverTimeoutError)
+        else "would need more memory than the solves may take"
+    )
     result.notes.append(
-        f"coarse mesh only ({len(coarse.mesh.tets)} tets): the fine mesh's solve was stopped at its time "
-        "limit, so the criteria are the coarse mesh's and can't decide a verdict this close to a limit"
+        f"coarse mesh only ({len(coarse.mesh.tets)} tets): the fine mesh's solve {stopped}, so the "
+        "criteria are the coarse mesh's and can't decide a verdict this close to a limit"
     )
     return [dataclasses.replace(c, detail=f"{c.detail}; coarse mesh" if c.detail else "coarse mesh") for c in criteria]
 

@@ -191,11 +191,22 @@ tets squared). Every run logs its wall and CPU seconds. A run with a limit
 that uses no CPU time for 10 minutes is taken as hung and stopped (its CPU time is read while it
 runs, from `/proc` on Linux and `ps` on macOS), however long its limit; a run that keeps working
 on a busy machine is never stopped for being slow in wall time. `--ccx-timeout CPU_S` sets the limit of every run (`0`: no limit).
-When a run is stopped, or the check is interrupted (Ctrl-C), the load cases solved beside it are
-stopped too. If that happens on the fine mesh, the
+When a run is stopped, or the check is interrupted (Ctrl-C, or SIGTERM/SIGHUP: `kill`, a closed
+terminal), the load cases solved beside it are stopped too, and no CalculiX is left running. If that
+happens on the fine mesh, the
 report keeps the coarse mesh's criteria, marked "coarse mesh", with the verdict INCONCLUSIVE and a
 failed check *fine mesh solved* that names the input file, the contact pass and the time it ran;
 the verdict is recorded.
+
+**Memory.** CalculiX's direct solver (SPOOLES) factors the whole stiffness matrix, and its memory
+grows faster than the mesh: about 5 GB at 1.1 M unknowns (3 per node) and 30 GB at 3.7 M
+(`cadder.fem.solve.SOLVE_MEMORY`, `GB · (unknowns / 1.07 M) ^ 1.43`). Before solving a mesh,
+cadder estimates one run's memory and solves only as many load cases at once as fit in the
+budget, **60 % of the machine's memory** (`CADDER_FEM_MEMORY_GB` sets it in GB), one at a time if
+need be (the log says so). A mesh whose one run won't fit is not solved: on the fine mesh the
+check keeps the coarse mesh's results as above (INCONCLUSIVE, *fine mesh solved* says how much it
+would need); on the first mesh the check can't be run. A run that doesn't fit swaps rather than
+failing, and swapping uses so little CPU that no time limit would stop it for hours.
 
 **Several parts: one process per part, in parallel.** `cadder fem A B C` checks the parts one
 after another. With several cores free, run one `cadder fem NAME` per part at the same time
@@ -203,7 +214,8 @@ instead, for example `printf '%s\n' A B C | xargs -P 4 -I{} cadder fem {} --viz`
 recommended way: each run stays independent (one failure doesn't stop the others; a long one can
 be rerun alone), and recording is safe, because each run locks `fem/verdicts.toml` while it
 updates its own entry. Leave a core or two per run, since CalculiX solves the load cases of one
-part in parallel too.
+part in parallel too. The memory budget is each process's own: with large meshes, give each of
+N runs `CADDER_FEM_MEMORY_GB` of about 60 % of the memory divided by N, or run them one by one.
 
 **Official and diagnostic runs.** A plain run is the official check: it writes
 `fem/results/NAME/` (git-ignored: `report.md`, `result.json`, `part.json`, `final.msh`,
