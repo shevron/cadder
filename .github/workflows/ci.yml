@@ -1,0 +1,55 @@
+# `make check` and `make test` on every pull request and on every push to master.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+# a newer push to the same pull request or branch cancels the run still going
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: make check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # pyproject.toml takes the system's Python only (python-preference = "only-system")
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - run: make check
+
+  test:
+    name: make test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      # gmsh's wheel links to X11 and GLU; VTK renders the FEM pictures off screen (OSMesa)
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgl1 libegl1 libosmesa6
+      # CalculiX, as `cadder fem-setup` installs it (~/.cache/cadder/tools)
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/cadder/tools
+          key: cadder-tools-${{ runner.os }}-${{ hashFiles('src/cadder/tools.py', 'src/cadder/fem/install.py') }}
+      - run: uv run --all-extras cadder fem-setup
+      - run: make test
