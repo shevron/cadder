@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+import numpy as np
+from numpy.typing import NDArray
+
 from cadder.types import Vec3
 
 #: Vertices closer than this (mm) are welded together.
@@ -15,6 +18,9 @@ WELD_TOL = 1e-3
 RETRY_WELD_TOLS = (3e-3, 6e-3, 1.2e-2)
 #: Triangles with twice the area below this (mm²) are dropped.
 MIN_DOUBLE_AREA = 1e-4
+#: How far (mm) :func:`collapse_needles` may move the surface. Larger tolerances let gmsh fail
+#: again on some parts (0.02 mm did on a tangent fillet of 32 facets).
+COLLAPSE_TOL = 1e-3
 
 _VERTEX = re.compile(r"vertex\s+(\S+)\s+(\S+)\s+(\S+)")
 
@@ -151,6 +157,46 @@ def clean_stl(source: Path, dest: Path) -> CleanStl:
         (max(p[0] for p in points), max(p[1] for p in points), max(p[2] for p in points)),
     )
     return CleanStl(dest, len(triangles), dropped, volume, bbox)
+
+
+def read_triangles(source: Path) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """The distinct vertices of an ASCII STL, and its triangles as indices into them (vertices
+    written alike are one: :func:`clean_stl`'s output is welded)."""
+    corners = np.array(_VERTEX.findall(source.read_text()), dtype=np.float64)
+    points, index = np.unique(corners, axis=0, return_inverse=True)
+    return points, index.reshape(-1, 3).astype(np.int64)
+
+
+def collapse_needles(source: Path, dest: Path, tolerance: float = COLLAPSE_TOL) -> CleanStl:
+    """A cleaned STL without needle triangles: edges collapsed wherever that moves the surface
+    by less than ``tolerance`` (manifold3d's ``simplify``), cleaned again.
+
+    Tangent geometry (a fillet meeting a face) leaves almost collinear vertices on flat faces,
+    and so triangles a few millimeters long and a few nanometers high. Their area is above
+    :data:`MIN_DOUBLE_AREA`, but gmsh fails to rebuild a surface containing them.
+    """
+    import manifold3d  # the fem extra's: imported only when meshing needs it
+
+    points, triangles = read_triangles(source)
+    solid = manifold3d.Manifold(
+        manifold3d.Mesh(vert_properties=points.astype(np.float32), tri_verts=triangles.astype(np.uint32))
+    )
+    if solid.status() != manifold3d.Error.NoError:
+        raise RuntimeError(f"{source.name} is not a closed surface: {solid.status()}")
+    simplified = solid.simplify(tolerance).to_mesh()
+    vertices = simplified.vert_properties[:, :3]
+    lines = ["solid part"]
+    for triangle in simplified.tri_verts:
+        lines.append("facet normal 0 0 0\nouter loop")
+        lines += [f"vertex {x:.6f} {y:.6f} {z:.6f}" for x, y, z in vertices[triangle]]
+        lines.append("endloop\nendfacet")
+    lines.append("endsolid part")
+    raw = dest.with_name(dest.stem + "_raw.stl")
+    raw.write_text("\n".join(lines) + "\n")
+    try:
+        return clean_stl(raw, dest)
+    finally:
+        raw.unlink()
 
 
 def place_stl(source: Path, dest: Path, matrix: Sequence[Sequence[float]]) -> None:

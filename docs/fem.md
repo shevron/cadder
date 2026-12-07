@@ -139,7 +139,8 @@ cadder fem NAME... [--viz] [--refine auto|always|never] [--size MM] [--uniform]
                    [--ccx-timeout CPU_S] [--no-record] [--out DIR]
 ```
 
-It needs cadder's `fem` extra (the gmsh and VTK Python packages, and py-rattler) and CalculiX:
+It needs cadder's `fem` extra (the gmsh, pytetwild, manifold3d and VTK Python packages, and
+py-rattler) and CalculiX:
 `cadder fem-setup` installs conda-forge's build (about 26 MB, no conda needed) into
 `~/.cache/cadder/tools` (`CADDER_TOOLS_DIR`) and lists the tools a check would use. CalculiX is
 looked for in this order: `CADDER_CCX` (a `ccx` binary of your own), the one `fem-setup`
@@ -149,12 +150,27 @@ same results but solves on one core, about half as fast. Both builds have only t
 `ccx` you built with PaStiX or PARDISO is used with `CADDER_CCX=/path/to/ccx cadder fem NAME
 --solver PASTIX`; if that `ccx` lacks the solver, the check stops at once and says so. The part is
 exported in its analysis frame with 20-facet holes (`CADDER_FN=20`, in a subprocess), cleaned,
-meshed (quadratic tetrahedra, fine near loads and supports) and solved per load case. A second,
+meshed (quadratic tetrahedra, fine near loads and supports; see *Meshing* below) and solved per
+load case. A second,
 finer mesh is solved only when some criterion is between **0.6 and 1.6** of its limit (or with
 `--refine always`), and then the two are compared. Load cases that are multiples of each other
 are solved once, in parallel. With a push-only support, only a positive multiple is scaled, and
 not when the support has play: a larger load closes more of the gap. A small part takes about 10 s, a large bracket about 30-40 s with
 pictures.
+
+**Meshing.** gmsh meshes the cleaned STL, retrying with other settings (3D algorithm, sizes 10 %
+larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. If every setting fails,
+gmsh tries again on the STL with its *needle triangles* collapsed: edges are collapsed wherever
+that moves the surface by less than 0.001 mm (manifold3d's `simplify`). Last comes **fTetWild**
+(the `pytetwild` package), which meshes any closed surface (it may move sharp edges by up to
+0.1 % of the part's diagonal) but never makes the same mesh twice, so its results vary by a few
+percent from run to run. A part gmsh meshes as it always did keeps its mesh and results. The log
+line of each mesh names the mesher when it isn't plain gmsh, `result.json` records it
+(`mesh.mesher`), and the report adds a note. Tangent geometry causes the needles: where a fillet
+or cove meets a flat face, the face's outline has an almost straight corner, and the triangles
+across it are millimeters long and nanometers high; gmsh cannot rebuild a surface containing them
+("wrong topology of boundary mesh for parametrization", "overlapping facets", or a hang). Whether
+a fillet has one depends erratically on its radius and facet count.
 
 **Time limits.** Each CalculiX run (one load case, one contact pass) has a limit in **CPU
 seconds**, counted over all its threads, so another check running beside it slows it without
@@ -310,23 +326,10 @@ BondedCheck(
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin
   surfaces can give mesh-dependent local stresses. Read the pictures, not only the numbers.
-- **Known issue: tangent fillets don't mesh** ([#1](https://github.com/shevron/cadder/issues/1)). gmsh rebuilds the part's faces from the STL
-  (`ClassifySurfaces` at 40°, no reparametrization) and remeshes them. A fillet tangent to both
-  faces of an inside corner meets them at less than 40°, so the corner's faces and the cove can
-  merge into one patch, and with the thin triangles CSG booleans leave behind, its 2D mesh fails
-  ("overlapping facets" or "wrong topology of boundary mesh for parametrization"). Simple test
-  coves mesh; a real part (plotzker's `y_idler_mount` with an R3 cove) failed every strategy.
-  Turning reparametrization on (`ClassifySurfaces{40*Pi/180, 1, 1, Pi}`) is no fix: gmsh looped
-  forever on a two-triangle patch of that part ("Partitioning face … changing tolerance"), and
-  broke a chamfered version that meshes today. Until this is fixed, use a 45° chamfer in the
-  corners of a checked part: its edges stay above the classification angle, though its
-  concave corner keeps a (milder) mesh-dependent peak. **Idea to look into:** remesh the STL's
-  surface before gmsh (isotropic remeshing that keeps sharp feature edges, for example
-  pymeshlab), then give gmsh those triangles as the boundary as they are, with no
-  classification or reparametrization. Open points: a new dependency, surface sizing by the
-  remesher rather than gmsh's size boxes (uniform, or graded near the regions), and every
-  part's mesh, hence every recorded verdict, changes. It would also remove the thin-triangle
-  warnings ("poor input mesh quality") seen on other parts.
+- Meshes are straight-sided quadratic tetrahedra on a faceted STL (20 facets per circle): curved
+  surfaces are polygons, and a fillet's stress concentration is only as accurate as its facets
+  and the elements across it. A part fTetWild meshed (see *Meshing*) gives slightly different
+  results on each run; read a verdict near a threshold with that in mind.
 - One part at a time, or glued parts in one bonded check: effects across a machine (shaft sag,
   beam bending) need hand calculations or an assembly check. A bond is a glue line that holds:
   the glue itself is not checked, and screws or other fasteners between members are not modeled
