@@ -15,7 +15,7 @@ from pathlib import Path
 from cadder.fem.mesh import Mesh
 from cadder.part import force_axis, push_axis
 from cadder.tools import find_ccx
-from cadder.types import Vec3
+from cadder.types import Axes, Vec3
 
 Tensor = tuple[float, float, float, float, float, float]  #: xx, yy, zz, xy, yz, zx
 
@@ -66,6 +66,14 @@ class SolverTimeoutError(RuntimeError):
         return SolverTimeoutError(self.inp, self.cpu_s, self.wall_s, self.limit_s, contact_pass, self.stalled_s)
 
 
+class DeckError(RuntimeError):
+    """CalculiX rejected the input deck as written (a card it can't read): no other mesh helps."""
+
+
+#: How CalculiX starts the errors of reading a deck
+DECK_ERRORS = ("*ERROR reading", "*ERROR in splitline")
+
+
 class SolveCancelledError(RuntimeError):
     """A CalculiX run stopped because another load case solved beside it failed."""
 
@@ -103,7 +111,7 @@ class Supports:
     (node, displacement along the preload's axis)."""
 
     nodes: frozenset[int]
-    constrain: tuple[bool, bool, bool]
+    constrain: Axes
     name: str = ""
     pushes: Vec3 | None = None
     preload: Vec3 | None = None
@@ -215,6 +223,7 @@ class RigidTie:
     reference_node: int
     rotation_node: int
     point: Vec3
+    held: Axes = (False, False, False)  #: the reference node's translations held
 
 
 @dataclass(frozen=True)
@@ -340,7 +349,8 @@ def write_input(
         out += [str(n) for n in sorted(tie.nodes)]
         out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
     if ties:
-        out += ["*NSET, NSET=TIEPOINTS", ",".join(str(n) for tie in ties for n in _tie_nodes(tie))]
+        # one node a line: CalculiX reads at most 16 entries (and 132 characters) a line
+        out += ["*NSET, NSET=TIEPOINTS", *(str(n) for tie in ties for n in _tie_nodes(tie))]
     # elastic supports: grounded springs; a seat with play has their far ends that far off (a force
     # k * offset on the node)
     loads = {n: list(f) for n, f in forces.items()}
@@ -367,6 +377,8 @@ def write_input(
             out += [f"{n},{moved + 1},{moved + 1},{u:.8g}" for n, u in support.settled]
         if shift is not None and seat is not None:
             out.append(f"SUP{index},{seat + 1},{seat + 1},{shift:.8g}")
+    for tie in ties:  # a held body: its reference node held, free to turn about it
+        out += [f"{tie.reference_node},{dof},{dof}" for dof, fixed in enumerate(tie.held, start=1) if fixed]
     if loads:
         out.append("*CLOAD")
         for node, f in loads.items():
@@ -376,7 +388,7 @@ def write_input(
         direction = ",".join(f"{-c / acceleration_magnitude:.8g}" for c in acceleration)
         out += ["*DLOAD", f"EALL,GRAV,{acceleration_magnitude:.8g},{direction}"]
     if ties:  # the extra nodes belong to no element, so the .frd leaves them out
-        out += ["*NODE PRINT, NSET=TIEPOINTS", "U"]
+        out += ["*NODE PRINT, NSET=TIEPOINTS", "U,RF"]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*END STEP"]
     path.write_text("\n".join(out) + "\n")
 
@@ -437,12 +449,28 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
                 f"{find_ccx()} can't run the solver asked for ({unlinked.removeprefix('*')}): set CADDER_CCX"
                 " to a ccx built with it, or leave --solver out for SPOOLES"
             )
+        deck = _deck_error(text)
+        if deck is not None:
+            raise DeckError(f"CalculiX can't read {inp.name}: {deck}")
         raise RuntimeError(f"CalculiX failed on {inp.name}: {'; '.join(errors[:3]) or text[-300:]}")
     results = dataclasses.replace(read_frd(frd), cpu_s=cpu_s)
     dat = inp.with_suffix(".dat")
     if not dat.is_file():
         return results
-    return dataclasses.replace(results, tie_motion=read_dat_displacements(dat))
+    # a held body's reaction is on its reference node, which the .frd leaves out
+    reaction = {**results.reaction, **read_dat_vectors(dat, "forces")}
+    return dataclasses.replace(results, tie_motion=read_dat_displacements(dat), reaction=reaction)
+
+
+def _deck_error(text: str) -> str | None:
+    """The first error of reading the deck in CalculiX's output ``text``, its continuation lines
+    joined; ``None`` if there is none."""
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.strip().startswith(DECK_ERRORS)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if not lines[i].strip() or "ERROR" in lines[i]), len(lines))
+    return " ".join(ln.strip() for ln in lines[start:end]).removeprefix("*")
 
 
 def _wait(
@@ -518,10 +546,16 @@ def _thread_env(threads: int) -> dict[str, str]:
 
 def read_dat_displacements(path: Path) -> dict[int, Vec3]:
     """Nodal displacements printed to a .dat file (``*NODE PRINT``)."""
+    return read_dat_vectors(path, "displacements")
+
+
+def read_dat_vectors(path: Path, block: str) -> dict[int, Vec3]:
+    """Nodal vectors of the ``block`` blocks (``displacements``, ``forces``) printed to a .dat file
+    (``*NODE PRINT``)."""
     found: dict[int, Vec3] = {}
     reading = False
     for line in path.read_text().splitlines():
-        if line.lstrip().startswith("displacements"):
+        if line.lstrip().startswith(block):
             reading = True
             continue
         fields = line.split()

@@ -11,18 +11,26 @@ from demo.project import LIBRARY, PROJECT
 from pythonscad import cube, export
 from typer.testing import CliRunner
 
+from beams import LOAD_N, H, L, W, pinned_beam_spec  # each of the beam's two layers is H / 2 thick
 from cadder.assembly import Bond, BondedCheck, Member
 from cadder.cli import make_app
 from cadder.fem.applied import SpecError
 from cadder.fem.report import status_lines
 from cadder.fem.runner import RunOptions, analyze, run_checks
 from cadder.handles import handle
-from cadder.part import Acceleration, DisplacementLimit, FemSpec, Force, LoadCase, MaterialPart, PartKind, Support
+from cadder.part import (
+    Acceleration,
+    DisplacementLimit,
+    FemSpec,
+    Force,
+    LoadCase,
+    MaterialPart,
+    PartKind,
+    Support,
+)
 from cadder.regions import Box
 from cadder.testing.plugin import needs_solvers
 
-L, W, H = 100.0, 10.0, 5.0  #: the beam; each of its two layers is H / 2 thick
-LOAD_N = 1.0
 STEEL = LIBRARY.material("steel")
 PETG = LIBRARY.material("petg")
 
@@ -96,6 +104,25 @@ def test_two_glued_layers_bend_as_one_beam(tmp_path):
         b * (H / 2) ** 3 / 12 + a * (c - neutral) ** 2 for b, a, c in zip((W, width), areas, centers, strict=True)
     )
     assert mixed_tip == pytest.approx(LOAD_N * L**3 / (3 * modulus * inertia), rel=0.05)
+
+
+@needs_solvers
+def test_a_bonded_check_can_hang_on_held_rigid_bodies(tmp_path):
+    """Two steel layers glued, on a pin at each end (a rigid block over both layers' end faces,
+    held at its middle and free to turn), bend as one simply supported beam; the blocks'
+    reactions balance the load."""
+    check = glued_beam()
+    spec = pinned_beam_spec()
+    pinned = BondedCheck(check.name, "", check.members, check.bonds, spec)
+    result = analyze(
+        pinned, tmp_path, RunOptions(refine="never", graded=False), lambda _: None, layer_stls(tmp_path, pinned)
+    )
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    modulus, poisson = STEEL.e_transverse_mpa, STEEL.nu_transverse
+    expected = LOAD_N * L**3 / (48 * modulus * W * H**3 / 12) + LOAD_N * L / (
+        4 * 5 / 6 * modulus / (2 + 2 * poisson) * W * H
+    )
+    assert next(c.value for c in result.criteria if c.name == "middle") == pytest.approx(expected, rel=0.08)
 
 
 @needs_solvers

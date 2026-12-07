@@ -14,9 +14,11 @@ import pytest
 from demo.project import LIBRARY
 from pythonscad import cube, export
 
+from beams import LOAD_N, H, L, W, pinned_beam_spec
 from cadder.fem import ccx
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
+    DeckError,
     Results,
     RigidTie,
     SolveCancelledError,
@@ -27,6 +29,7 @@ from cadder.fem.ccx import (
     run_ccx,
     scaled_limit,
     size_limit,
+    write_input,
 )
 from cadder.fem.evaluate import (
     Status,
@@ -58,11 +61,6 @@ from cadder.part import (
 from cadder.regions import Box, Cylinder, Placement, clamp_zone
 from cadder.testing.plugin import needs_solvers
 from cadder.tools import find_ccx
-
-L, W, H = 100.0, 10.0, 5.0
-
-
-LOAD_N = 1.0
 
 
 def beam_part(build_direction: tuple[float, float, float]) -> PrintedPart:
@@ -171,6 +169,115 @@ def test_a_rigid_body_moves_with_the_beam_end_it_is_fastened_to(tmp_path):
     assert rows["slope"].unit == "°"
     assert "default_displacement" not in rows
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+
+
+def pinned_beam_part() -> PrintedPart:
+    """The beam simply supported: each end face on a rigid block held at the face's middle, free
+    to turn (a pin), the far one free along the beam; a small patch on the top edge stops the
+    beam spinning about its axis. Loaded by LOAD_N down at mid-span."""
+    spec = pinned_beam_spec(tilt_limit=True)
+    profile = LIBRARY.profile()
+    return PrintedPart(
+        name="pinned_beam",
+        description="test beam on two pins",
+        builder=lambda: cube([L, W, H]),
+        build_direction=(0, 0, 1),
+        profile=profile,
+        material=LIBRARY.material(profile.material),
+        fem=spec,
+    )
+
+
+@needs_solvers
+def test_a_held_rigid_body_is_a_pin_that_carries_no_moment(tmp_path):
+    """On two held blocks the beam bends as a simply supported one (Timoshenko) and its ends turn
+    freely (PL²/16EI); the blocks' reactions balance the load."""
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = pinned_beam_part()
+    result = analyze(part, tmp_path, RunOptions(size=4.0, refine="never", graded=False), lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    eff = part.effective_properties()
+    modulus, shear_modulus, inertia = eff["e_transverse_mpa"], eff["g_axial_mpa"], W * H**3 / 12
+    expected = LOAD_N * L**3 / (48 * modulus * inertia) + LOAD_N * L / (4 * 5 / 6 * shear_modulus * W * H)
+    middle = next(c for c in result.criteria if c.name == "middle")
+    assert middle.value == pytest.approx(expected, rel=0.08)
+    slope = next(c for c in result.criteria if c.name == "slope")
+    assert slope.value == pytest.approx(math.degrees(LOAD_N * L**2 / (16 * modulus * inertia)), rel=0.1)
+    balance = next(c for c in result.checks if c.name == "equilibrium/middle")
+    found = re.search(r"reactions \(([^)]*)\)", balance.detail)
+    assert found is not None, balance.detail
+    assert [float(c) for c in found.group(1).split(",")] == pytest.approx([0.0, 0.0, LOAD_N], abs=1e-3)
+
+
+def test_a_deck_keeps_within_calculix_line_limits(tmp_path):
+    """CalculiX reads at most 16 entries (and 132 characters) a line: no card of a deck with many
+    nodes, supports, rigid bodies and loads may run on."""
+    nodes = {n: (float(n), 0.0, 0.0) for n in range(1, 401)}
+    tets = [tuple(range(i, i + 10)) for i in range(1, 391, 10)]
+    supports = [Supports(frozenset(range(1, 101)), (True, False, True), "seat")]
+    ties = [
+        RigidTie(
+            f"t{i}",
+            frozenset(range(101 + 10 * i, 111 + 10 * i)),
+            1_000_000 + 2 * i,
+            1_000_001 + 2 * i,
+            (0.0, 0.0, 0.0),
+            (True, True, i % 2 == 0),
+        )
+        for i in range(30)
+    ]
+    deck = tmp_path / "case.inp"
+    write_input(
+        deck, Mesh(nodes, tets, [], 1.0), (), supports, {n: (0.0, 0.0, -1.0) for n in range(300, 401)}, ties=ties
+    )
+    lines = deck.read_text().splitlines()
+    long = [ln for ln in lines if len(ln) > 132 or len(ln.split(",")) > 16]
+    assert not long, long[:3]
+    start = lines.index("*NSET, NSET=TIEPOINTS") + 1
+    assert lines[start : start + 60] == [str(n) for tie in ties for n in (tie.reference_node, tie.rotation_node)]
+
+
+@needs_solvers
+def test_a_deck_calculix_cannot_read_is_reported_as_such(tmp_path):
+    """A card CalculiX can't read is a deck error (no other mesh helps), with its message whole."""
+    deck = tmp_path / "long.inp"
+    deck.write_text(
+        "\n".join(
+            [
+                "*NODE",
+                "1,0,0,0",
+                "2,1,0,0",
+                "3,0,1,0",
+                "4,0,0,1",
+                "*ELEMENT, TYPE=C3D4, ELSET=EALL",
+                "1,1,2,3,4",
+                "*NSET, NSET=FIX",
+                ",".join(str(n) for n in range(1, 30)),
+                "*MATERIAL, NAME=M",
+                "*ELASTIC",
+                "1000,0.3",
+                "*SOLID SECTION, ELSET=EALL, MATERIAL=M",
+                "*STEP",
+                "*STATIC",
+                "*BOUNDARY",
+                "1,1,3",
+                "*END STEP",
+            ]
+        )
+        + "\n"
+    )
+    with pytest.raises(DeckError, match="more than 16 entries"):
+        run_ccx(deck)
+
+
+def test_a_held_rigid_body_is_described_and_hashed_only_when_held():
+    body = RigidBody("pin", (Box((0, 0, 0), (1, 1, 1)),), (0.0, 0.0, 0.0), "a pin")
+    assert "held" not in json.dumps(plain(body))
+    held = dataclasses.replace(body, held=(False, True, True))
+    assert plain(held)["held"] == [False, True, True]
+    spec = FemSpec((LoadCase("a", "", (), "test"),), (), rigid_bodies=(held,))
+    assert any("held along yz" in line for line in spec.describe())
 
 
 def test_a_rigid_load_away_from_the_reference_adds_its_couple():

@@ -109,6 +109,13 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   reference) and a couple on the body; `cadder.loads.motor_rigid_loads` gives a belt-driving
   motor's loads this way. Loading the body instead of spreading the loads over the face it sits
   on puts each force where it really acts and leaves the face as stiff as the body makes it.
+  **A held rigid body** (`held=(x, y, z)`) is held at its reference along the marked axes and
+  free to turn about it: a pin or a ball joint, whose reaction is on the reference (the
+  equilibrium check counts it). A hinge's leaf seated on its screws and held at its pin, or a
+  cable's eye held along the cable, holds the part where the real joint does, without the
+  couples a support on the part's faces carries: a support patch resists turning (and a narrow
+  strip turns that couple into a sharp peak at its edge), which a pin can't. A part may be held by
+  held rigid bodies alone.
 - **Displacement limits** (`DisplacementLimit`): per region and direction; the default when a part
   states none is 0.1 mm magnitude. Several limits on one region give directional budgets. A rigid
   body's motion is judged at its reference: `RigidShiftLimit` (mm, a point carried by the body,
@@ -305,7 +312,7 @@ BondedCheck(
   follow the faces of the coarser one; nodes beyond the other's edge stay free, and the report
   says how many). A node a support holds is not tied as well.
 - **Loads, supports and limits** are an ordinary `FemSpec` in the check's frame; a region acts on
-  the faces of every member it covers. Rigid bodies are not supported in a bonded check yet. A spec
+  the faces of every member it covers, and a rigid body's seats may span members. A spec
   has one set of supports, so load cases that need other supports are another check.
 - **Judging:** strength per member and load case (`strength/<member>/<case>`, by that member's
   material), away from the edges of loaded and supported patches and from each bond's outline

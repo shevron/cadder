@@ -22,6 +22,7 @@ from cadder.fem.ccx import (
     DEFAULT_SOLVER,
     Body,
     BondTie,
+    DeckError,
     Results,
     SolverMaterial,
     SolverMissingError,
@@ -327,7 +328,7 @@ def _mesh_and_solve(
                 seed,
                 limit_s,
             )
-        except SolverMissingError, SolverTimeoutError:
+        except SolverMissingError, SolverTimeoutError, DeckError:
             raise  # no mesh helps
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
@@ -640,12 +641,9 @@ def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
     checks = []
     for case in spec.load_cases:
         supports = solved.supports[case.name]
-        # CalculiX reports a node's applied load as its reaction along an axis nothing holds
-        held: dict[int, list[bool]] = {}
-        for support in supports:
-            for n in support.nodes:
-                axes = held.setdefault(n, [False, False, False])
-                held[n] = [axes[i] or support.constrain[i] for i in range(3)]
+        # CalculiX reports a node's applied load as its reaction along an axis nothing holds; a held
+        # rigid body's reaction is on its reference node
+        held = applied.held_axes(supports, solved.ties)
         run, forces, body = solved.results[case.name], solved.forces[case.name], solved.body_forces[case.name]
         loads = dict(forces)
         for n, f in body.items():
