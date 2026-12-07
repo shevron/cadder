@@ -41,7 +41,10 @@ from cadder.fem.evaluate import (
     worst,
 )
 from cadder.fem.mesh import (
-    STRATEGIES,
+    ATTEMPTS,
+    GMSH,
+    GMSH_COLLAPSED,
+    TETWILD,
     Mesh,
     SizeField,
     TriFace,
@@ -53,7 +56,7 @@ from cadder.fem.mesh import (
     patch_edge_nodes,
 )
 from cadder.fem.solve import Forces, Solved, solve_cases
-from cadder.fem.stl import CleanStl, clean_stl, place_stl
+from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl
 from cadder.fem.viz import node_utilization, render, write_case_data
 from cadder.part import FemSpec, MaterialPart
 from cadder.regions import Region
@@ -289,9 +292,9 @@ def _mesh_and_solve(
 ) -> Solved:
     """Mesh every piece and solve (push-only contact starting from ``seed``'s, if given), each
     CalculiX run within the time ``reference``'s runs predict (see :func:`ccx_limit`); if
-    CalculiX fails on the mesh, mesh again with the next gmsh setting."""
+    CalculiX fails on the mesh, mesh again the next way (:data:`ATTEMPTS`)."""
     first = 0
-    while first < len(STRATEGIES):
+    while first < len(ATTEMPTS):
         meshes = [
             mesh_stl(stl, sizes, work, tag if subject.single else f"{tag}_mesh_{piece.name}", first)
             for piece, stl, sizes in zip(subject.pieces, stls, size_fields, strict=True)
@@ -304,7 +307,8 @@ def _mesh_and_solve(
         )
         limit_s = ccx_limit(options, len(mesh.tets), reference)
         each = "no limit" if limit_s is None else f"at most {limit_s:.0f} CPU s"
-        log(f"  {tag} mesh: {len(mesh.tets)} tets{sizes}; CalculiX runs {each} each")
+        by = ", ".join(sorted({m.mesher for m in meshes} - {GMSH}))
+        log(f"  {tag} mesh: {len(mesh.tets)} tets{sizes}{f' by {by}' if by else ''}; CalculiX runs {each} each")
         bodies = [
             Body(piece.name, _solver_material(piece.part), piece.axis, elements)
             for piece, elements in zip(subject.pieces, ranges, strict=True)
@@ -327,7 +331,7 @@ def _mesh_and_solve(
             raise  # no mesh helps
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
-            if "CalculiX failed" not in str(exc) or strategy + 1 >= len(STRATEGIES):
+            if "CalculiX failed" not in str(exc) or strategy + 1 >= len(ATTEMPTS):
                 raise
             log(f"    CalculiX failed on the {tag} mesh ({str(exc)[:70]}); meshing again")
             first = strategy + 1
@@ -760,6 +764,28 @@ def _baseline(path: Path, source: str) -> dict[str, object]:
     }
 
 
+def _meshers(solved: Solved) -> str:
+    """What made the meshes of ``solved`` (its pieces', comma-separated where they differ)."""
+    return ", ".join(sorted({view.mesher for view in solved.views}))
+
+
+def _mesher_notes(solved: Solved) -> list[str]:
+    """What the result should say about how its mesh was made, if not by gmsh as usual."""
+    meshers = {view.mesher for view in solved.views} - {GMSH}
+    notes = []
+    if TETWILD in meshers:
+        notes.append(
+            "meshed by fTetWild, as gmsh failed on the STL: its meshes differ slightly from run to run, "
+            "and so do the results (by a few percent)"
+        )
+    if GMSH_COLLAPSED in meshers:
+        notes.append(
+            f"meshed by gmsh after collapsing needle triangles of the STL (moving its surface by up to "
+            f"{COLLAPSE_TOL} mm), as gmsh failed on the STL itself"
+        )
+    return notes
+
+
 def _keep_only(work: Path, tag: str) -> None:
     """Keep the files of mesh ``tag`` under the fixed name ``final``; delete the others."""
     for path in [*work.glob("rough*"), *work.glob("coarse*"), *work.glob("fine*")]:
@@ -876,6 +902,7 @@ def analyze(
             f"single mesh ({len(first.mesh.tets)} tets): no criterion within {REFINE_BAND} of its "
             "limit, so refinement would not change a verdict"
         )
+    result.notes += _mesher_notes(final)
     if rough is not None:
         result.notes.append(f"push-only contact first found on a rough mesh ({len(rough.mesh.tets)} tets)")
     result.criteria = criteria
@@ -896,6 +923,7 @@ def analyze(
         if subject.single
         else {piece.name: sizes for piece, sizes in zip(subject.pieces, near_far, strict=True)},
         "tets": len(final.mesh.tets),
+        "mesher": _meshers(final),
         "solves": (rough.solves if rough else 0) + first.solves + (final.solves if final is not first else 0),
         "stl_triangles": sum(c.triangles for c in cleans),
         "stl_triangles_dropped": sum(c.dropped for c in cleans),

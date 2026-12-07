@@ -1,7 +1,10 @@
-"""Tetrahedral meshing of a cleaned STL with gmsh, and selecting mesh entities by region."""
+"""Tetrahedral meshing of a cleaned STL (gmsh, fTetWild where gmsh fails), and selecting mesh
+entities by region."""
 
+import json
 import math
 import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -10,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
+from cadder.fem.stl import collapse_needles
 from cadder.regions import Region
 from cadder.tools import gmsh_command
 from cadder.types import Vec3
@@ -18,6 +22,10 @@ from cadder.types import Vec3
 MERGE_TOL = 5e-4
 #: Seconds gmsh may take on one attempt.
 GMSH_TIMEOUT_S = 120
+#: Seconds fTetWild may take (it took 5-25 s on parts that gmsh meshes in 1-3 s).
+TETWILD_TIMEOUT_S = 600
+#: fTetWild's edge length over gmsh's for about as many tetrahedra (measured on nine parts).
+TETWILD_SIZE_FACTOR = 1.25
 
 
 @dataclass(frozen=True)
@@ -38,7 +46,12 @@ class Mesh:
     tets: list[tuple[int, ...]]
     faces: list[TriFace]
     size: float
-    strategy: int = 0  #: index into STRATEGIES that produced it
+    strategy: int = 0  #: index into ATTEMPTS that produced it
+
+    @property
+    def mesher(self) -> str:
+        """What made the mesh (see :data:`ATTEMPTS`)."""
+        return ATTEMPTS[self.strategy].mesher
 
     @cached_property
     def face_corners(self) -> NDArray[np.float64]:
@@ -74,8 +87,30 @@ class Mesh:
         return total / 6
 
 
-#: (3D algorithm, size factor) tried in turn: gmsh occasionally crashes or hangs on a combination.
-STRATEGIES = ((1, 1.0), (4, 1.0), (10, 1.0), (1, 1.1), (4, 1.1))
+@dataclass(frozen=True)
+class Attempt:
+    """One way of meshing an STL."""
+
+    mesher: str  #: :data:`GMSH`, :data:`GMSH_COLLAPSED` or :data:`TETWILD`
+    algorithm: int = 1  #: gmsh's 3D algorithm
+    factor: float = 1.0  #: multiplies the element sizes
+
+
+#: gmsh on the cleaned STL.
+GMSH = "gmsh"
+#: gmsh on the STL with its needle triangles collapsed (:func:`cadder.fem.stl.collapse_needles`).
+GMSH_COLLAPSED = "gmsh, needles collapsed"
+#: fTetWild (:mod:`cadder.fem.tetwild`): meshes any closed surface, but not twice alike.
+TETWILD = "fTetWild"
+#: (3D algorithm, size factor) tried in turn with gmsh: it occasionally crashes or hangs on one.
+GMSH_SETTINGS = ((1, 1.0), (4, 1.0), (10, 1.0), (1, 1.1), (4, 1.1))
+#: The ways of meshing tried in turn: gmsh as long as it can (its meshes are repeatable, so a
+#: part meshed by it keeps its results), fTetWild last.
+ATTEMPTS = (
+    *(Attempt(GMSH, algorithm, factor) for algorithm, factor in GMSH_SETTINGS),
+    *(Attempt(GMSH_COLLAPSED, algorithm, factor) for algorithm, factor in GMSH_SETTINGS),
+    Attempt(TETWILD),
+)
 
 
 @dataclass(frozen=True)
@@ -132,40 +167,153 @@ def write_geo(stl: Path, field: SizeField, geo: Path, algorithm: int = 1) -> Non
 
 
 def mesh_stl(stl: Path, field: SizeField, workdir: Path, name: str, first_strategy: int = 0) -> Mesh:
-    """Mesh ``stl`` to the size field, retrying other settings if gmsh fails."""
-    geo, msh = workdir / f"{name}.geo", workdir / f"{name}.msh"
-    last = ""
-    for index, (algorithm, factor) in enumerate(STRATEGIES):
+    """Mesh ``stl`` to the size field, trying each of :data:`ATTEMPTS` from ``first_strategy`` until
+    one works; the mesh is also written to ``<name>.msh``."""
+    collapsed: Path | None = None
+    failures: dict[str, str] = {}
+    for index, attempt in enumerate(ATTEMPTS):
         if index < first_strategy:
             continue
-        used = field.scaled(factor)
-        write_geo(stl.resolve(), used, geo, algorithm)
-        msh.unlink(missing_ok=True)
         try:
-            result = subprocess.run(
-                [*gmsh_command(), "-3", "-nopopup", str(geo), "-o", str(msh), "-v", "1"],
-                capture_output=True,
-                text=True,
-                timeout=GMSH_TIMEOUT_S,
-            )
-        except subprocess.TimeoutExpired:
-            last = f"timed out after {GMSH_TIMEOUT_S} s (is the STL too fine? use CADDER_FN=20)"
+            if attempt.mesher == TETWILD:
+                mesh = _mesh_tetwild(stl, field, workdir, name)
+            else:
+                source = stl
+                if attempt.mesher == GMSH_COLLAPSED:
+                    collapsed = collapsed or collapse_needles(stl, workdir / f"{name}_collapsed.stl").path
+                    source = collapsed
+                mesh = _mesh_gmsh(source, field.scaled(attempt.factor), workdir, name, attempt.algorithm)
+        except RuntimeError as exc:
+            failures[attempt.mesher] = str(exc)
             continue
-        errors = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith("Error")]
-        if result.returncode == 0 and msh.is_file():
-            try:
-                mesh = read_msh(msh, used.near)
-            except RuntimeError as exc:  # gmsh may report an error, exit 0 and write no volume mesh
-                last = f"{exc} ({' '.join(errors[:1])})"
-                continue
-            if mesh.min_tet_volume() > 0:
-                mesh.strategy = index
-                return mesh
-            last = "mesh has inverted elements"
-            continue
+        mesh.strategy = index
+        return mesh
+    last = "; ".join(f"{mesher}: {reason}" for mesher, reason in failures.items())
+    raise RuntimeError(f"no mesh of {stl.name} with any setting; last: {last}")
+
+
+def _mesh_gmsh(stl: Path, field: SizeField, workdir: Path, name: str, algorithm: int) -> Mesh:
+    """One gmsh run on ``stl`` (``RuntimeError`` if it fails or leaves a bad mesh)."""
+    geo, msh = workdir / f"{name}.geo", workdir / f"{name}.msh"
+    write_geo(stl.resolve(), field, geo, algorithm)
+    msh.unlink(missing_ok=True)
+    try:
+        result = subprocess.run(
+            [*gmsh_command(), "-3", "-nopopup", str(geo), "-o", str(msh), "-v", "1"],
+            capture_output=True,
+            text=True,
+            timeout=GMSH_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"timed out after {GMSH_TIMEOUT_S} s (is the STL too fine? use CADDER_FN=20)") from None
+    errors = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith("Error")]
+    if result.returncode != 0 or not msh.is_file():
         tail = (result.stdout + result.stderr).strip().splitlines()[-3:]
-        last = f"exit {result.returncode} {' '.join(tail)}"
-    raise RuntimeError(f"gmsh failed on {stl.name} with every setting; last: {last}")
+        raise RuntimeError(f"exit {result.returncode} {' '.join(tail)}")
+    try:
+        mesh = read_msh(msh, field.near)
+    except RuntimeError as exc:  # gmsh may report an error, exit 0 and write no volume mesh
+        raise RuntimeError(f"{exc} ({' '.join(errors[:1])})") from None
+    if mesh.min_tet_volume() <= 0:
+        raise RuntimeError("mesh has inverted elements")
+    return mesh
+
+
+def _mesh_tetwild(stl: Path, field: SizeField, workdir: Path, name: str) -> Mesh:
+    """One fTetWild run on ``stl``, in a subprocess (``RuntimeError`` if it fails)."""
+    request, out = workdir / f"{name}_tetwild.json", workdir / f"{name}_tetwild.npz"
+    request.write_text(
+        json.dumps(
+            {
+                "stl": str(stl.resolve()),
+                "out": str(out.resolve()),
+                "near": field.near * TETWILD_SIZE_FACTOR,
+                "far": field.far * TETWILD_SIZE_FACTOR,
+                "boxes": [[list(low), list(high)] for low, high in field.boxes],
+                "transition": field.transition * TETWILD_SIZE_FACTOR,
+            }
+        )
+    )
+    out.unlink(missing_ok=True)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "cadder.fem.tetwild", str(request.resolve())],
+            cwd=workdir,  # where fTetWild leaves its __tracked_surface.stl
+            capture_output=True,
+            text=True,
+            timeout=TETWILD_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"timed out after {TETWILD_TIMEOUT_S} s") from None
+    finally:
+        request.unlink(missing_ok=True)
+        (workdir / "__tracked_surface.stl").unlink(missing_ok=True)
+    if result.returncode != 0 or not out.is_file():
+        tail = (result.stdout + result.stderr).strip().splitlines()[-2:]
+        raise RuntimeError(f"exit {result.returncode} {' '.join(tail)}")
+    with np.load(out) as data:
+        points, tets = data["points"], data["tets"]
+    out.unlink()
+    mesh = quadratic_mesh(points, tets, field.near)
+    if not mesh.tets or mesh.min_tet_volume() <= 0:
+        raise RuntimeError("mesh has flat elements")
+    write_msh(mesh, workdir / f"{name}.msh")
+    return mesh
+
+
+#: Corners (C3D10 order) of the mid-edge nodes 5-10 of a tetrahedron.
+TET_EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
+
+
+def quadratic_mesh(points: NDArray[np.float64], tets: NDArray[np.int32], size: float) -> Mesh:
+    """Straight-sided quadratic tetrahedra (as gmsh's ``SecondOrderLinear``) from linear ones
+    (``tets`` index ``points``), with the boundary triangles."""
+    corners = points[tets]
+    volume = np.einsum(
+        "ij,ij->i",
+        np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]),
+        corners[:, 3] - corners[:, 0],
+    )
+    tets = tets[volume != 0].copy()
+    inverted = volume[volume != 0] < 0
+    tets[inverted, 1], tets[inverted, 2] = tets[inverted, 2], tets[inverted, 1].copy()
+    edges = np.sort(np.concatenate([tets[:, [i, j]] for i, j in TET_EDGES]), axis=1)
+    unique, mid_index = np.unique(edges, axis=0, return_inverse=True)
+    mids = mid_index.reshape(len(TET_EDGES), len(tets)).T + len(points)
+    connectivity = np.concatenate([tets, mids], axis=1) + 1
+    used = np.unique(tets)
+    nodes = {int(i) + 1: (float(x), float(y), float(z)) for i, (x, y, z) in zip(used, points[used], strict=True)}
+    middle = (points[unique[:, 0]] + points[unique[:, 1]]) / 2
+    nodes |= {len(points) + i + 1: (float(x), float(y), float(z)) for i, (x, y, z) in enumerate(middle)}
+    elements = [tuple(int(n) for n in row) for row in connectivity]
+    mid_of = {(int(a) + 1, int(b) + 1): len(points) + i + 1 for i, (a, b) in enumerate(unique)}
+    seen: dict[frozenset[int], tuple[int, int, int] | None] = {}
+    for tet in elements:
+        for face in ((0, 1, 2), (0, 1, 3), (0, 2, 3), (1, 2, 3)):
+            key = frozenset(tet[i] for i in face)
+            seen[key] = None if key in seen else (tet[face[0]], tet[face[1]], tet[face[2]])
+    triangles: list[tuple[int, ...]] = [
+        (a, b, c, mid_of[min(a, b), max(a, b)], mid_of[min(b, c), max(b, c)], mid_of[min(c, a), max(c, a)])
+        for a, b, c in (face for face in seen.values() if face is not None)
+    ]
+    return Mesh(nodes, elements, _oriented_faces(nodes, elements, triangles), size)
+
+
+def write_msh(mesh: Mesh, path: Path) -> None:
+    """Write ``mesh`` as gmsh 2.2 ASCII (what :func:`read_msh` reads), boundary triangles first."""
+    lines = ["$MeshFormat", "2.2 0 8", "$EndMeshFormat", "$Nodes", str(len(mesh.nodes))]
+    lines += [f"{n} {x!r} {y!r} {z!r}" for n, (x, y, z) in mesh.nodes.items()]
+    lines += ["$EndNodes", "$Elements", str(len(mesh.faces) + len(mesh.tets))]
+    number = 0
+    for face in mesh.faces:
+        number += 1
+        lines.append(f"{number} 9 2 0 1 " + " ".join(map(str, face.nodes)))
+    for tet in mesh.tets:
+        number += 1
+        gmsh_order = (*tet[:8], tet[9], tet[8])
+        lines.append(f"{number} 11 2 0 1 " + " ".join(map(str, gmsh_order)))
+    lines.append("$EndElements")
+    path.write_text("\n".join(lines) + "\n")
 
 
 def read_msh(path: Path, size: float) -> Mesh:

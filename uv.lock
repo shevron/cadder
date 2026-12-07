@@ -130,7 +130,9 @@ diff = [
 ]
 fem = [
     { name = "gmsh" },
+    { name = "manifold3d" },
     { name = "py-rattler" },
+    { name = "pytetwild" },
     { name = "vtk" },
 ]
 photo = [
@@ -158,12 +160,14 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'studio'", specifier = ">=0.165.0" },
     { name = "gmsh", marker = "extra == 'fem'", specifier = ">=4.15" },
     { name = "manifold3d", marker = "extra == 'diff'", specifier = ">=3.0" },
+    { name = "manifold3d", marker = "extra == 'fem'", specifier = ">=3.0" },
     { name = "numpy", specifier = ">=2" },
     { name = "opencv-python-headless", marker = "extra == 'photo'", specifier = ">=4.10" },
     { name = "pillow", marker = "extra == 'photo'", specifier = ">=11" },
     { name = "pillow-heif", marker = "extra == 'photo'", specifier = ">=0.20" },
     { name = "planegcs", specifier = ">=0.9.6" },
     { name = "py-rattler", marker = "extra == 'fem'", specifier = ">=0.29" },
+    { name = "pytetwild", marker = "extra == 'fem'", specifier = ">=0.4.2" },
     { name = "pythonscad", specifier = ">=1.1" },
     { name = "rectpack", specifier = ">=0.2.2" },
     { name = "reportlab", specifier = ">=5.1.2" },
@@ -1412,6 +1416,21 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/79/42/bb4641652e58dedeac2ec51abc1f8cae4fee4ec63899a0999016229a0f2a/pytest-9.2.0.tar.gz", hash = "sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b", size = 1797555, upload-time = "2026-10-27T21:30:20.728Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl", hash = "sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588", size = 411776, upload-time = "2026-10-27T21:30:19.131Z" },
+]
+
+[[package]]
+name = "pytetwild"
+version = "0.4.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3d/66/925933fde3a76a38792f89eb4546ca96f861b4922fbacb4b9c3ee7b994e1/pytetwild-0.4.2.tar.gz", hash = "sha256:60b88a5c9d0fd3cba24b3ab677b6a8344161de958622ce301bd3913fc1f4b917", size = 2627116, upload-time = "2026-08-17T21:24:21.422Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d2/08/25d686ee70e6abcff53420829afed5a270ef9c8ac25876148cc0fbea9d22/pytetwild-0.4.2-cp312-abi3-macosx_15_0_arm64.whl", hash = "sha256:e70693fcbe493341778ccbe9ce5bea2e449d998e12e57753d2ffc7cf788174a4", size = 2399600, upload-time = "2026-08-17T21:24:13.521Z" },
+    { url = "https://files.pythonhosted.org/packages/34/06/2c4a9e0ad48f11e246df75b224c8558367a58212cbc8fb8e86b493926193/pytetwild-0.4.2-cp312-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:2a1749d4d79fc6c38e901d678b030f48b9bd7bce9387fab35e18f286e28d3d2e", size = 2800509, upload-time = "2026-08-17T21:24:15.389Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/ea/10e1219ff042b3e01cdfc8a1734b4e4fde8d865d69ad591ad8eb91022839/pytetwild-0.4.2-cp312-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:e387d6c2803edaeeee7b970ebf157c281a7ee8b257e6c522e26557314ae0e765", size = 3111366, upload-time = "2026-08-17T21:24:17.821Z" },
+    { url = "https://files.pythonhosted.org/packages/03/94/9cab38f8904985bdd4f2a34e1c1aee3149827d5d87bded7c0dc4e8e3ca0f/pytetwild-0.4.2-cp312-abi3-win_amd64.whl", hash = "sha256:2d04cbe669c2795decd8e7cfb9e3dfe3f603cce89507bd528b0ae0400c4d3912", size = 2211920, upload-time = "2026-08-17T21:24:19.674Z" },
 ]
 
 [[package]]

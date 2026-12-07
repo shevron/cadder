@@ -91,6 +91,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
 
 ## Interpreting results
 
+- **Mesher:** if the report notes the part was meshed by fTetWild (gmsh failed on its STL), its
+  numbers vary by a few percent from run to run: call a verdict that close to a band edge
+  uncertain rather than rerunning until it passes.
 - **Utilization** bands: the safety factors are deliberately large (typically 3, an extra 0.5 on
   sustained loads, a 0.6 infill knockdown on strength; the report states the ones used) and every
   input is an assumption, so the verdict is a screening result with a band of roughly ±50 %. As a
