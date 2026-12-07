@@ -51,5 +51,8 @@ jobs:
         with:
           path: ~/.cache/cadder/tools
           key: cadder-tools-${{ runner.os }}-${{ hashFiles('src/cadder/tools.py', 'src/cadder/fem/install.py') }}
-      - run: uv run --all-extras cadder fem-setup
+      # the cadder command needs a project, even for fem-setup: the fixture's (as `make studio-run`)
+      - name: Install CalculiX
+        working-directory: tests/fixture
+        run: PYTHONPATH=src uv run --all-extras --project ../.. cadder fem-setup
       - run: make test
