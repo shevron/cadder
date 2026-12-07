@@ -66,6 +66,14 @@ class SolverTimeoutError(RuntimeError):
         return SolverTimeoutError(self.inp, self.cpu_s, self.wall_s, self.limit_s, contact_pass, self.stalled_s)
 
 
+class DeckError(RuntimeError):
+    """CalculiX rejected the input deck as written (a card it can't read): no other mesh helps."""
+
+
+#: How CalculiX starts the errors of reading a deck
+DECK_ERRORS = ("*ERROR reading", "*ERROR in splitline")
+
+
 class SolveCancelledError(RuntimeError):
     """A CalculiX run stopped because another load case solved beside it failed."""
 
@@ -341,7 +349,7 @@ def write_input(
         out += [str(n) for n in sorted(tie.nodes)]
         out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
     if ties:
-        # one node a line: CalculiX cuts a deck's lines at 132 characters
+        # one node a line: CalculiX reads at most 16 entries (and 132 characters) a line
         out += ["*NSET, NSET=TIEPOINTS", *(str(n) for tie in ties for n in _tie_nodes(tie))]
     # elastic supports: grounded springs; a seat with play has their far ends that far off (a force
     # k * offset on the node)
@@ -441,6 +449,9 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
                 f"{find_ccx()} can't run the solver asked for ({unlinked.removeprefix('*')}): set CADDER_CCX"
                 " to a ccx built with it, or leave --solver out for SPOOLES"
             )
+        deck = _deck_error(text)
+        if deck is not None:
+            raise DeckError(f"CalculiX can't read {inp.name}: {deck}")
         raise RuntimeError(f"CalculiX failed on {inp.name}: {'; '.join(errors[:3]) or text[-300:]}")
     results = dataclasses.replace(read_frd(frd), cpu_s=cpu_s)
     dat = inp.with_suffix(".dat")
@@ -449,6 +460,17 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
     # a held body's reaction is on its reference node, which the .frd leaves out
     reaction = {**results.reaction, **read_dat_vectors(dat, "forces")}
     return dataclasses.replace(results, tie_motion=read_dat_displacements(dat), reaction=reaction)
+
+
+def _deck_error(text: str) -> str | None:
+    """The first error of reading the deck in CalculiX's output ``text``, its continuation lines
+    joined; ``None`` if there is none."""
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.strip().startswith(DECK_ERRORS)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if not lines[i].strip() or "ERROR" in lines[i]), len(lines))
+    return " ".join(ln.strip() for ln in lines[start:end]).removeprefix("*")
 
 
 def _wait(

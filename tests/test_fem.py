@@ -17,6 +17,7 @@ from pythonscad import cube, export
 from cadder.fem import ccx
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
+    DeckError,
     Results,
     RigidTie,
     SolveCancelledError,
@@ -226,15 +227,65 @@ def test_a_held_rigid_body_is_a_pin_that_carries_no_moment(tmp_path):
     assert "reactions (0.0, 0.0, 1.0)" in balance.detail.replace("-0.0", "0.0"), balance.detail
 
 
-def test_many_rigid_bodies_keep_the_deck_within_calculix_line_length(tmp_path):
-    """CalculiX cuts a deck's lines at 132 characters: the tie points' node set must not run on."""
-    ties = [RigidTie(f"t{i}", frozenset(), 1_000_000 + 2 * i, 1_000_001 + 2 * i, (0.0, 0.0, 0.0)) for i in range(30)]
+def test_a_deck_keeps_within_calculix_line_limits(tmp_path):
+    """CalculiX reads at most 16 entries (and 132 characters) a line: no card of a deck with many
+    nodes, supports, rigid bodies and loads may run on."""
+    nodes = {n: (float(n), 0.0, 0.0) for n in range(1, 401)}
+    tets = [tuple(range(i, i + 10)) for i in range(1, 391, 10)]
+    supports = [Supports(frozenset(range(1, 101)), (True, False, True), "seat")]
+    ties = [
+        RigidTie(
+            f"t{i}",
+            frozenset(range(101 + 10 * i, 111 + 10 * i)),
+            1_000_000 + 2 * i,
+            1_000_001 + 2 * i,
+            (0.0, 0.0, 0.0),
+            (True, True, i % 2 == 0),
+        )
+        for i in range(30)
+    ]
     deck = tmp_path / "case.inp"
-    write_input(deck, Mesh({}, [], [], 1.0), (), (), {}, ties=ties)
+    write_input(
+        deck, Mesh(nodes, tets, [], 1.0), (), supports, {n: (0.0, 0.0, -1.0) for n in range(300, 401)}, ties=ties
+    )
     lines = deck.read_text().splitlines()
-    assert max(len(line) for line in lines) <= 132
+    long = [ln for ln in lines if len(ln) > 132 or len(ln.split(",")) > 16]
+    assert not long, long[:3]
     start = lines.index("*NSET, NSET=TIEPOINTS") + 1
     assert lines[start : start + 60] == [str(n) for tie in ties for n in (tie.reference_node, tie.rotation_node)]
+
+
+@needs_solvers
+def test_a_deck_calculix_cannot_read_is_reported_as_such(tmp_path):
+    """A card CalculiX can't read is a deck error (no other mesh helps), with its message whole."""
+    deck = tmp_path / "long.inp"
+    deck.write_text(
+        "\n".join(
+            [
+                "*NODE",
+                "1,0,0,0",
+                "2,1,0,0",
+                "3,0,1,0",
+                "4,0,0,1",
+                "*ELEMENT, TYPE=C3D4, ELSET=EALL",
+                "1,1,2,3,4",
+                "*NSET, NSET=FIX",
+                ",".join(str(n) for n in range(1, 30)),
+                "*MATERIAL, NAME=M",
+                "*ELASTIC",
+                "1000,0.3",
+                "*SOLID SECTION, ELSET=EALL, MATERIAL=M",
+                "*STEP",
+                "*STATIC",
+                "*BOUNDARY",
+                "1,1,3",
+                "*END STEP",
+            ]
+        )
+        + "\n"
+    )
+    with pytest.raises(DeckError, match="more than 16 entries"):
+        run_ccx(deck)
 
 
 def test_a_held_rigid_body_is_described_and_hashed_only_when_held():

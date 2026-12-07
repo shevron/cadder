@@ -22,6 +22,7 @@ from cadder.fem.ccx import (
     DEFAULT_SOLVER,
     Body,
     BondTie,
+    DeckError,
     Results,
     SolverMaterial,
     SolverMissingError,
@@ -327,7 +328,7 @@ def _mesh_and_solve(
                 seed,
                 limit_s,
             )
-        except SolverMissingError, SolverTimeoutError:
+        except SolverMissingError, SolverTimeoutError, DeckError:
             raise  # no mesh helps
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
