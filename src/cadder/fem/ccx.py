@@ -398,8 +398,8 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
     after ``limit_s`` CPU seconds (``None``: no limit), counted over all its threads so that other
     work on the machine doesn't use it up, or when ``stop`` is set (another load case failed)."""
     command = [str(find_ccx()), inp.stem]
-    if limit_s is not None:
-        command = ["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(math.ceil(limit_s)), *command]
+    if limit_s is not None:  # the soft limit only: at a hard one Linux sends SIGKILL, not SIGXCPU
+        command = ["/bin/sh", "-c", 'ulimit -S -t "$0" && exec "$@"', str(math.ceil(limit_s)), *command]
     with tempfile.TemporaryFile("w+") as out:
         process = subprocess.Popen(
             command, cwd=inp.parent, stdout=out, stderr=subprocess.STDOUT, text=True, env=_thread_env(threads)
