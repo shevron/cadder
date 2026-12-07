@@ -28,8 +28,8 @@ CCX_LIMIT_FLOOR_S, CCX_CPU_S_PER_KTET = 900.0, 0.1
 CCX_SIZE_EXPONENT = 2.0
 #: A run's limit is this many times what a run on another mesh of the same subject predicts.
 CCX_LIMIT_SAFETY = 5.0
-#: Wall seconds a run may take per CPU second of its limit: stops a run that hangs without working.
-CCX_WALL_PER_CPU_S = 2.0
+#: Wall seconds a run with a limit may go without using any CPU time before it is stopped as hung.
+CCX_STALL_S = 600.0
 #: Longest wait (s) between two looks at a running solve.
 CCX_POLL_S = 0.25
 #: 1 g/cm³ in the solver's unit system (mm, N, MPa → tonne/mm³).
@@ -41,26 +41,29 @@ class SolverMissingError(RuntimeError):
 
 
 class SolverTimeoutError(RuntimeError):
-    """A CalculiX run was stopped at its time limit."""
+    """A CalculiX run was stopped at its time limit, or as hung: no CPU progress for a while."""
 
-    def __init__(self, inp: str, cpu_s: float, wall_s: float, limit_s: float, contact_pass: int = 1) -> None:
+    def __init__(
+        self, inp: str, cpu_s: float, wall_s: float, limit_s: float, contact_pass: int = 1, stalled_s: float = 0.0
+    ) -> None:
         """A run on ``inp`` stopped after ``cpu_s`` CPU and ``wall_s`` wall seconds (on contact pass
-        ``contact_pass``), its limit being ``limit_s`` CPU seconds."""
+        ``contact_pass``), its limit being ``limit_s`` CPU seconds; ``stalled_s`` > 0: stopped as hung,
+        having used no CPU time for that many wall seconds."""
         self.inp, self.cpu_s, self.wall_s, self.limit_s = inp, cpu_s, wall_s, limit_s
-        self.contact_pass = contact_pass
+        self.contact_pass, self.stalled_s = contact_pass, stalled_s
         super().__init__(str(self))
 
     def __str__(self) -> str:
-        """Where the run stopped and how long it ran."""
+        """Where the run stopped, how long it ran and why."""
         on = f"{self.inp}, contact pass {self.contact_pass}" if self.contact_pass > 1 else self.inp
-        return (
-            f"CalculiX stopped on {on} after {self.cpu_s:.0f} CPU s ({self.wall_s:.0f} s wall), its limit being"
-            f" {self.limit_s:.0f} CPU s (set it with --ccx-timeout)"
-        )
+        ran = f"CalculiX stopped on {on} after {self.cpu_s:.0f} CPU s ({self.wall_s:.0f} s wall)"
+        if self.stalled_s:
+            return f"{ran}: no CPU progress for {self.stalled_s:.0f} s, so it was taken as hung"
+        return f"{ran}, its limit being {self.limit_s:.0f} CPU s (set it with --ccx-timeout)"
 
     def on_pass(self, contact_pass: int) -> SolverTimeoutError:
         """The same timeout, on contact pass ``contact_pass``."""
-        return SolverTimeoutError(self.inp, self.cpu_s, self.wall_s, self.limit_s, contact_pass)
+        return SolverTimeoutError(self.inp, self.cpu_s, self.wall_s, self.limit_s, contact_pass, self.stalled_s)
 
 
 class SolveCancelledError(RuntimeError):
@@ -396,7 +399,8 @@ def _tie_nodes(tie: RigidTie) -> tuple[int, int]:
 def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: threading.Event | None = None) -> Results:
     """Run CalculiX on ``inp`` with ``threads`` threads and read ``<name>.frd``. The run is stopped
     after ``limit_s`` CPU seconds (``None``: no limit), counted over all its threads so that other
-    work on the machine doesn't use it up, or when ``stop`` is set (another load case failed)."""
+    work on the machine doesn't use it up, or when ``stop`` is set (another load case failed). A run
+    with a limit is also stopped when it uses no CPU time for :data:`CCX_STALL_S` wall seconds (hung)."""
     command = [str(find_ccx()), inp.stem]
     if limit_s is not None:  # the soft limit only: at a hard one Linux sends SIGKILL, not SIGXCPU
         command = ["/bin/sh", "-c", 'ulimit -S -t "$0" && exec "$@"', str(math.ceil(limit_s)), *command]
@@ -405,7 +409,7 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
             command, cwd=inp.parent, stdout=out, stderr=subprocess.STDOUT, text=True, env=_thread_env(threads)
         )
         try:
-            returncode, cpu_s, wall_s, stopped = _wait(process, limit_s, stop or threading.Event())
+            returncode, cpu_s, wall_s, stopped, stalled = _wait(process, limit_s, stop or threading.Event())
         except BaseException:  # interrupted: don't leave the solver running
             process.kill()
             raise
@@ -413,8 +417,8 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
         text = out.read()
     if stopped:
         raise SolveCancelledError(f"CalculiX stopped on {inp.name}: another load case failed")
-    if limit_s is not None and (returncode == -signal.SIGXCPU or wall_s > CCX_WALL_PER_CPU_S * limit_s):
-        raise SolverTimeoutError(inp.name, cpu_s, wall_s, limit_s)
+    if limit_s is not None and (returncode == -signal.SIGXCPU or stalled):
+        raise SolverTimeoutError(inp.name, cpu_s, wall_s, limit_s, stalled_s=CCX_STALL_S if stalled else 0.0)
     frd = inp.with_suffix(".frd")
     if returncode != 0 or not frd.is_file():
         errors = [ln.strip() for ln in text.splitlines() if "ERROR" in ln or "nonpositive" in ln]
@@ -434,25 +438,61 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
 
 def _wait(
     process: subprocess.Popen[str], limit_s: float | None, stop: threading.Event
-) -> tuple[int, float, float, bool]:
-    """Wait for ``process``, killing it when ``stop`` is set or it runs longer in wall time than
-    ``limit_s`` allows: its exit code, CPU and wall seconds, and whether ``stop`` ended it."""
+) -> tuple[int, float, float, bool, bool]:
+    """Wait for ``process``, killing it when ``stop`` is set or, with a limit, when its CPU time
+    hasn't grown for :data:`CCX_STALL_S` wall seconds (looked at ten times in that window): its
+    exit code, CPU and wall seconds, whether ``stop`` ended it and whether it stalled."""
     began = time.monotonic()
-    wall_limit = None if limit_s is None else CCX_WALL_PER_CPU_S * limit_s
-    pause, stopped = 0.01, False
+    progress_at = looked_at = began
+    last_cpu_s = 0.0
+    pause, stopped, stalled = 0.01, False, False
     while True:
         pid, status, usage = os.wait4(process.pid, os.WNOHANG)
         if pid:
             break
+        now = time.monotonic()
+        if limit_s is not None and now - looked_at >= CCX_STALL_S / 10:
+            looked_at = now
+            cpu_s = _cpu_seconds(process.pid)
+            if cpu_s is not None and cpu_s > last_cpu_s:
+                last_cpu_s, progress_at = cpu_s, now
+            stalled = now - progress_at >= CCX_STALL_S
         stopped = stop.is_set()
-        if stopped or (wall_limit is not None and time.monotonic() - began > wall_limit):
+        if stopped or stalled:
             process.kill()
             _, status, usage = os.wait4(process.pid, 0)
             break
         stop.wait(pause)
         pause = min(2 * pause, CCX_POLL_S)
     process.returncode = os.waitstatus_to_exitcode(status)
-    return process.returncode, usage.ru_utime + usage.ru_stime, time.monotonic() - began, stopped
+    return process.returncode, usage.ru_utime + usage.ru_stime, time.monotonic() - began, stopped, stalled
+
+
+def _cpu_seconds(pid: int) -> float | None:
+    """CPU seconds (user and system, all threads) the running process ``pid`` has used so far, or
+    ``None`` if it can't be read (e.g. it just exited). From ``/proc`` on Linux (clock ticks), else
+    from ``ps`` (macOS: hundredths of a second)."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        pass
+    else:  # the fields after the command name, which is in parentheses: utime and stime are 14 and 15
+        fields = stat.rsplit(")", 1)[1].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+    try:
+        shown = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout
+    except OSError:
+        return None
+    return _clock_seconds(shown.strip()) if shown.strip() else None
+
+
+def _clock_seconds(text: str) -> float:
+    """Seconds in a ``ps`` time: ``[dd-][hh:]mm:ss[.ss]``."""
+    days, _, clock = text.rpartition("-")
+    seconds = 0.0
+    for part in clock.split(":"):
+        seconds = 60 * seconds + float(part)
+    return seconds + 86400 * float(days or 0)
 
 
 def _thread_env(threads: int) -> dict[str, str]:

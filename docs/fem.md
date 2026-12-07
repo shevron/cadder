@@ -163,8 +163,10 @@ its limit from the one solved before it: how long that mesh's slowest run took, 
 number of tets squared, five times over (the fine mesh from the coarse one, the coarse
 mesh from the rough one when push-only contact is found on a rough mesh first). The first mesh
 solved has a limit from its size alone (at least 900 CPU s, else 0.1 CPU s times the thousands of
-tets squared). Every run logs its wall and CPU seconds. A run that hangs without working is stopped after
-twice its limit in wall time. `--ccx-timeout CPU_S` sets the limit of every run (`0`: no limit).
+tets squared). Every run logs its wall and CPU seconds. A run with a limit
+that uses no CPU time for 10 minutes is taken as hung and stopped (its CPU time is read while it
+runs, from `/proc` on Linux and `ps` on macOS), however long its limit; a run that keeps working
+on a busy machine is never stopped for being slow in wall time. `--ccx-timeout CPU_S` sets the limit of every run (`0`: no limit).
 When a run is stopped, or the check is interrupted (Ctrl-C), the load cases solved beside it are
 stopped too. If that happens on the fine mesh, the
 report keeps the coarse mesh's criteria, marked "coarse mesh", with the verdict INCONCLUSIVE and a
