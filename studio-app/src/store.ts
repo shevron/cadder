@@ -77,9 +77,8 @@ export class Store extends EventTarget {
     }
     await this.fromHash();
     void this.pollFem();
-    if (this.view.type === "none" && this.project.assemblies.length) {
-      this.show({ type: "assembly", name: this.project.root_assembly ?? this.project.assemblies[0].name });
-    }
+    const root = this.project.assembly_trees[0]?.assembly; // the root assembly, or the first top-level one
+    if (this.view.type === "none" && root) this.show({ type: "assembly", name: root });
     window.setInterval(() => void this.poll(), 2000);
   }
 
