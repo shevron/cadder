@@ -10,7 +10,7 @@ from cadder.fem.mesh import Cover, Mesh, TriFace, cover_region, covered_nodes, c
 from cadder.geometry import lever_couple
 from cadder.part import Acceleration, Force, Load, LoadCase, Moment, RigidBody, RigidLoad, Support
 from cadder.regions import Region
-from cadder.types import Vec3
+from cadder.types import Axes, Vec3
 
 #: Share of a quadratic tetrahedron's (C3D10) uniform body load on each of its corner nodes and
 #: each of its mid-edge nodes, as CalculiX applies it (consistent nodal loads).
@@ -155,23 +155,36 @@ def preload_forces(mesh: Mesh, supports: Sequence[Support]) -> dict[int, Vec3]:
     return forces
 
 
+def held_axes(supports: Sequence[Supports], ties: Sequence[RigidTie] = (), springs: bool = True) -> dict[int, Axes]:
+    """The axes each held node is held along: a support's nodes along its constrained axes (with
+    ``springs`` false, only those it holds rigidly, not through an elastic support's springs), a
+    held rigid tie's reference node along its held ones."""
+    held: dict[int, Axes] = {}
+
+    def hold(node: int, axes: Axes) -> None:
+        old = held.get(node, (False, False, False))
+        held[node] = (old[0] or axes[0], old[1] or axes[1], old[2] or axes[2])
+
+    for support in supports:
+        free = () if springs else spring_axes(support)
+        x, y, z = (support.constrain[i] and i not in free for i in range(3))
+        for n in support.nodes:
+            hold(n, (x, y, z))
+    for tie in ties:
+        hold(tie.reference_node, tie.held)
+    return held
+
+
 def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: Sequence[RigidTie] = ()) -> Vec3:
     """Sum of the nodal forces on free directions (rigid supports carry the rest directly; an
     elastic support's springs leave their nodes free; a held rigid tie's reference node carries
     the rest along its held axes; the couples on rigid ties' rotation nodes are not forces)."""
     couples = {tie.rotation_node for tie in ties}
     forces = {n: f for n, f in forces.items() if n not in couples}
-    fixed: dict[int, list[bool]] = {}
-    for support in supports:
-        rigid = [support.constrain[i] and i not in spring_axes(support) for i in range(3)]
-        for n in support.nodes:
-            old = fixed.setdefault(n, [False, False, False])
-            fixed[n] = [old[i] or rigid[i] for i in range(3)]
-    for tie in ties:
-        fixed[tie.reference_node] = list(tie.held)
+    fixed = held_axes(supports, ties, springs=False)
     total = [0.0, 0.0, 0.0]
     for n, f in forces.items():
-        mask = fixed.get(n, [False, False, False])
+        mask = fixed.get(n, (False, False, False))
         for i in range(3):
             if not mask[i]:
                 total[i] += f[i]

@@ -14,6 +14,7 @@ import pytest
 from demo.project import LIBRARY
 from pythonscad import cube, export
 
+from beams import LOAD_N, H, L, W, pinned_beam_spec
 from cadder.fem import ccx
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
@@ -60,11 +61,6 @@ from cadder.part import (
 from cadder.regions import Box, Cylinder, Placement, clamp_zone
 from cadder.testing.plugin import needs_solvers
 from cadder.tools import find_ccx
-
-L, W, H = 100.0, 10.0, 5.0
-
-
-LOAD_N = 1.0
 
 
 def beam_part(build_direction: tuple[float, float, float]) -> PrintedPart:
@@ -179,22 +175,7 @@ def pinned_beam_part() -> PrintedPart:
     """The beam simply supported: each end face on a rigid block held at the face's middle, free
     to turn (a pin), the far one free along the beam; a small patch on the top edge stops the
     beam spinning about its axis. Loaded by LOAD_N down at mid-span."""
-    ends = [Box((x - 0.5, -1, -1), (x + 0.5, W + 1, H + 1), facing=(sign, 0, 0)) for x, sign in ((0, -1), (L, 1))]
-    middle = Box((L / 2 - 2, -1, H - 0.5), (L / 2 + 2, W + 1, H + 0.5), facing=(0, 0, 1))
-    spec = FemSpec(
-        load_cases=(LoadCase("middle", "", (Force(middle, (0, 0, -LOAD_N)),), "test"),),
-        supports=(
-            Support("no_spin", Box((3, -1, H - 0.5), (6, W + 1, H + 0.5), facing=(0, 0, 1)), "", (False, True, False)),
-        ),
-        rigid_bodies=(
-            RigidBody("pin", (ends[0],), (0, W / 2, H / 2), "", held=(True, True, True)),
-            RigidBody("roller", (ends[1],), (L, W / 2, H / 2), "", held=(False, True, True)),
-        ),
-        displacement_limits=(
-            DisplacementLimit("middle", Box((L / 2 - 0.5, -1, -1), (L / 2 + 0.5, W + 1, H + 1)), 5.0, (0, 0, 1)),
-        ),
-        rigid_limits=(RigidTiltLimit("slope", "pin", 5.0, (1, 0, 0)),),
-    )
+    spec = pinned_beam_spec(tilt_limit=True)
     profile = LIBRARY.profile()
     return PrintedPart(
         name="pinned_beam",
@@ -224,7 +205,9 @@ def test_a_held_rigid_body_is_a_pin_that_carries_no_moment(tmp_path):
     slope = next(c for c in result.criteria if c.name == "slope")
     assert slope.value == pytest.approx(math.degrees(LOAD_N * L**2 / (16 * modulus * inertia)), rel=0.1)
     balance = next(c for c in result.checks if c.name == "equilibrium/middle")
-    assert "reactions (0.0, 0.0, 1.0)" in balance.detail.replace("-0.0", "0.0"), balance.detail
+    found = re.search(r"reactions \(([^)]*)\)", balance.detail)
+    assert found is not None, balance.detail
+    assert [float(c) for c in found.group(1).split(",")] == pytest.approx([0.0, 0.0, LOAD_N], abs=1e-3)
 
 
 def test_a_deck_keeps_within_calculix_line_limits(tmp_path):

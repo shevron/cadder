@@ -11,6 +11,7 @@ from demo.project import LIBRARY, PROJECT
 from pythonscad import cube, export
 from typer.testing import CliRunner
 
+from beams import LOAD_N, H, L, W, pinned_beam_spec  # each of the beam's two layers is H / 2 thick
 from cadder.assembly import Bond, BondedCheck, Member
 from cadder.cli import make_app
 from cadder.fem.applied import SpecError
@@ -25,14 +26,11 @@ from cadder.part import (
     LoadCase,
     MaterialPart,
     PartKind,
-    RigidBody,
     Support,
 )
 from cadder.regions import Box
 from cadder.testing.plugin import needs_solvers
 
-L, W, H = 100.0, 10.0, 5.0  #: the beam; each of its two layers is H / 2 thick
-LOAD_N = 1.0
 STEEL = LIBRARY.material("steel")
 PETG = LIBRARY.material("petg")
 
@@ -114,21 +112,7 @@ def test_a_bonded_check_can_hang_on_held_rigid_bodies(tmp_path):
     held at its middle and free to turn), bend as one simply supported beam; the blocks'
     reactions balance the load."""
     check = glued_beam()
-    ends = [Box((x - 0.5, -1, -1), (x + 0.5, W + 1, H + 1), facing=(sign, 0, 0)) for x, sign in ((0, -1), (L, 1))]
-    middle = Box((L / 2 - 2, -1, H - 0.5), (L / 2 + 2, W + 1, H + 0.5), facing=(0, 0, 1))
-    spec = FemSpec(
-        load_cases=(LoadCase("middle", "", (Force(middle, (0, 0, -LOAD_N)),), "test"),),
-        supports=(
-            Support("no_spin", Box((3, -1, H - 0.5), (6, W + 1, H + 0.5), facing=(0, 0, 1)), "", (False, True, False)),
-        ),
-        rigid_bodies=(
-            RigidBody("pin", (ends[0],), (0, W / 2, H / 2), "", held=(True, True, True)),
-            RigidBody("roller", (ends[1],), (L, W / 2, H / 2), "", held=(False, True, True)),
-        ),
-        displacement_limits=(
-            DisplacementLimit("middle", Box((L / 2 - 0.5, -1, -1), (L / 2 + 0.5, W + 1, H + 1)), 5.0, (0, 0, 1)),
-        ),
-    )
+    spec = pinned_beam_spec()
     pinned = BondedCheck(check.name, "", check.members, check.bonds, spec)
     result = analyze(
         pinned, tmp_path, RunOptions(refine="never", graded=False), lambda _: None, layer_stls(tmp_path, pinned)

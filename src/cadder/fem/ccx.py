@@ -15,7 +15,7 @@ from pathlib import Path
 from cadder.fem.mesh import Mesh
 from cadder.part import force_axis, push_axis
 from cadder.tools import find_ccx
-from cadder.types import Vec3
+from cadder.types import Axes, Vec3
 
 Tensor = tuple[float, float, float, float, float, float]  #: xx, yy, zz, xy, yz, zx
 
@@ -111,7 +111,7 @@ class Supports:
     (node, displacement along the preload's axis)."""
 
     nodes: frozenset[int]
-    constrain: tuple[bool, bool, bool]
+    constrain: Axes
     name: str = ""
     pushes: Vec3 | None = None
     preload: Vec3 | None = None
@@ -223,7 +223,7 @@ class RigidTie:
     reference_node: int
     rotation_node: int
     point: Vec3
-    held: tuple[bool, bool, bool] = (False, False, False)  #: the reference node's translations held
+    held: Axes = (False, False, False)  #: the reference node's translations held
 
 
 @dataclass(frozen=True)

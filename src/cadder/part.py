@@ -33,7 +33,7 @@ from cadder.handles import compose, mirror_matrix
 from cadder.materials import Material, PrintProfile
 from cadder.naming import CUST, VEND, BomInfo, check_ipn, humanize, slug
 from cadder.regions import Region
-from cadder.types import Frame, Matrix, Vec3
+from cadder.types import Axes, Frame, Matrix, Vec3
 
 if TYPE_CHECKING:
     from pythonscad import Solid
@@ -125,6 +125,11 @@ class Acceleration:
     vector: Vec3
 
 
+def axes_label(axes: Axes) -> str:
+    """The axes marked in ``axes``, e.g. ``yz``."""
+    return "".join(name for name, marked in zip("xyz", axes, strict=True) if marked)
+
+
 @dataclass(frozen=True)
 class RigidBody:
     """A stiff body fastened to the part, such as a motor screwed to its plate: the mesh nodes on
@@ -142,7 +147,7 @@ class RigidBody:
     seats: tuple[Region, ...]
     reference: Vec3
     description: str
-    held: tuple[bool, bool, bool] = field(default=(False, False, False), metadata={OMIT_DEFAULT: True})
+    held: Axes = field(default=(False, False, False), metadata={OMIT_DEFAULT: True})
 
 
 @dataclass(frozen=True)
@@ -208,7 +213,7 @@ class Support:
     name: str
     region: Region
     description: str
-    constrain: tuple[bool, bool, bool] = (True, True, True)
+    constrain: Axes = (True, True, True)
     pushes: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
     preload: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
     #: a push-only support's play (mm): the part touches its base only after moving this far toward
@@ -374,12 +379,9 @@ class FemSpec:
         for limit in self.displacement_limits:
             along = f"along {limit.direction}" if limit.direction else "magnitude"
             lines.append(f"  limit {limit.name}: {limit.limit_mm:g} mm {along}")
-        lines += [
-            f"  rigid body {b.name} (reference {b.reference}"
-            + (f", held along {''.join(a for a, h in zip('xyz', b.held, strict=True) if h)}" if any(b.held) else "")
-            + f"): {b.description}"
-            for b in self.rigid_bodies
-        ]
+        for body in self.rigid_bodies:
+            held = f", held along {axes_label(body.held)}" if any(body.held) else ""
+            lines.append(f"  rigid body {body.name} (reference {body.reference}{held}): {body.description}")
         lines += [f"  limit {r.name}: {r.limit:g} {r.unit} of rigid body {r.body}" for r in self.rigid_limits]
         return lines
 
