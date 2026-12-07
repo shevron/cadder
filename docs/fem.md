@@ -115,7 +115,8 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   cable's eye held along the cable, holds the part where the real joint does, without the
   couples a support on the part's faces carries: a support patch resists turning (and a narrow
   strip turns that couple into a sharp peak at its edge), which a pin can't. A part may be held by
-  held rigid bodies alone.
+  held rigid bodies alone. A support region that reaches a rigid body's seats (a screw's bore
+  beside its nut's seat) leaves the nodes on them to the body, which moves them.
 - **Displacement limits** (`DisplacementLimit`): per region and direction; the default when a part
   states none is 0.1 mm magnitude. Several limits on one region give directional budgets. A rigid
   body's motion is judged at its reference: `RigidShiftLimit` (mm, a point carried by the body,

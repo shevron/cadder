@@ -300,6 +300,10 @@ def solve_cases(
     glued = frozenset().union(*(b.glued for b in bonds))
     supports = [dataclasses.replace(s, nodes=s.nodes - glued) for s in supports]
     ties = applied.rigid_ties(mesh, spec.rigid_bodies)
+    # a node on a rigid body's seats moves with the body: a support region reaching it doesn't
+    # hold it (CalculiX can't do both)
+    tied = frozenset().union(*(t.nodes for t in ties))
+    supports = [dataclasses.replace(s, nodes=s.nodes - tied) for s in supports]
     # a node held by a support or a rigid body is not tied as well (CalculiX can't do both)
     held = set().union(*(s.nodes for s in supports), *(t.nodes for t in ties))
     bonds = [dataclasses.replace(b, nodes=b.nodes - held) for b in bonds]

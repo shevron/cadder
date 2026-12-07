@@ -210,6 +210,25 @@ def test_a_held_rigid_body_is_a_pin_that_carries_no_moment(tmp_path):
     assert [float(c) for c in found.group(1).split(",")] == pytest.approx([0.0, 0.0, LOAD_N], abs=1e-3)
 
 
+@needs_solvers
+def test_a_support_reaching_a_rigid_body_seat_leaves_its_nodes_to_the_body(tmp_path):
+    """A support region that reaches a rigid body's seat (the spin stop running onto the pinned end
+    face's top edge) doesn't hold the nodes the body moves: CalculiX can't do both, and the beam
+    still bends as a simply supported one."""
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = pinned_beam_part()
+    stop = Support("no_spin", Box((-1, -1, H - 0.5), (6, W + 1, H + 0.5), facing=(0, 0, 1)), "", (False, True, False))
+    part = dataclasses.replace(part, fem=dataclasses.replace(part.fem, supports=(stop,)))
+    result = analyze(part, tmp_path, RunOptions(size=4.0, refine="never", graded=False), lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    eff = part.effective_properties()
+    modulus, shear_modulus, inertia = eff["e_transverse_mpa"], eff["g_axial_mpa"], W * H**3 / 12
+    expected = LOAD_N * L**3 / (48 * modulus * inertia) + LOAD_N * L / (4 * 5 / 6 * shear_modulus * W * H)
+    middle = next(c for c in result.criteria if c.name == "middle")
+    assert middle.value == pytest.approx(expected, rel=0.08)
+
+
 def test_a_deck_keeps_within_calculix_line_limits(tmp_path):
     """CalculiX reads at most 16 entries (and 132 characters) a line: no card of a deck with many
     nodes, supports, rigid bodies and loads may run on."""
