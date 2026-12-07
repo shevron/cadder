@@ -3,7 +3,11 @@
 import dataclasses
 import math
 import os
+import signal
 import subprocess
+import tempfile
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,14 +19,65 @@ from cadder.types import Vec3
 
 Tensor = tuple[float, float, float, float, float, float]  #: xx, yy, zz, xy, yz, zx
 
-#: Seconds CalculiX may take for one load case.
-CCX_TIMEOUT_S = 900
+#: CPU seconds (all threads together) one CalculiX run may take, from the mesh size alone: at least
+#: CCX_LIMIT_FLOOR_S, else CCX_CPU_S_PER_KTET times the thousands of tets to the power
+#: CCX_SIZE_EXPONENT (15-25 times what runs of 170k and 650k tets took).
+CCX_LIMIT_FLOOR_S, CCX_CPU_S_PER_KTET = 900.0, 0.1
+#: How a run's work grows with the mesh (tets to this power): 1.5 to 2.2 measured on parts and
+#: bonded checks of 65k to 650k tets.
+CCX_SIZE_EXPONENT = 2.0
+#: A run's limit is this many times what a run on another mesh of the same subject predicts.
+CCX_LIMIT_SAFETY = 5.0
+#: Wall seconds a run may take per CPU second of its limit: stops a run that hangs without working.
+CCX_WALL_PER_CPU_S = 2.0
+#: Longest wait (s) between two looks at a running solve.
+CCX_POLL_S = 0.25
 #: 1 g/cm³ in the solver's unit system (mm, N, MPa → tonne/mm³).
 G_CM3_TO_T_MM3 = 1e-9
 
 
 class SolverMissingError(RuntimeError):
     """The CalculiX binary was built without the solver the input asks for (``--solver``)."""
+
+
+class SolverTimeoutError(RuntimeError):
+    """A CalculiX run was stopped at its time limit."""
+
+    def __init__(self, inp: str, cpu_s: float, wall_s: float, limit_s: float, contact_pass: int = 1) -> None:
+        """A run on ``inp`` stopped after ``cpu_s`` CPU and ``wall_s`` wall seconds (on contact pass
+        ``contact_pass``), its limit being ``limit_s`` CPU seconds."""
+        self.inp, self.cpu_s, self.wall_s, self.limit_s = inp, cpu_s, wall_s, limit_s
+        self.contact_pass = contact_pass
+        super().__init__(str(self))
+
+    def __str__(self) -> str:
+        """Where the run stopped and how long it ran."""
+        on = f"{self.inp}, contact pass {self.contact_pass}" if self.contact_pass > 1 else self.inp
+        return (
+            f"CalculiX stopped on {on} after {self.cpu_s:.0f} CPU s ({self.wall_s:.0f} s wall), its limit being"
+            f" {self.limit_s:.0f} CPU s (set it with --ccx-timeout)"
+        )
+
+    def on_pass(self, contact_pass: int) -> SolverTimeoutError:
+        """The same timeout, on contact pass ``contact_pass``."""
+        return SolverTimeoutError(self.inp, self.cpu_s, self.wall_s, self.limit_s, contact_pass)
+
+
+class SolveCancelledError(RuntimeError):
+    """A CalculiX run stopped because another load case solved beside it failed."""
+
+
+def size_limit(tets: int) -> float:
+    """CPU seconds a CalculiX run on ``tets`` tetrahedra may take, from the mesh size alone."""
+    return max(CCX_LIMIT_FLOOR_S, CCX_CPU_S_PER_KTET * float((tets / 1000) ** CCX_SIZE_EXPONENT))
+
+
+def scaled_limit(cpu_s: float, tets: int, other_tets: int) -> float:
+    """CPU seconds a CalculiX run on ``other_tets`` tetrahedra may take, when the slowest run on
+    ``tets`` tetrahedra of the same subject took ``cpu_s``: the machine, the part and its
+    contact search are then known, not guessed."""
+    predicted = cpu_s * float((other_tets / tets) ** CCX_SIZE_EXPONENT)
+    return max(CCX_LIMIT_FLOOR_S, CCX_LIMIT_SAFETY * predicted)
 
 
 @dataclass(frozen=True)
@@ -159,6 +214,7 @@ class Results:
     reaction: dict[int, Vec3]
     #: the reference and rotation nodes of rigid ties (see :class:`RigidTie`)
     tie_motion: dict[int, Vec3] = field(default_factory=dict)
+    cpu_s: float = 0.0  #: CPU seconds the CalculiX run took (0: not a run of its own, e.g. scaled)
 
     def scaled(self, k: float) -> Results:
         """The results of a load case ``k`` times as large (the analysis is linear)."""
@@ -337,22 +393,30 @@ def _tie_nodes(tie: RigidTie) -> tuple[int, int]:
     return tie.reference_node, tie.rotation_node
 
 
-def run_ccx(inp: Path, threads: int = 1) -> Results:
-    """Run CalculiX on ``inp`` with ``threads`` threads and read ``<name>.frd``."""
-    try:
-        result = subprocess.run(
-            [str(find_ccx()), inp.stem],
-            cwd=inp.parent,
-            capture_output=True,
-            text=True,
-            timeout=CCX_TIMEOUT_S,
-            env=_thread_env(threads),
+def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: threading.Event | None = None) -> Results:
+    """Run CalculiX on ``inp`` with ``threads`` threads and read ``<name>.frd``. The run is stopped
+    after ``limit_s`` CPU seconds (``None``: no limit), counted over all its threads so that other
+    work on the machine doesn't use it up, or when ``stop`` is set (another load case failed)."""
+    command = [str(find_ccx()), inp.stem]
+    if limit_s is not None:
+        command = ["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(math.ceil(limit_s)), *command]
+    with tempfile.TemporaryFile("w+") as out:
+        process = subprocess.Popen(
+            command, cwd=inp.parent, stdout=out, stderr=subprocess.STDOUT, text=True, env=_thread_env(threads)
         )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"CalculiX timed out on {inp.name}") from exc
+        try:
+            returncode, cpu_s, wall_s, stopped = _wait(process, limit_s, stop or threading.Event())
+        except BaseException:  # interrupted: don't leave the solver running
+            process.kill()
+            raise
+        out.seek(0)
+        text = out.read()
+    if stopped:
+        raise SolveCancelledError(f"CalculiX stopped on {inp.name}: another load case failed")
+    if limit_s is not None and (returncode == -signal.SIGXCPU or wall_s > CCX_WALL_PER_CPU_S * limit_s):
+        raise SolverTimeoutError(inp.name, cpu_s, wall_s, limit_s)
     frd = inp.with_suffix(".frd")
-    if result.returncode != 0 or not frd.is_file():
-        text = result.stdout + result.stderr
+    if returncode != 0 or not frd.is_file():
         errors = [ln.strip() for ln in text.splitlines() if "ERROR" in ln or "nonpositive" in ln]
         unlinked = next((e for e in errors if "library is not linked" in e), None)
         if unlinked is not None:
@@ -361,11 +425,34 @@ def run_ccx(inp: Path, threads: int = 1) -> Results:
                 " to a ccx built with it, or leave --solver out for SPOOLES"
             )
         raise RuntimeError(f"CalculiX failed on {inp.name}: {'; '.join(errors[:3]) or text[-300:]}")
-    results = read_frd(frd)
+    results = dataclasses.replace(read_frd(frd), cpu_s=cpu_s)
     dat = inp.with_suffix(".dat")
     if not dat.is_file():
         return results
-    return Results(results.displacement, results.stress, results.reaction, read_dat_displacements(dat))
+    return dataclasses.replace(results, tie_motion=read_dat_displacements(dat))
+
+
+def _wait(
+    process: subprocess.Popen[str], limit_s: float | None, stop: threading.Event
+) -> tuple[int, float, float, bool]:
+    """Wait for ``process``, killing it when ``stop`` is set or it runs longer in wall time than
+    ``limit_s`` allows: its exit code, CPU and wall seconds, and whether ``stop`` ended it."""
+    began = time.monotonic()
+    wall_limit = None if limit_s is None else CCX_WALL_PER_CPU_S * limit_s
+    pause, stopped = 0.01, False
+    while True:
+        pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+        if pid:
+            break
+        stopped = stop.is_set()
+        if stopped or (wall_limit is not None and time.monotonic() - began > wall_limit):
+            process.kill()
+            _, status, usage = os.wait4(process.pid, 0)
+            break
+        stop.wait(pause)
+        pause = min(2 * pause, CCX_POLL_S)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    return process.returncode, usage.ru_utime + usage.ru_stime, time.monotonic() - began, stopped
 
 
 def _thread_env(threads: int) -> dict[str, str]:

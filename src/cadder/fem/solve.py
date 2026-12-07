@@ -3,9 +3,10 @@ finding where push-only supports stay in contact."""
 
 import dataclasses
 import os
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -20,6 +21,7 @@ from cadder.fem.ccx import (
     BondTie,
     Results,
     RigidTie,
+    SolverTimeoutError,
     Supports,
     run_ccx,
     with_spring_reactions,
@@ -36,6 +38,8 @@ MAX_CONTACT_SOLVES = 40
 #: A push-only face is released when it pulls more than this share of the largest face force, and
 #: taken back when it moves into its base by more than this share of the largest movement.
 PULL_TOL, PRESS_TOL = 1e-3, 1e-3
+#: Longest wait (s) on the load cases solving in parallel before an interrupt (Ctrl-C) is seen.
+WAIT_SLICE_S = 0.5
 
 Forces = dict[int, Vec3]
 
@@ -62,6 +66,7 @@ class Solved:
     regions: list[Supports] = dataclasses.field(default_factory=list)
     #: the supports as the screws' preloads alone left them (``None``: no preload)
     settled: list[Supports] | None = None
+    slowest_cpu_s: float = 0.0  #: CPU seconds of the slowest CalculiX run on this mesh
 
 
 def proportional(base: Forces, other: Forces, tol: float = 1e-6) -> float | None:
@@ -198,10 +203,13 @@ def _solve_case(
     log: Callable[[str], None],
     start: Sequence[Supports] | None = None,
     bonds: Sequence[BondTie] = (),
-) -> tuple[Results, list[Supports], int]:
+    limit_s: float | None = None,
+    stop: threading.Event | None = None,
+) -> tuple[Results, list[Supports], int, float]:
     """Write and solve one load case (its input file is ``<inp_stem>_<name>.inp``), again until
     its push-only supports hold only nodes in contact (from those in ``start``, if given: a contact
-    found before); the results, those supports and the number of solves."""
+    found before), each run within ``limit_s`` CPU seconds and stopped when ``stop`` is set; the
+    results, those supports, the number of solves and the CPU seconds of the slowest."""
     inp = inp_stem.with_name(f"{inp_stem.name}_{name}.inp")
     active = list(supports)
     if start is not None:
@@ -225,6 +233,7 @@ def _solve_case(
     seen: list[list[Supports]] = []
     changes: list[int] = []  # for each state in ``seen``, the nodes its own solve would change
     settle_on: list[Supports] | None = None  # a cycle's state, solved once more and kept
+    slowest = 0.0
     for solves in range(1, MAX_CONTACT_SOLVES + 1):
         write_input(inp, mesh, bodies, active, forces[name], accelerations[name], solver, ties, bonds)
         log(
@@ -232,19 +241,23 @@ def _solve_case(
             + (f", contact pass {solves}" if solves > 1 else "")
         )
         began = time.monotonic()
-        results = with_spring_reactions(run_ccx(inp, threads), mesh, active)
+        try:
+            results = with_spring_reactions(run_ccx(inp, threads, limit_s, stop), mesh, active)
+        except SolverTimeoutError as exc:
+            raise exc.on_pass(solves) from exc
+        slowest = max(slowest, results.cpu_s)
+        took = f"{time.monotonic() - began:.0f} s, {results.cpu_s:.0f} CPU s"
         if settle_on is not None:
-            return results, active, solves
+            return results, active, solves, slowest
         updated = update_contact(mesh, supports, active, results)
         changed = sum(len(a.nodes ^ u.nodes) for a, u in zip(active, updated, strict=True))
         if any(s.pushes is not None for s in supports):
             touching = sum(len(u.nodes) for s, u in zip(supports, updated, strict=True) if s.pushes is not None)
-            log(
-                f"    {name} pass {solves}: {changed} push-only nodes changed, {touching} in contact"
-                f" ({time.monotonic() - began:.0f} s)"
-            )
+            log(f"    {name} pass {solves}: {changed} push-only nodes changed, {touching} in contact ({took})")
+        else:
+            log(f"    {name}: solved ({took})")
         if updated == active:
-            return results, active, solves
+            return results, active, solves, slowest
         seen.append(active)
         changes.append(changed)
         if updated in seen:
@@ -258,7 +271,7 @@ def _solve_case(
                 f" closest to settled ({changes[best]} nodes off)"
             )
             if best == len(seen) - 1:
-                return results, active, solves
+                return results, active, solves, slowest
             settle_on = updated = seen[best]
         active = updated
     raise RuntimeError(f"{name}: no stable contact of the push-only supports in {MAX_CONTACT_SOLVES} solves")
@@ -274,10 +287,12 @@ def solve_cases(
     solver: str = DEFAULT_SOLVER,
     bonds: Sequence[BondTie] = (),
     seed: Solved | None = None,
+    limit_s: float | None = None,
 ) -> Solved:
-    """Solve every load case of ``spec`` on ``mesh``, made of ``bodies`` tied by ``bonds``; the
-    push-only supports' contact search starts from where it ended on ``seed`` (a coarser mesh of
-    the same subject), if given."""
+    """Solve every load case of ``spec`` on ``mesh``, made of ``bodies`` tied by ``bonds``, each
+    CalculiX run within ``limit_s`` CPU seconds (``None``: no limit); the push-only supports'
+    contact search starts from where it ended on ``seed`` (a coarser mesh of the same subject), if
+    given. When a load case fails, those solved beside it are stopped."""
     supports = applied.support_nodes(mesh, spec.supports)
     # a glued face is inside the joint: a support region reaching it doesn't hold it (CalculiX
     # would leave the bond's forces on such a node out of the reactions)
@@ -301,11 +316,11 @@ def solve_cases(
     regions = supports
     seed = seed if push_only else None
     preload = applied.preload_forces(mesh, spec.supports)
-    settle_solves, start, clamped, notes = 0, None, None, []
+    settle_solves, settle_cpu, start, clamped, notes = 0, 0.0, None, None, []
     if preload:
         seeded = None if seed is None or seed.settled is None else _seed(seed, seed.settled, mesh, supports, log)
-        supports, start, clamped, settle_solves = _settle(
-            supports, preload, mesh, bodies, ties, solver, work / tag, log, bonds, seeded
+        supports, start, clamped, settle_solves, settle_cpu = _settle(
+            supports, preload, mesh, bodies, ties, solver, work / tag, log, bonds, seeded, limit_s
         )
         notes += _contact_notes("preload alone", supports, start)
     base_of: dict[str, tuple[str, float]] = {}
@@ -339,14 +354,27 @@ def solve_cases(
         threads=threads,
         log=log,
         bonds=bonds,
+        limit_s=limit_s,
     )
     # after a preload, a case starts from the contact the preload made on this mesh
     starts = {
         case: start if seed is None or preload else _seed(seed, seed.supports[case], mesh, supports, log, case)
         for case in bases
     }
+    stop = threading.Event()
     with ThreadPoolExecutor(max_workers=len(bases)) as pool:
-        solved = dict(zip(bases, pool.map(lambda case: run(case, start=starts[case]), bases), strict=True))
+        futures = [pool.submit(run, case, start=starts[case], stop=stop) for case in bases]
+        try:
+            failure = _first_failure(futures)
+        except BaseException:  # interrupted (Ctrl-C): stop the solves instead of waiting for them
+            stop.set()
+            raise
+        if failure is not None:
+            if len(bases) > 1:
+                log(f"    a load case failed ({str(failure)[:70]}); stopping the others")
+            stop.set()
+            raise failure
+    solved = dict(zip(bases, (f.result() for f in futures), strict=True))
     results, active = {}, {}
     for case in spec.load_cases:
         base, k = base_of.get(case.name, (case.name, 1.0))
@@ -357,8 +385,32 @@ def solve_cases(
             results[case.name] = results[case.name].moved_from(clamped)
         active[case.name] = solved[base][1]
         notes += _contact_notes(case.name, supports, solved[base][1])
-    solves = settle_solves + sum(n for _, _, n in solved.values())
-    return Solved(mesh, results, forces, body, solves, ties, active, notes, [mesh], regions=regions, settled=start)
+    solves = settle_solves + sum(n for _, _, n, _ in solved.values())
+    slowest = max([settle_cpu, *(cpu for _, _, _, cpu in solved.values())])
+    return Solved(
+        mesh,
+        results,
+        forces,
+        body,
+        solves,
+        ties,
+        active,
+        notes,
+        [mesh],
+        regions=regions,
+        settled=start,
+        slowest_cpu_s=slowest,
+    )
+
+
+def _first_failure[T](futures: Sequence[Future[T]]) -> BaseException | None:
+    """The exception of the first of ``futures`` to fail, as soon as one does; ``None`` if all succeed.
+    Waits in short slices: a blocked wait would hold off Ctrl-C until a solve ended."""
+    while True:
+        done, pending = wait(futures, timeout=WAIT_SLICE_S, return_when=FIRST_EXCEPTION)
+        failure = next((f.exception() for f in futures if f in done and f.exception() is not None), None)
+        if failure is not None or not pending:
+            return failure
 
 
 def _seed(
@@ -396,10 +448,11 @@ def _settle(
     log: Callable[[str], None],
     bonds: Sequence[BondTie] = (),
     start: Sequence[Supports] | None = None,
-) -> tuple[list[Supports], list[Supports], Results, int]:
+    limit_s: float | None = None,
+) -> tuple[list[Supports], list[Supports], Results, int, float]:
     """Solve the screws' preloads alone, their head seats free along the screw (the contact search
     starting from ``start``, if given): the supports with each seat then held where it settled,
-    the contact the preload made, its results and the solves taken."""
+    the contact the preload made, its results, the solves taken and the CPU seconds of the slowest."""
     loose = []
     for s in supports:
         if s.preload is not None:
@@ -408,7 +461,7 @@ def _settle(
             s = dataclasses.replace(s, constrain=(x, y, z), preload=None)
         loose.append(s)
     name = "preload"
-    results, contact, solves = _solve_case(
+    results, contact, solves, slowest = _solve_case(
         name,
         mesh,
         bodies,
@@ -422,6 +475,7 @@ def _settle(
         log,
         start=start,
         bonds=bonds,
+        limit_s=limit_s,
     )
     settled = []
     for s in supports:
@@ -430,4 +484,4 @@ def _settle(
             assert along is not None
             s = dataclasses.replace(s, settled=tuple((n, results.displacement[n][along]) for n in sorted(s.nodes)))
         settled.append(s)
-    return settled, contact, results, solves
+    return settled, contact, results, solves, slowest
