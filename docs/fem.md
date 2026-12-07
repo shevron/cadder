@@ -272,7 +272,12 @@ after editing them, Reload.
   creep factor). Look at the pictures of that case.
 - **Hot spots.** Strength is judged away from the edges of loaded and supported patches (within
   1.5 element sizes), where stresses are artifacts; the report states the raw peak when it
-  exceeds the limit, and how much the peak changed between meshes.
+  exceeds the limit, and how much the peak changed between meshes. A `Cylinder` that holds the
+  part rigidly (a rigid body's seat, a support that is neither push-only nor elastic) holds a
+  hole or a pin all round, so nothing within 1.5 element sizes of it is judged, inside it
+  included: the distance is to its whole surface, curved and flat ends, not to the patch's
+  outline (the hole's rims). A push-only or elastic support, and a load, on a `Cylinder` (a
+  bearing) are judged as any patch, away from their outline.
 - **Pictures** (`viz/`): deformed shape over a ghost, colored by utilization (blue fine, orange at
   the allowable, red over) or displacement; a magenta ball marks the governing point.
   `<case>_sheet.png` has the front utilization, the hot spot from the front and the rear, and the

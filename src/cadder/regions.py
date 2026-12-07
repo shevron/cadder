@@ -147,6 +147,17 @@ class Cylinder:
         )
         return inside
 
+    def distance_points(self, points: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Distance of each row of ``points`` (n × 3) from the cylinder (or ring): to its nearest
+        surface, curved or flat end, and 0 inside it."""
+        relative = points - np.array(self.center)
+        along = relative @ np.array(self.axis)
+        radial = np.sqrt(np.maximum(0.0, np.einsum("ij,ij->i", relative, relative) - along * along))
+        across = np.maximum(np.maximum(radial - self.radius, self.inner_radius - radial), 0.0)
+        beyond = np.maximum(np.abs(along) - self.half_length, 0.0)
+        distance: NDArray[np.float64] = np.hypot(across, beyond)
+        return distance
+
     def faces_toward(self, normals: NDArray[np.float64]) -> NDArray[np.bool_]:
         """Which rows of ``normals`` (n × 3) pass the ``facing`` filter."""
         return _faces_toward_all(self.facing, self.facing_tol_deg, normals)
