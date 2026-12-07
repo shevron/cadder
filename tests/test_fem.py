@@ -4,7 +4,9 @@ import _thread
 import dataclasses
 import json
 import math
+import os
 import re
+import signal
 import threading
 import time
 from pathlib import Path
@@ -15,13 +17,15 @@ from demo.project import LIBRARY
 from pythonscad import cube, export
 
 from beams import LOAD_N, H, L, W, pinned_beam_spec
-from cadder.fem import ccx
+from cadder.cli import stopped_by_signals
+from cadder.fem import ccx, solve
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
     DeckError,
     Results,
     RigidTie,
     SolveCancelledError,
+    SolverMemoryError,
     SolverMissingError,
     SolverTimeoutError,
     Supports,
@@ -1134,6 +1138,62 @@ def test_a_fine_mesh_out_of_time_keeps_the_coarse_results_and_is_inconclusive(tm
     stopped = next(c for c in result.checks if c.name == "fine mesh solved")
     assert not stopped.ok and "fine_tip.inp" in stopped.detail
     assert (tmp_path / "out" / "beam" / "result.json").is_file()
+
+
+def test_solves_run_together_only_as_far_as_the_memory_allows(monkeypatch):
+    monkeypatch.setenv(solve.MEMORY_ENV, "40")
+    one = solve.solve_memory_gb(1_070_000)
+    assert one == pytest.approx(solve.SOLVE_MEMORY[0])
+    assert solve.solve_memory_gb(3_700_000) == pytest.approx(30, rel=0.1)  # the fit's other point
+    assert solve.parallel_solves(1_070_000, 3) == 3
+    assert solve.parallel_solves(3_700_000, 3) == 1
+    with pytest.raises(SolverMemoryError, match="CADDER_FEM_MEMORY_GB"):
+        solve.parallel_solves(5_000_000, 3)
+    monkeypatch.delenv(solve.MEMORY_ENV)
+    assert 0 < solve.memory_budget_gb() < os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+
+
+@needs_solvers
+def test_a_fine_mesh_too_large_for_the_memory_keeps_the_coarse_results_and_is_inconclusive(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    fits = solve.parallel_solves
+    coarse: list[int] = []
+
+    def only_the_coarse_fits(unknowns: int, cases: int) -> int:
+        coarse.append(coarse[0] if coarse else unknowns)
+        if unknowns > coarse[0]:
+            raise SolverMemoryError(unknowns, 50.0, 20.0)
+        return fits(unknowns, cases)
+
+    monkeypatch.setattr(solve, "parallel_solves", only_the_coarse_fits)
+    options = RunOptions(size=4.0, refine="always", graded=False)
+    result = analyze(beam_part((0, 0, 1)), tmp_path / "out", options, lambda _: None, stl)
+    assert result.status == Status.INCONCLUSIVE
+    assert result.criteria and all(c.detail.endswith("coarse mesh") for c in result.criteria)
+    refused = next(c for c in result.checks if c.name == "fine mesh solved")
+    assert not refused.ok and "50 GB" in refused.detail
+    assert any("more memory" in note for note in result.notes)
+
+
+@needs_solvers
+def test_load_cases_that_do_not_fit_together_solve_in_turn(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    monkeypatch.setattr(solve, "solve_memory_gb", lambda _unknowns: 1.0)
+    monkeypatch.setenv(solve.MEMORY_ENV, "1.5")
+    lines: list[str] = []
+    result = analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lines.append, stl)
+    assert any("2 load cases, 1 at a time" in line for line in lines)
+    assert result.status != Status.INCONCLUSIVE
+
+
+def test_sigterm_interrupts_like_ctrl_c_and_the_handlers_come_back():
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(KeyboardInterrupt, match="SIGTERM"), stopped_by_signals():
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)  # the signal arrives before this ends
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def two_case_beam_part() -> PrintedPart:

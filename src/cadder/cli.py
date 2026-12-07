@@ -25,9 +25,12 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
 A project adds its own commands (``Project.commands``). The CLI is a Typer app.
 """
 
+import contextlib
 import functools
+import signal
 import sys
-from collections.abc import Callable, Iterable
+import threading
+from collections.abc import Callable, Iterable, Iterator
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -82,6 +85,26 @@ def check(project: Project) -> None:
     typer.secho("Design checks passed.", fg=typer.colors.GREEN)
 
 
+@contextlib.contextmanager
+def stopped_by_signals() -> Iterator[None]:
+    """Treat SIGTERM and SIGHUP (``kill``, a closed terminal) as Ctrl-C while inside: the FEM checks
+    then stop their CalculiX runs instead of leaving them running, orphaned, after cadder is gone."""
+    if threading.current_thread() is not threading.main_thread():  # only the main thread may set handlers
+        yield
+        return
+
+    def interrupt(signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt(signal.Signals(signum).name)
+
+    wanted = [s for s in (signal.SIGTERM, getattr(signal, "SIGHUP", None)) if s is not None]
+    before = {s: signal.signal(s, interrupt) for s in wanted}
+    try:
+        yield
+    finally:
+        for s, handler in before.items():
+            signal.signal(s, handler)
+
+
 def run_fem(
     project: Project,
     names: Iterable[str],
@@ -99,7 +122,8 @@ def run_fem(
     bonded = project.bonded_checks()
     parts = project.material_parts()
     part_names = [n for n in names if n not in checks]
-    results = run_checks(parts, part_names, out, project.verdicts, options, record=record, bonded=bonded)
+    with stopped_by_signals():
+        results = run_checks(parts, part_names, out, project.verdicts, options, record=record, bonded=bonded)
     statuses = [r.status.value for r in results]
     # an assembly is judged from its members' results, so after them
     wanted = [n for n in names if n in checks]
