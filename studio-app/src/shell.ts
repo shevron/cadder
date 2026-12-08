@@ -2,7 +2,7 @@
 // hide and show it (layout.ts holds the state; shell.css the look).
 
 import { html, nothing, type TemplateResult } from "lit";
-import { DEFAULT_DIVIDER, type ShellLayout } from "./layout";
+import type { ShellLayout } from "./layout";
 import { iconButton, segmented } from "./ui";
 
 const STEP = 24;
@@ -19,6 +19,7 @@ export function divider(layout: ShellLayout): TemplateResult {
     const total = tree.offsetHeight + el.offsetHeight + info.offsetHeight;
     return [MIN_TREE(), Math.max(MIN_TREE(), total - el.offsetHeight - MIN_INFO())];
   };
+  const height = (el: HTMLElement) => el.closest<HTMLElement>(".shell")!.querySelector<HTMLElement>(".panel.tree")!.offsetHeight;
   const move = (el: HTMLElement, px: number) => {
     const [low, high] = limits(el);
     layout.setDivider(Math.min(high, Math.max(low, px)));
@@ -29,13 +30,13 @@ export function divider(layout: ShellLayout): TemplateResult {
     aria-orientation="horizontal"
     aria-label="Resize the tree and the details"
     aria-valuemin=${MIN_TREE()}
-    aria-valuenow=${layout.state.dividerPx}
+    aria-valuenow=${layout.state.dividerPx ?? nothing}
     tabindex="0"
     @pointerdown=${(e: PointerEvent) => {
       const el = e.currentTarget as HTMLElement;
       el.setPointerCapture(e.pointerId);
       const y0 = e.clientY;
-      const px0 = layout.state.dividerPx;
+      const px0 = height(el);
       const drag = (m: PointerEvent) => move(el, px0 + m.clientY - y0);
       const stop = () => {
         el.removeEventListener("pointermove", drag);
@@ -46,12 +47,12 @@ export function divider(layout: ShellLayout): TemplateResult {
     }}
     @keydown=${(e: KeyboardEvent) => {
       const el = e.currentTarget as HTMLElement;
-      if (e.key === "ArrowUp") move(el, layout.state.dividerPx - STEP);
-      else if (e.key === "ArrowDown") move(el, layout.state.dividerPx + STEP);
+      if (e.key === "ArrowUp") move(el, height(el) - STEP);
+      else if (e.key === "ArrowDown") move(el, height(el) + STEP);
       else return;
       e.preventDefault();
     }}
-    @dblclick=${() => layout.setDivider(DEFAULT_DIVIDER)}
+    @dblclick=${() => layout.setDivider(null)}
   ></div>`;
 }
 

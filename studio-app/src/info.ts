@@ -39,9 +39,9 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData): Info {
   const problems = node.path === "" ? scene.problems : scene.problems.filter((p) => p.startsWith(node.path + "/"));
   const body = html`
     <h2>${node.path === "" ? scene.name : node.name}</h2>
-    <p class="class">${badge("Assembly", "accent")} ${node.class}${node.path ? html` · ${node.component}` : nothing}</p>
+    <p class="class">${badge("Assembly", "accent")}${parentCaption(scene, node)}</p>
     <p>${node.path === "" ? scene.description : node.description}</p>
-    <table class="props">${row("path", node.path || "(root)")}${row("parts", parts.length)}</table>
+    <table class="props">${row("class", node.class)}${row("path", node.path || "(root)")}${row("parts", parts.length)}</table>
     ${problems.length
       ? message("danger", html`<strong>Problems</strong>`, html`<ul>${problems.map((p) => html`<li>${p}</li>`)}</ul>`)
       : message("success", "Checks pass.")}
@@ -83,9 +83,10 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
   const size = part ? part.bbox[1].map((high, i) => high - part.bbox[0][i]) : null;
   const body = html`
     <h2>${node.name}</h2>
-    <p class="class">${badge(kindLabel(info?.kind), info?.kind === "printed" ? "printed" : "neutral")} ${info?.class ?? node.class}${node.name !== node.component ? html` · ${node.component}` : nothing}</p>
+    <p class="class">${badge(kindLabel(info?.kind), info?.kind === "printed" ? "printed" : "neutral")}${parentCaption(scene, node)}</p>
     <p>${info?.description}</p>
     <table class="props">
+      ${row("class", info?.class ?? node.class)}
       ${row("path", node.path || undefined)}
       ${quantity > 1 ? row("quantity", `${quantity} ×`) : nothing}
       ${part
@@ -146,6 +147,14 @@ function renderConnections(node: NodeData, connections: ConnectionData[]): Templ
       })}
     </table>
   `;
+}
+
+/** "in slide": the assembly the node sits in (the kind is the badge before it, never repeated here). */
+function parentCaption(scene: SceneData, node: NodeData): TemplateResult | typeof nothing {
+  if (node.path === "") return nothing;
+  const segments = node.path.split("/");
+  const parent = segments.length > 1 ? segments[segments.length - 2] : scene.name;
+  return html` <span class="caption muted">in ${parent}</span>`;
 }
 
 function kindLabel(kind: string | undefined): string {

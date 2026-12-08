@@ -198,7 +198,7 @@
     --col-w: var(--inspector-w);
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--col-w);
-    grid-template-rows: auto var(--tree-h, 240px) var(--inset) minmax(0, 1fr);
+    grid-template-rows: auto var(--tree-h, var(--panel-min-tree)) var(--inset) minmax(0, 1fr);
     box-sizing: border-box;
     padding: var(--inset);
   }
@@ -222,9 +222,13 @@
     display: none;
   }
   /* the parameters sit above the dock here, not beside it */
+  .shell > .panel.params,
+  .shell > .params-chip {
+    bottom: calc(var(--inset) + var(--dock-h, var(--icon-btn)) + var(--space-2));
+    left: var(--free-left);
+  }
   .shell > .panel.params {
-    bottom: calc(var(--inset) + var(--icon-btn) + 3 * var(--space-2));
-    width: min(var(--tree-w), calc(100% - var(--col-w) - 3 * var(--inset)));
+    width: var(--params-w, var(--tree-w));
   }
   .divider-h {
     display: flex;
@@ -564,7 +568,16 @@ wa-tooltip {
 }
 
 /* the parameters panel */
+.panel.params .params-collapse {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+.panel.params:not(.collapsed) .panel-body {
+  padding-right: var(--control-h);
+}
 .panel.params .panel-body {
+  max-height: calc(3 * (var(--control-h) + var(--space-3))); /* three rows, then it scrolls */
   display: flex;
   flex-direction: column;
   gap: var(--space-2);

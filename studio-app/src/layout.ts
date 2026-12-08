@@ -11,12 +11,14 @@ export interface LayoutState {
   treeCollapsed: boolean;
   infoCollapsed: boolean;
   columnHidden: boolean;
-  dividerPx: number; // the tree's height in the narrow column
+  dividerPx: number | null; // the tree's height in the narrow column (null: as tall as its content, up to 40%)
+  paramsCollapsed: boolean;
 }
 
-export const DEFAULT_DIVIDER = 240;
+const TREE_SHARE = 0.4; // the tree's most, of the column, while the divider is not dragged
+const PARAMS_FULL = 360; // below this free width the parameters panel takes all of it
 const HYSTERESIS = 24; // px of room the labelled dock needs before it comes back from icons
-const DEFAULTS: LayoutState = { treeCollapsed: false, infoCollapsed: false, columnHidden: false, dividerPx: DEFAULT_DIVIDER };
+const DEFAULTS: LayoutState = { treeCollapsed: false, infoCollapsed: false, columnHidden: false, dividerPx: null, paramsCollapsed: false };
 
 // the breakpoints of the shell (DESIGN.md, Layout)
 export const COLUMN = "(max-width: 1279px)"; // one column on the right
@@ -90,8 +92,12 @@ export class ShellLayout {
       this.changed();
     } else this.set({ columnHidden: !this.state.columnHidden });
   }
-  setDivider(px: number): void {
-    this.set({ dividerPx: Math.round(px) });
+  /** Drag the divider (px: the tree's height) or give it back to the automatic height (null). */
+  setDivider(px: number | null): void {
+    this.set({ dividerPx: px === null ? null : Math.round(px) });
+  }
+  toggleParams(): void {
+    this.set({ paramsCollapsed: !this.state.paramsCollapsed });
   }
 
   /** Measure the floating panels: the free area's insets for the camera and the dock, and the
@@ -122,12 +128,32 @@ export class ShellLayout {
     const dockLeft = params && !this.narrow ? Math.max(left, Math.round(params.getBoundingClientRect().right - box.left + inset)) : left;
     shell?.style.setProperty("--dock-left", `${dockLeft}px`);
     shell?.style.setProperty("--dock-right", `${right}px`);
-    shell?.style.setProperty("--tree-h", `${this.state.dividerPx}px`);
+    shell?.style.setProperty("--tree-h", `${this.treeHeight(host)}px`);
+    // the parameters panel: above the dock in the column layouts, the full free width when that is under 360px
+    const free = box.width - left - right;
+    shell?.style.setProperty("--params-w", free < PARAMS_FULL ? `${free}px` : "var(--tree-w)");
+    const dock = host.querySelector<HTMLElement>(".dock");
+    shell?.style.setProperty("--dock-h", `${dock ? dock.offsetHeight : 0}px`);
     this.fitDock(host, box.width - dockLeft - right);
     if (left !== this.insets[0] || right !== this.insets[1]) {
       this.insets = [left, right];
       this.frame(this.overlay ? 0 : left - inset, this.overlay ? 0 : right - inset);
     }
+  }
+
+  /** The tree's height in the narrow column: dragged, else its content's, up to 40% of the column
+   * and leaving the details their minimum. */
+  private treeHeight(host: HTMLElement): number {
+    const px = (name: string) => parseFloat(getComputedStyle(host).getPropertyValue(name)) || 0;
+    const column = host.querySelector<HTMLElement>(".shell")?.clientHeight ?? 0;
+    const room = column - 2 * px("--inset") - px("--inset") - px("--panel-min-details"); // the divider's strip too
+    const low = px("--panel-min-tree");
+    if (this.state.dividerPx !== null) return Math.max(low, Math.min(this.state.dividerPx, room));
+    const tree = host.querySelector<HTMLElement>(".shell .panel.tree");
+    const body = tree?.querySelector<HTMLElement>(".panel-body");
+    const head = tree?.querySelector<HTMLElement>(".panel-head");
+    const content = body && head ? head.offsetHeight + body.scrollHeight + 2 : low;
+    return Math.max(low, Math.min(content, TREE_SHARE * column, room));
   }
 
   /** The dock shows its labels while the labelled dock fits in the free area, else icons only

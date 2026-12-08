@@ -180,6 +180,7 @@ class CadderStudio extends LitElement {
     if (path === undefined) return;
     if (open) this.tree.expanded.add(path);
     else this.tree.expanded.delete(path);
+    requestAnimationFrame(() => this.layout.measure()); // the tree's height follows its content
   }
 
   render(): TemplateResult {
@@ -371,8 +372,14 @@ class CadderStudio extends LitElement {
   private renderParameters(): TemplateResult | typeof nothing {
     const scene = this.store.scene;
     if (!scene || !scene.parameters.length || this.store.view.type !== "assembly") return nothing;
+    const folded = this.layout.state.paramsCollapsed;
     return html`
-      <section class="panel params" aria-label="Parameters">
+      <section class="panel params ${folded ? "collapsed" : ""}" aria-label="Parameters">
+        <div class="panel-head" ?hidden=${!folded}>
+          <span class="panel-title chip-title">Parameters</span>
+          ${folded ? collapseButton("Parameters", true, () => this.layout.toggleParams(), "left") : nothing}
+        </div>
+        ${folded ? nothing : html`<span class="params-collapse">${collapseButton("Parameters", false, () => this.layout.toggleParams(), "left")}</span>`}
         <div class="panel-body">
           ${scene.parameters.map((p) => {
             const value = this.store.values[p.name] ?? p.value ?? p.default;

@@ -53,8 +53,8 @@ let palette = readPalette();
 
 /** How much of the selection color is mixed into a selected part's own color (DESIGN.md). */
 const SELECTION_TINT = 0.15;
-/** The selection outline's width on screen, in pixels. */
-const OUTLINE_PX = 2;
+/** The selection outline's width on screen, in CSS pixels (DESIGN.md: 3px). */
+const OUTLINE_PX = 3;
 
 /** The selected parts' look: the part's color with a light tint of the selection color. */
 function tintedMaterial(material: THREE.MeshStandardMaterial, tint: { value: THREE.Color }): void {

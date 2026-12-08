@@ -453,6 +453,17 @@ body.report cadder-changes {
 }
 
 /* TreeRow: the selected row is accent-soft with on-accent-soft text; the printed dot is --printed */
+/* the focus ring is drawn inside the row so the scroll container does not clip it */
+.tree wa-tree-item {
+  --wa-focus-ring-offset: -2px;
+}
+.tree wa-tree-item:focus-visible {
+  outline: none;
+}
+.tree wa-tree-item:focus-visible::part(item) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .tree wa-tree-item::part(item) {
   border-radius: var(--radius-sm);
 }
