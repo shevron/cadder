@@ -220,6 +220,11 @@
   .panel .collapse {
     display: none;
   }
+  /* the parameters sit above the dock here, not beside it */
+  .shell > .panel.params {
+    bottom: calc(var(--inset) + var(--icon-btn) + 3 * var(--space-2));
+    width: min(var(--tree-w), calc(100% - var(--col-w) - 3 * var(--inset)));
+  }
   .divider-h {
     display: flex;
     grid-column: 2;
@@ -289,6 +294,9 @@
   /* not designed yet: the column is an overlay over the view, closed until its button is pressed */
   .shell {
     --col-w: min(var(--inspector-w), calc(100% - 2 * var(--inset)));
+  }
+  .shell > .panel.params {
+    width: min(var(--tree-w), calc(100% - 2 * var(--inset)));
   }
 }
 
