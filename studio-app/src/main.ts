@@ -185,7 +185,7 @@ class CadderStudio extends LitElement {
     const store = this.store;
     return html`
       <header class="topbar">
-        <span class="brand"><img src=${markUrl} alt="" width="22" height="22" />cadder studio</span>
+        <span class="brand"><img src=${markUrl} alt="" style="width: var(--brand-mark); height: var(--brand-mark)" />cadder studio</span>
         <span class="project">${store.project?.name ?? ""}</span>
         <nav aria-label="Views">
           ${segmented(

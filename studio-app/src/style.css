@@ -415,7 +415,7 @@ body.report cadder-changes {
 
 /* --- additions for the primitives -------------------------------------------------------------- */
 .ui-slider.section {
-  width: 160px;
+  width: var(--slider-w-pill);
 }
 .ui-slider.opacity {
   width: 110px;

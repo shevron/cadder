@@ -19,6 +19,7 @@
   --on-dock: #e6e9ef;
   --dock-pressed: #ffffff;
   --on-dock-pressed: #18202d;
+  --dock-focus: var(--on-dock);
   --success: #1b8a4b;
   --success-soft: #e4f4ea;
   --on-success-soft: #14532d;
@@ -52,6 +53,8 @@
   --model-selection: #2266ff;
   --model-selection-edge: #1a4fd6;
   --diff-solid: #a8acb2;
+  --model-diff-added: #1ea8b5;
+  --model-diff-modified: #e29a1d;
   --scene-light-sky: #ffffff;
   --scene-light-ground: #8c929c;
   --scene-light-key: #ffffff;
@@ -82,6 +85,7 @@
   --on-dock: #eef1f6;
   --dock-pressed: #f1f4f9;
   --on-dock-pressed: #18202d;
+  --dock-focus: var(--on-dock);
   --success: #3cc47c;
   --success-soft: #12301f;
   --on-success-soft: #9be6bb;
@@ -115,6 +119,8 @@
   --model-selection: #2266ff;
   --model-selection-edge: #6aa0ff;
   --diff-solid: #a8acb2;
+  --model-diff-added: #1ea8b5;
+  --model-diff-modified: #e29a1d;
   --scene-light-sky: #ffffff;
   --scene-light-ground: #8c929c;
   --scene-light-key: #ffffff;
@@ -146,6 +152,7 @@
     --on-dock: #eef1f6;
     --dock-pressed: #f1f4f9;
     --on-dock-pressed: #18202d;
+    --dock-focus: var(--on-dock);
     --success: #3cc47c;
     --success-soft: #12301f;
     --on-success-soft: #9be6bb;
@@ -179,6 +186,8 @@
     --model-selection: #2266ff;
     --model-selection-edge: #6aa0ff;
     --diff-solid: #a8acb2;
+    --model-diff-added: #1ea8b5;
+    --model-diff-modified: #e29a1d;
     --scene-light-sky: #ffffff;
     --scene-light-ground: #8c929c;
     --scene-light-key: #ffffff;
@@ -221,6 +230,19 @@
   --icon-sm: 16px;
   --icon-md: 20px;
   --field-w-num: 96px;
+  --grip-w: 36px;
+  --grip-h: 4px;
+  --dot-sm: 8px;
+  --swatch: 10px;
+  --brand-mark: 22px;
+  --slider-w-dock: 96px;
+  --slider-w-pill: 160px;
+  --panel-min-tree: 96px;
+  --panel-min-details: 160px;
+  --motion-fast: 150ms;
+  --bp-wide: 1280px;
+  --bp-compact: 800px;
+  --bp-phone: 700px;
   --z-labels: 5;
   --z-panel: 10;
   --z-topbar: 20;

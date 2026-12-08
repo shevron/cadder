@@ -5,9 +5,10 @@ import { html, nothing, type TemplateResult } from "lit";
 import { DEFAULT_DIVIDER, type ShellLayout } from "./layout";
 import { iconButton } from "./ui";
 
-const MIN_TREE = 96;
-const MIN_INFO = 160;
 const STEP = 24;
+const px = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+const MIN_TREE = () => px("--panel-min-tree");
+const MIN_INFO = () => px("--panel-min-details");
 
 /** The divider between the tree and the details in the narrow column. */
 export function divider(layout: ShellLayout): TemplateResult {
@@ -16,7 +17,7 @@ export function divider(layout: ShellLayout): TemplateResult {
     const info = shell.querySelector<HTMLElement>(".panel.info")!;
     const tree = shell.querySelector<HTMLElement>(".panel.tree")!;
     const total = tree.offsetHeight + el.offsetHeight + info.offsetHeight;
-    return [MIN_TREE, Math.max(MIN_TREE, total - el.offsetHeight - MIN_INFO)];
+    return [MIN_TREE(), Math.max(MIN_TREE(), total - el.offsetHeight - MIN_INFO())];
   };
   const move = (el: HTMLElement, px: number) => {
     const [low, high] = limits(el);
@@ -27,7 +28,7 @@ export function divider(layout: ShellLayout): TemplateResult {
     role="separator"
     aria-orientation="horizontal"
     aria-label="Resize the tree and the details"
-    aria-valuemin=${MIN_TREE}
+    aria-valuemin=${MIN_TREE()}
     aria-valuenow=${layout.state.dividerPx}
     tabindex="0"
     @pointerdown=${(e: PointerEvent) => {

@@ -44,7 +44,7 @@ Rules:
 - Text on a `-soft` fill uses its `on-*-soft` partner. Text on `accent` uses `on-accent`.
 - Added, removed and modified always carry a sign (+, −, ~). Removed is also drawn as a dashed outline with no fill, and Before as a dashed gray outline.
 - Joint colors are always paired with a label (Fixed, Revolute, Slider).
-- Selection in 3D: a 2px silhouette outline in `model-selection-edge` (themed, 5.6:1 on the light viewport and 7.0:1 on the dark) plus a 15% tint of `model-selection` mixed into the part color. Never an emissive fill, which washes parts out. A 1px edge line is too faint; use a screen-space outline (post-processing outline pass) or, if the single-file report cannot afford the chunk, an inverted-hull shell. Where the outline sits against another part of a similar tone (orange on orange) the tint carries the selection; Isolate and Ghost are the tools for hard cases.
+- Selection in 3D: a 3px (CSS px, times devicePixelRatio) silhouette outline in `model-selection-edge` (themed, 5.6:1 on the light viewport and 7.0:1 on the dark) plus a 15% tint of `model-selection` mixed into the part color. Never an emissive fill, which washes parts out. A 1px edge line is too faint; use a screen-space outline (post-processing outline pass) or, if the single-file report cannot afford the chunk, an inverted-hull shell. Where the outline sits against another part of a similar tone (orange on orange) the tint carries the selection; Isolate and Ghost are the tools for hard cases.
 - Diff view modes:
   - Changes: added `diff-added`, modified `diff-modified`, removed as a dashed `diff-removed` outline with no fill, unchanged parts ghosted in `diff-context` at about 25% opacity, and the Before state as a dashed `diff-before` outline.
   - Overlay: two translucent solids: the before state in `diff-removed` and the after state in `diff-added`, at about 45% opacity with depth write off and full-color edge lines, so each state stays identifiable where they overlap. Unchanged parts are `diff-context`, ghosted. It is not a material-level diff like Changes.
@@ -85,13 +85,27 @@ The shell is the same at every size; the parts rearrange.
 | 1280px and up | Top bar. Viewport fills the window. Tree panel floats left (`tree-w`), inspector floats right (`inspector-w`). Dock bottom center with text labels. Parameter slider bottom left. |
 | About 900 to 1279px | One right column (`inspector-w`): tree on top, inspector below, a draggable divider between them. The column can be hidden. The viewport content centers in the remaining space. Dock keeps text labels. |
 | 800px and below | Same column at `column-w-compact`. The dock switches to icons with tooltips. |
-| Below about 700px (not yet designed) | Tree becomes a drawer behind a button; inspector becomes a bottom sheet. |
+| 700px and below | The column is an overlay, closed by default, opened by a floating button. The dock keeps four tools and a More menu. A bottom-sheet design is future work. |
 
 The top bar holds: logo mark, product name, project name, the Browse / Changes segmented control, the sync status, and a cog that opens Settings in a popover. There is no search in the top bar; the filter lives in the tree panel and filters only the tree.
 
-Until the shell rework lands the app keeps its current structure (tabs, split panels, a toolbar above the viewport). Components still follow this spec inside it: toolbar buttons are `control-h-sm`, the viewport hint may wrap to its own row, and Settings stays a third segment. A narrow column never clips: buttons wrap, tables and facts stack (see Button, Table, InspectorFacts).
+The shell is built (Browse, Changes, Settings popover). Rules it follows:
+- Breakpoints are the `bp-*` size tokens: 1280px, 800px, 700px. A CSS media query must repeat the literal.
+- The dock shows labels when it fits in the free area and icons otherwise; it is decided by measuring, not by a breakpoint (see ViewportDock).
+- Framing: the camera frames the model in the free area between the panels or beside the column, not under them.
+- Tab order: top bar, tree, column divider, details, then the dock (a single tab stop; arrow keys move inside it).
+- A narrow column never clips: buttons wrap, tables and facts stack (see Button, Table, InspectorFacts).
+- The viewport hint is not permanent. An empty-state chip at the top center says "Click a part to select it; click again for its parent" while nothing is selected; alt-click and empty-space selection live in the Isolate tooltip.
 
-The same panel structure serves Changes: the left or top block holds the revision pickers and the list of changes, the lower or right block holds the selected change, and the dock carries the diff view modes.
+The same panel structure serves Changes: the left or top block holds the revision pickers (folded to a summary once compared) and the list of changes, the lower or right block holds the selected change. The diff view modes are a floating ViewModeBar at the top center with the legend below it; the dock carries only tools.
+
+## Web Awesome 3.15 notes
+
+- Primary `wa-button` is `variant="brand"` with `appearance="accent"`; `filled` is the soft fill.
+- `wa-tooltip` needs `--wa-z-index-tooltip` set to `--z-popover`.
+- The `wa-input` label part is `form-control-label` (the older `label` part is deprecated).
+- `wa-popover` does not return focus on close; do it in code.
+- `wa-callout` is not used (see Message).
 
 ## Interaction states
 
@@ -100,7 +114,7 @@ The same panel structure serves Changes: the left or top block holds the revisio
 | Hover | `surface-hover` fill (on the dock: lighten with a 10% `on-dock` overlay) |
 | Pressed / on (toggle) | In a panel: `accent-soft` fill with `on-accent-soft` text. In the dock: `dock-pressed` fill with `on-dock-pressed`. Always `aria-pressed`. |
 | Selected (tree row, list item) | `accent-soft` fill, `on-accent-soft` text, weight 600 |
-| Focus | 2px `focus` ring, 2px offset |
+| Focus | 2px `focus` ring, 2px offset; on the dock `dock-focus`; inside a scrolling list (tree rows) drawn inset |
 | Disabled | 45% opacity, no hover, `aria-disabled` or `disabled` |
 | Loading | Inline spinner in the button, label kept, width fixed |
 
@@ -126,7 +140,8 @@ Live previews are under `components/`. Each README says what the consumer has to
 | Forms | TextField, Select, Checkbox |
 | Status | StatusBadge, Message, FemResult |
 | Data | Table |
-| Viewport | ViewportDock, FloatingPanel, TreeRow, InspectorFacts |
+| Viewport | ViewportDock, ViewModeBar, ParameterPanel, FloatingPanel, TreeRow, InspectorFacts |
+| Shell | SyncStatus, SettingsPopover |
 
 Rules that apply across them: a field label is always visible (the tree filter is the one exception); units are a suffix inside the field or in a table header, never in the label; one sentence with an icon is a Message, never a bare red text; a native element is used where it is the better control (Select), and Web Awesome elsewhere (`wa-button`, `wa-input`, `wa-checkbox`, `wa-slider`, `wa-dialog`).
 

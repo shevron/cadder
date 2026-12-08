@@ -149,7 +149,7 @@
 .panel.collapsed {
   bottom: auto;
   width: auto;
-  animation: chip-in 150ms;
+  animation: chip-in var(--motion-fast);
 }
 .panel.collapsed .panel-head {
   border-bottom: none;
@@ -192,6 +192,7 @@
 .column-open {
   display: none;
 }
+/* --bp-wide: 1280px (a media query cannot read a custom property) */
 @media (max-width: 1279px) {
   .shell {
     --col-w: var(--inspector-w);
@@ -211,11 +212,11 @@
   }
   .shell > .panel.tree {
     grid-row: 2;
-    min-height: 96px;
+    min-height: var(--panel-min-tree);
   }
   .shell > .panel.info {
     grid-row: 4;
-    min-height: 160px;
+    min-height: var(--panel-min-details);
   }
   .panel .collapse {
     display: none;
@@ -237,8 +238,8 @@
   }
   .divider-h::after {
     content: "";
-    width: 36px;
-    height: 4px;
+    width: var(--grip-w);
+    height: var(--grip-h);
     border-radius: var(--radius-pill);
     background: var(--line-control);
   }
@@ -274,7 +275,7 @@
   .shell > .panel.info,
   .shell > .divider-h,
   .shell > .column-bar {
-    transition: transform 150ms, opacity 150ms, visibility 150ms;
+    transition: transform var(--motion-fast), opacity var(--motion-fast), visibility var(--motion-fast);
   }
   .shell.column-hidden > .panel.tree,
   .shell.column-hidden > .panel.info,
@@ -285,11 +286,13 @@
     visibility: hidden;
   }
 }
+/* --bp-compact: 800px */
 @media (max-width: 800px) {
   .shell {
     --col-w: var(--column-w-compact);
   }
 }
+/* --bp-phone: 700px */
 @media (max-width: 700px) {
   /* not designed yet: the column is an overlay over the view, closed until its button is pressed */
   .shell {
@@ -352,8 +355,8 @@
 }
 .legend i {
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: var(--swatch);
+  height: var(--swatch);
   border-radius: var(--radius-xs);
 }
 
@@ -495,7 +498,7 @@
   white-space: nowrap;
 }
 .dock .range wa-slider {
-  width: 96px;
+  width: var(--slider-w-dock);
 }
 .section-pill {
   display: flex;
@@ -509,7 +512,7 @@
   font-size: var(--text-caption);
 }
 .section-pill wa-slider {
-  width: 160px;
+  width: var(--slider-w-pill);
 }
 wa-tooltip {
   --wa-z-index-tooltip: var(--z-popover);
@@ -562,8 +565,8 @@ wa-tooltip {
   color: var(--ink-muted);
 }
 .sync .dot {
-  width: 8px;
-  height: 8px;
+  width: var(--dot-sm);
+  height: var(--dot-sm);
   border-radius: var(--radius-pill);
   background: var(--success);
 }

@@ -68,7 +68,27 @@ A segmented control switches between two to four peer views or options, such as 
 - Active segment: `surface` fill, `ink` text at weight 600, `shadow-segment`. Inactive: transparent, `ink-muted` text.
 - In the top bar mark the active one with `aria-current="page"`. In a settings group use `role="radiogroup"` with `role="radio"` and `aria-checked`.
 
+**Radiogroup variant** (Appearance in Settings, the view modes in Changes): `role="radiogroup"` on the track with an `aria-label`, `role="radio"` and `aria-checked` on each segment, styled like the active segment above. One tab stop (roving `tabindex`); Left and Right move and select; Home and End jump. The top-bar view switch is the other variant: real buttons with `aria-current="page"`.
+
 **The consumer provides** the options and the selection state.
+
+---
+
+# ViewModeBar
+
+The view modes of the Changes view (Changes, Overlay, Swipe, Before, After) as one floating segmented control at the top center of the viewport. It replaces the modes inside the dock, which made the dock too wide.
+
+**Use**
+- Always text labels; five short words fit even beside the 280px column. No icons needed.
+- It sits at the top center of the free area, `inset` below the top bar's panel start line, with the legend chips in a row directly below it.
+- The mode names are a single choice, so it is the radiogroup variant of SegmentedControl: `role="radiogroup"`, `aria-label="View mode"`, roving tabindex, arrow keys move and select.
+
+**Specs**
+- A floating bar: `surface` fill, 1px `line` border, `radius-lg`, `shadow-card`, `z-panel`. Inside, a SegmentedControl track (`surface-sunken`) with its normal segments. Padding `space-1` around the track.
+- Legend chips below it: `surface` fill, 1px `line`, `radius-pill`, `caption`, a `swatch` square in the diff token, `space-2` gap, wrapping to a second row if needed, `z-labels`. The legend text is always present; the swatch color is never the only signal.
+- At `bp-phone` and below the legend sits under the bar and wraps; the bar never wraps.
+
+**The consumer provides** the modes, the selected mode and the legend entries for that mode.
 
 ---
 
@@ -223,20 +243,49 @@ Tables show lists of records with the same fields: the bill of materials, handle
 
 # ViewportDock
 
-The dock is the horizontal tool strip floating at the bottom center of the viewport; it holds the view tools (Fit, Isolate, Ghost, Section X/Y/Z, Handles, Connections, Edges) and, in Changes, the diff view modes.
+The dock is the horizontal tool strip floating at the bottom center of the viewport. It holds tools only: the diff view modes are not in it (see ViewModeBar).
+
+**Contents**
+- Browse: Fit | Section X, Y, Z | Handles, Connections, Edges, Ghost, Isolate.
+- Changes: Fit, Zoom to change | Look from | opacity slider | Hardware | Section X, Y, Z.
+- Groups never reorder; a thin divider separates them. Order inside a group is fixed.
 
 **Use**
-- One dock per viewport, centered under the model (centered in the space not covered by the side column on narrow screens). It stays horizontal at every width.
-- Order and groups never change: view tools, then section planes, then overlays. A small gap separates groups.
-- When the labels no longer fit (about 800px and below), switch to the icon-only variant. Icon buttons need an `aria-label` and a tooltip with the name. Section buttons show the plane icon plus the axis letter.
-- The parameter slider is a separate pill above the dock (or bottom left on wide screens), not part of it.
+- One dock per viewport, centered in the free area (the window minus the floating panels or the column). It stays horizontal at every width.
+- **Labels or icons is decided by measurement, not by a fixed breakpoint.** Show icon plus label when the labelled dock fits in the free area with `inset` on both sides; otherwise icon-only. Measure with a `ResizeObserver` and add a little hysteresis so it does not flicker. Do not collapse part of the dock; it is all labelled or all icons.
+- Icon-only buttons need an `aria-label` and a `wa-tooltip` with the name. A section button shows the plane icon plus the axis letter in both variants.
+- At `bp-phone` (700px) and below the dock shows Fit, Handles, Connections, Isolate and a More button (`more.svg`) that opens a menu with Section X, Y, Z, Edges, Ghost, and in Changes Zoom to change, Look from and Hardware. Menu items keep their pressed state.
+- The dock is one tab stop: arrow keys move between its buttons (roving `tabindex`), Home and End jump, Enter and Space activate.
+
+**Section pill.** While a section plane is on, a small pill floats directly above the dock: the axis label, a slider (`slider-w-pill`), and a ghost Flip button (`flip.svg`). It closes when the plane is turned off.
+
+**Look from.** In the dock it is a select with the dock look: transparent fill, `on-dock` text, 1px border in `on-dock` at 35% opacity, `look-from.svg` before the label, `chevron-down.svg` after. In the icon-only variant it is a `icon-btn` square showing only `look-from.svg`, with the native select laid over it at zero opacity, so the platform picker still opens.
 
 **Specs**
-- Container: `dock` fill, `radius-lg`, `space-1` padding, `shadow-dock`; in dark theme add a 1px `line` border.
-- Buttons: `radius-md`, text `body` at weight 500 in `on-dock`; icon buttons `icon-btn` square. Pressed: `dock-pressed` fill, `on-dock-pressed` content, `aria-pressed="true"`.
-- `role="toolbar"` with an `aria-label`. Arrow keys move between buttons.
+- Container: `dock` fill, `radius-lg`, `space-1` padding, `shadow-dock`; in dark theme add a 1px `line` border. Group gap `space-half`.
+- Buttons: `radius-md`, `control-h` high, text `body` at weight 500 in `on-dock`, icon `icon-md`; icon-only buttons `icon-btn` square. Hover: 10% `on-dock` overlay. Pressed: `dock-pressed` fill, `on-dock-pressed` content, `aria-pressed="true"`.
+- Focus ring: 2px `dock-focus` with a 2px offset (the normal `focus` color is only 2.4:1 on the light-theme dock).
+- `role="toolbar"`, `aria-label="Viewport tools"`.
 
 **The consumer provides** the tool list, pressed state and handlers.
+
+---
+
+# ParameterPanel
+
+The small floating card with the sliders of a parametric model ("Position 20 mm").
+
+**Use**
+- Bottom left of the viewport, `inset` from the edges. On wide screens it sits at the same height as the dock, left of it. In the narrow layouts it sits directly above the dock, left aligned to the free area, and is never placed over the dock.
+- One row per parameter: name left, value right (tabular figures, with unit), the slider below. At most three rows before the card scrolls.
+- If the free area is narrower than 360px the card takes the full free width.
+- It may cover part of the model; it is a panel, and it can be hidden with its own collapse button when it is in the way (the state persists).
+
+**Specs**
+- A FloatingPanel without a header: `surface` fill, 1px `line`, `radius-lg`, `shadow-card`, padding `space-3`, width `tree-w`. Name `caption` in `ink-muted`, value `body` weight 500. The slider is `wa-slider` with the accent fill.
+- Each slider has an accessible name (the parameter name) and announces its value with unit.
+
+**The consumer provides** the parameters, their ranges and units.
 
 ---
 
@@ -249,6 +298,9 @@ A floating panel is the card that holds the tree, the inspector or the Compare f
 - Every panel has a header with a title and a collapse button. A collapsed panel leaves a small tab at the edge to reopen it.
 - Below about 1280px the tree and inspector share one column of the same card style, split vertically by a draggable divider (a 14px strip with a 36 by 4px grip). The column as a whole collapses.
 - The filter input belongs to the tree panel and filters only the tree.
+- **Shared column heights.** The tree is as tall as its content, up to 40% of the column; the details take the rest and never less than `panel-min-details`. A dragged divider overrides this and is remembered. Keyboard: the divider is `role="separator"`, arrow keys move it in 24px steps, double-click resets; minimums `panel-min-tree` and `panel-min-details`.
+- **Changes list panel.** Before a comparison the panel shows the two pickers and Compare. Once a comparison exists, the pickers fold into one summary row ("HEAD 7c39967 to working tree") with a ghost Edit button, so the list of changes gets the height. Editing unfolds them again.
+- **Phone width.** At `bp-phone` and below the column is an overlay over the viewport, closed by default, `min(92vw, 360px)` wide, opened by a floating button on the right edge. A bottom-sheet design is future work.
 
 **Specs**
 - `surface` fill, 1px `line` border, `radius-lg`, `shadow-card`, `z-panel`. Header padding 10 by 12px; body scrolls, header and action bar do not.
@@ -270,6 +322,7 @@ A tree row is one assembly or part in the project tree, with an expand chevron f
 
 **Specs**
 - Height about 28px (5px vertical padding plus `body` line), radius `radius-sm`, gap 6px.
+- Focus ring is drawn inside the row (`outline-offset: -2px`) so the scroll container does not clip it.
 - Hover: `surface-hover`. Selected: `accent-soft` fill, `on-accent-soft` text, weight 600, `aria-selected="true"`.
 
 **The consumer provides** the node data, the expanded set and the selection.
@@ -281,7 +334,7 @@ A tree row is one assembly or part in the project tree, with an expand chevron f
 The inspector body shows the selected node as a name, its key facts, then sections for checks and handles, and a pinned action bar.
 
 **Use**
-- Header: name (`title`) and a caption line with the kind and parent. Facts follow immediately: label above value, two columns, with human labels and units (see Content fundamentals).
+- Header: name (`title`), then the kind as a StatusBadge, and the parent as a `caption` ("in slide"). Do not repeat the kind in the caption: not "Printed part PrintedPart", not "Assembly Assembly · sled". Facts follow immediately: label above value, two columns, with human labels and units (see Content fundamentals).
 - Sections follow in a fixed order: facts, Strength check (verdict pill and a Run check button), Handles (chips), Connections. Rare or long content (the parts list, print plates) sits in its own section further down and scrolls.
 - The action bar is pinned at the bottom: at most two secondary buttons, or one primary and one secondary.
 - Selecting something else replaces the content in place; the panel never needs a tab switch.
@@ -293,3 +346,41 @@ The inspector body shows the selected node as a name, its key facts, then sectio
 - Narrow containers: below 240px of content width a fact stacks its label above its value (use a container query on the panel, not a viewport query). Values wrap (`overflow-wrap: anywhere`); they never clip. Tables in the inspector follow the Table spec and stack the same way.
 
 **The consumer provides** the node's data and a label map for field keys.
+
+---
+
+# SyncStatus
+
+The sync state of the studio against the project sources, at the right of the top bar next to the cog.
+
+**States**
+| State | Look | Words |
+| --- | --- | --- |
+| Up to date | `dot-sm` dot in `success` and `ink-muted` text | "Up to date" |
+| Sources changed | Warning pill (`warning-soft`, `on-warning-soft`) holding the dot in `warning`, the words, and a small secondary Reload button inside the same pill | "Sources changed" |
+| Reloading | A small spinner instead of the dot, `ink-muted` text | "Reloading..." |
+| Unknown | Dot in `ink-muted` (not green) | "Status unknown", with a tooltip saying the studio cannot tell whether sources changed |
+| Reload failed | Danger Message-style pill with `circle-alert.svg` and a Retry ghost button | "Could not reload" |
+
+**Use**
+- Never show green when the studio cannot tell: Unknown is neutral.
+- Reload is the only action; it is not a primary button. The whole group is `role="status"` so a change is announced once.
+- At `bp-phone` and below the words hide for Up to date and Unknown (the dot stays, with a tooltip and an `aria-label`); Sources changed always keeps its words.
+
+**The consumer provides** the state and the reload handler.
+
+---
+
+# SettingsPopover
+
+The popover that opens from the cog in the top bar. It replaces the Settings view.
+
+**Use**
+- Anchored below the cog, right aligned, 8px below the top bar (not touching it) and `inset` from the window edge; width 320px, or the window width minus two `inset` on a phone. `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`, `z-popover`. The cog shows `aria-expanded` and a pressed look while it is open.
+- Esc or a click outside closes it. Focus moves into it on open and returns to the cog on close. `wa-popover` does not return focus itself; do it in code.
+- Groups, in this order: Appearance (Light, Dark, System as a radiogroup SegmentedControl), Print bed, Largest print height, Gap between parts. Gap `space-5` between groups.
+- **A group with one field has no field label**: the group title names it ("Gap between parts", with the unit as the suffix inside the field). A group with two fields (Print bed) labels them "x" and "y". No "Height" under "Largest print height".
+- Each group title row ends with a ghost small reset button: `reset.svg` plus the label. The label is "Use the project's default" when the project defines a default; when it does not (Gap), "Reset to 5 mm", with the value shown. The button is disabled when the value already equals the default.
+- Changes apply and persist at once; there is no Done button. Validation (a TextField error Message) appears after blur. If the popover closes with an invalid value, the field reverts to the last valid value, so the stored value and the field text never disagree.
+
+**The consumer provides** the current values, the project defaults and the setters.
