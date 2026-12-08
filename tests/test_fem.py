@@ -751,6 +751,47 @@ def test_a_push_only_patch_is_its_contact_for_the_edge_exclusion():
     assert _patch_edges(spec, solved([held]), "a")["support base"] == whole
 
 
+def test_strength_is_not_judged_inside_or_next_to_a_held_cylinder():
+    """A pin seat holds a hole all round: the nodes in the material behind it are far from the
+    patch's outline (the hole's rims) but next to the held surface, so they aren't judged, and the
+    distance to it is measured to the cylinder's whole surface."""
+    from cadder.fem.runner import _excluded_nodes, _held_cylinders, _nearest_patch, _patch_edges
+    from cadder.fem.solve import Solved
+
+    plate = _plate_mesh()
+    inside, below, away = 98, 99, 100  # not on a face: inside the material
+    mesh = Mesh(
+        {**plate.nodes, inside: (5.0, 5.0, -1.75), below: (5.0, 5.0, -4.0), away: (5.0, 5.0, -6.0)},
+        [],
+        plate.faces,
+        5.0,
+    )
+    seat = Cylinder((5.0, 5.0, 0.0), (0, 0, 1), 2.25, 3.0)  # the disc of the plate around its middle node
+    pin = RigidBody("pin", (seat,), (5.0, 5.0, 0.0), "", held=(True, True, True))
+    spec = FemSpec((LoadCase("a", "", (), "test"),), (), rigid_bodies=(pin,))
+    solved = Solved(mesh, {}, {}, {}, 0, [], {"a": []}, [])
+    edges = _patch_edges(spec, solved, "a")
+    held = _held_cylinders(spec)
+
+    excluded = _excluded_nodes(spec, solved, "a", 1.0)
+    assert {inside, below} <= excluded  # inside the seat; 1 mm below its end (within 1.5 sizes)
+    assert away not in excluded  # 3 mm below its end
+    assert _nearest_patch(mesh, away, edges, held) == ("rigid body pin seat #1", pytest.approx(3.0))
+    assert _nearest_patch(mesh, inside, edges, held)[1] == 0.0
+
+    contact = Support("bearing", seat, "", pushes=(0, 0, -1))  # a push-only bearing is judged as before
+    bearing = FemSpec((LoadCase("a", "", (), "test"),), (contact,))
+    assert inside not in _excluded_nodes(bearing, solved, "a", 1.0)
+    fixed = FemSpec((LoadCase("a", "", (), "test"),), (dataclasses.replace(contact, pushes=None),))
+    assert inside in _excluded_nodes(fixed, solved, "a", 1.0)
+
+
+def test_cylinder_distance_is_to_its_nearest_surface():
+    ring = Cylinder((0.0, 0.0, 0.0), (0, 0, 1), 4.0, 1.0, inner_radius=2.0)
+    points = np.array([(3.0, 0, 0), (6.0, 0, 0), (1.0, 0, 0), (3.0, 0, 3.0), (7.0, 0, 5.0)])
+    assert ring.distance_points(points) == pytest.approx([0.0, 2.0, 1.0, 2.0, 5.0])
+
+
 def test_a_support_with_play_takes_faces_back_only_past_its_clearance():
     mesh = _plate_mesh()
     wall = Supports(frozenset({4}), (True, True, True), "wall")

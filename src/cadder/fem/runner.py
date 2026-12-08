@@ -61,7 +61,7 @@ from cadder.fem.solve import Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl
 from cadder.fem.viz import node_utilization, render, write_case_data
 from cadder.part import FemSpec, MaterialPart
-from cadder.regions import Region
+from cadder.regions import Cylinder, Region
 from cadder.types import Matrix, Vec3
 
 #: Facet count for the part's STL: coarse holes keep the mesher fast.
@@ -450,15 +450,49 @@ def _patch_edges(spec: FemSpec, solved: Solved, case: str) -> dict[str, set[int]
     return edges
 
 
+def _held_cylinders(spec: FemSpec) -> dict[str, Cylinder]:
+    """The cylinders that hold the part rigidly, by label: a rigid body's seats and the fixed
+    (neither push-only nor elastic) supports. A cylinder holds a hole or a pin all round, so the
+    stress next to the whole held surface is an artifact, not only at the patch's outline (the
+    hole's rims)."""
+    held = {
+        f"support {sup.name}": sup.region
+        for sup in spec.supports
+        if isinstance(sup.region, Cylinder) and sup.pushes is None and not sup.stiffness_n_mm3
+    }
+    for body in spec.rigid_bodies:
+        for index, seat in enumerate(body.seats, start=1):
+            if isinstance(seat, Cylinder):
+                held[f"rigid body {body.name} seat #{index}"] = seat
+    return held
+
+
+def _unjudged(spec: FemSpec, mesh: Mesh, edges: dict[str, set[int]], size: float) -> set[int]:
+    """Nodes within 1.5 element sizes ``size`` of a patch's outline (``edges``) or of a cylinder
+    that holds the part rigidly (inside it too): stress peaks there are artifacts."""
+    radius = 1.5 * size
+    found = near_nodes(mesh, set().union(*edges.values()), radius)
+    held = _held_cylinders(spec)
+    if held:
+        ids = np.fromiter(mesh.nodes, dtype=np.int64, count=len(mesh.nodes))
+        points = np.array(list(mesh.nodes.values()), dtype=np.float64).reshape(-1, 3)
+        for cylinder in held.values():
+            found.update(ids[cylinder.distance_points(points) <= radius].tolist())
+    return found
+
+
 def _excluded_nodes(spec: FemSpec, solved: Solved, case: str, size: float) -> set[int]:
     """Nodes near the edges of loaded, supported (push-only ones: of their contact) and bonded
-    patches, within 1.5 element sizes ``size``: stress peaks there are artifacts."""
-    edge: set[int] = set().union(*_patch_edges(spec, solved, case).values())
-    return near_nodes(solved.mesh, edge, 1.5 * size)
+    patches, and near cylinders that hold the part rigidly, within 1.5 element sizes ``size``:
+    stress peaks there are artifacts."""
+    return _unjudged(spec, solved.mesh, _patch_edges(spec, solved, case), size)
 
 
-def _nearest_patch(mesh: Mesh, node: int, edges: dict[str, set[int]]) -> tuple[str, float]:
-    """The loaded or supported patch whose outline is closest to ``node``, and the distance."""
+def _nearest_patch(
+    mesh: Mesh, node: int, edges: dict[str, set[int]], held: Mapping[str, Cylinder]
+) -> tuple[str, float]:
+    """The loaded or supported patch whose outline is closest to ``node``, and the distance; to a
+    cylinder in ``held`` (see :func:`_held_cylinders`), the distance to its whole surface."""
     target = mesh.nodes[node]
     best = ("none", math.inf)
     for label, nodes in edges.items():
@@ -469,6 +503,10 @@ def _nearest_patch(mesh: Mesh, node: int, edges: dict[str, set[int]]) -> tuple[s
             )
             if distance < best[1]:
                 best = (label, distance)
+    for label, cylinder in held.items():
+        distance = float(cylinder.distance_points(np.array([target], dtype=np.float64))[0])
+        if distance < best[1]:
+            best = (label, distance)
     return best
 
 
@@ -546,12 +584,11 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
     rows = []
     for case in spec.load_cases:
         edges = _patch_edges(spec, solved, case.name)
-        seeds: set[int] = set().union(*edges.values())
         safety_factor = case.safety_factor or spec.safety_factor
         run = solved.results[case.name]
         for index, piece in enumerate(subject.pieces):
             view = solved.views[index]
-            excluded = near_nodes(mesh, seeds, 1.5 * view.size)
+            excluded = _unjudged(spec, mesh, edges, view.size)
             allow = _strengths(piece.part, case.sustained)
             stresses = stress_result(view, _piece_stress(solved, index, case.name), piece.axis, allow, excluded)
             util = stresses.robust * safety_factor
@@ -578,7 +615,7 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
             components = _stress_detail(
                 run.stress[stresses.robust_node], piece.axis, allow, stresses.robust_section_mean
             )
-            patch, distance = _nearest_patch(mesh, stresses.robust_node, edges)
+            patch, distance = _nearest_patch(mesh, stresses.robust_node, edges, _held_cylinders(spec))
             rows.append(
                 Criterion(
                     _strength_name(subject, piece, case.name),
@@ -934,6 +971,11 @@ def analyze(
         "or preload), loads are spread over regions; "
         f"strength is judged away from the edges of loaded and supported patches "
         f"({1.5 * final.mesh.size:.1f} mm)"
+        + (
+            " and from every cylinder that holds the part rigidly (a seat or fixed support)"
+            if _held_cylinders(spec)
+            else ""
+        )
     )
     if not subject.single:
         missed = _missed_ties(work, tag)
