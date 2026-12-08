@@ -1,0 +1,225 @@
+/* The shared UI primitives (ui.ts; the spec is design/components.md). Tokens only. */
+
+/* --- Button: wa-button, three weights ------------------------------------------------------- */
+.ui-button {
+  --wa-form-control-height: var(--control-h);
+  --wa-form-control-padding-inline: var(--space-4);
+  --wa-form-control-border-radius: var(--radius-md);
+  --wa-form-control-border-width: 1px;
+  font-size: var(--text-body);
+}
+.ui-button[size="small"] {
+  --wa-form-control-height: var(--control-h-sm);
+  --wa-form-control-padding-inline: var(--space-3);
+}
+.ui-button::part(base) {
+  font-weight: 500;
+  font-size: var(--text-body);
+}
+.ui-button.primary::part(base) {
+  font-weight: 600;
+}
+.ui-button.secondary {
+  --wa-color-neutral-border-normal: var(--line-control);
+  --wa-color-neutral-fill-quiet: var(--surface-hover);
+  --wa-color-neutral-on-normal: var(--ink);
+}
+.ui-button.secondary::part(base) {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-control);
+}
+.ui-button.secondary:not([disabled])::part(base):hover {
+  background: var(--surface-hover);
+}
+.ui-button.ghost::part(base) {
+  background: transparent;
+  color: var(--ink);
+}
+.ui-button.ghost:not([disabled])::part(base):hover {
+  background: var(--surface-hover);
+}
+.ui-button[disabled] {
+  opacity: 0.45;
+}
+
+/* --- Toggle: on or off, the panel variant ---------------------------------------------------- */
+.ui-toggle {
+  box-sizing: border-box;
+  height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body);
+  font-weight: 500;
+  cursor: pointer;
+}
+.ui-toggle:hover {
+  background: var(--surface-hover);
+}
+.ui-toggle[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--on-accent-soft);
+}
+.ui-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* --- SegmentedControl ------------------------------------------------------------------------ */
+.ui-segmented {
+  display: inline-flex;
+  gap: var(--space-half);
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ui-segment {
+  padding: 5px var(--space-4);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+.ui-segment:hover {
+  color: var(--ink);
+}
+.ui-segment[aria-current="page"],
+.ui-segment[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-segment);
+}
+
+/* --- StatusBadge ----------------------------------------------------------------------------- */
+.ui-badge {
+  display: inline-block;
+  padding: var(--space-half) 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  line-height: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-sunken);
+  color: var(--ink-muted);
+}
+.ui-badge.accent {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.ui-badge.printed {
+  background: var(--printed-soft);
+  color: var(--on-printed-soft);
+}
+.ui-badge.success {
+  background: var(--success-soft);
+  color: var(--on-success-soft);
+}
+.ui-badge.warning {
+  background: var(--warning-soft);
+  color: var(--on-warning-soft);
+}
+.ui-badge.danger {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+.ui-change {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ui-sign {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--on-diff);
+  background: var(--diff-before);
+}
+.ui-sign.added {
+  background: var(--diff-added);
+}
+.ui-sign.removed {
+  background: var(--diff-removed);
+}
+.ui-sign.modified {
+  background: var(--diff-modified);
+}
+
+/* --- Message --------------------------------------------------------------------------------- */
+.ui-message {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--text-body);
+}
+.ui-message.danger {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+.ui-message.warning {
+  background: var(--warning-soft);
+  color: var(--on-warning-soft);
+}
+.ui-message.success {
+  background: var(--success-soft);
+  color: var(--on-success-soft);
+}
+.ui-message.info {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.ui-message-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  text-align: center;
+  font-size: var(--text-eyebrow);
+  line-height: 13px;
+  font-weight: 700;
+}
+.ui-message-body {
+  min-width: 0;
+  flex: 1;
+}
+.ui-message pre {
+  margin: var(--space-1) 0 0;
+  font: var(--text-caption) var(--font-mono);
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+}
+.ui-message summary {
+  cursor: pointer;
+}
+
+/* --- Slider ---------------------------------------------------------------------------------- */
+.ui-slider {
+  min-width: 60px;
+}
+/* the label names the slider for assistive technology only */
+.ui-slider::part(label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

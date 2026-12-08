@@ -4,6 +4,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { femFileUrl, type FemResultData, type FemState } from "./api";
 import type { Store } from "./store";
+import { badge, button, message, toggle, verdictTone } from "./ui";
 
 const percent = (value: number) => `${Math.round(value * 100)} %`;
 
@@ -11,7 +12,7 @@ const percent = (value: number) => `${Math.round(value * 100)} %`;
 export function renderFem(store: Store, partId: string): TemplateResult {
   const state = store.femState(partId);
   if (!state) return html`<h3>FEM</h3><p class="muted"><wa-spinner></wa-spinner> reading the verdict…</p>`;
-  if ("error" in state) return html`<h3>FEM</h3><p class="fem-error">${state.error}</p>`;
+  if ("error" in state) return html`<h3>FEM</h3>${message("danger", state.error)}`;
   if (state.unchecked !== null) return html`<h3>FEM</h3><p class="muted">No check: ${state.unchecked}.</p>`;
   const name = state.checked_as;
   return html`
@@ -26,10 +27,10 @@ export function renderFem(store: Store, partId: string): TemplateResult {
 /** The recorded verdict and whether its inputs changed since. */
 function renderVerdict(state: FemState): TemplateResult {
   const verdict = state.verdict;
-  if (!verdict) return html`<p class="fem-verdict"><span class="fem-status none">never checked</span></p>`;
+  if (!verdict) return html`<p class="fem-verdict">${badge("Never checked")}</p>`;
   return html`
     <p class="fem-verdict">
-      <span class="fem-status ${verdict.verdict}">${verdict.verdict}</span>
+      ${badge(verdict.verdict, verdictTone(verdict.verdict))}
       <span class="muted">${verdict.date}</span>
       ${freshness(state, verdict.stale)}
     </p>
@@ -39,16 +40,15 @@ function renderVerdict(state: FemState): TemplateResult {
 /** "fresh", "stale: …" or "checking the geometry…" for a verdict or a result. */
 function freshness(state: FemState, stale: string[]): TemplateResult {
   if (stale.length) {
-    return html`<span class="fem-fresh stale" title="Run the check again: its inputs changed since">
-      stale: ${stale.join(" and ")} changed</span>`;
+    return badge(`Stale: ${stale.join(" and ")} changed`, "warning", "Run the check again: its inputs changed since");
   }
   if (state.geometry_error) {
-    return html`<span class="fem-fresh unknown" title=${state.geometry_error}>geometry not compared</span>`;
+    return badge("Geometry not compared", "neutral", state.geometry_error);
   }
   if (!state.geometry_checked) {
-    return html`<span class="fem-fresh unknown"><wa-spinner></wa-spinner> comparing the geometry…</span>`;
+    return html`<span class="muted"><wa-spinner></wa-spinner> comparing the geometry…</span>`;
   }
-  return html`<span class="fem-fresh fresh" title="The spec and the geometry are those that were checked">fresh</span>`;
+  return badge("Up to date", "success", "The spec and the geometry are those that were checked");
 }
 
 /** The button that runs the check, and the running or last check's progress. */
@@ -60,14 +60,14 @@ function renderRun(store: Store, state: FemState): TemplateResult {
   const stale = !state.verdict || state.verdict.stale.length > 0 || (state.result?.stale.length ?? 0) > 0;
   return html`
     <p class="actions">
-      <wa-button
-        size="s"
-        variant=${stale ? "brand" : "neutral"}
-        ?disabled=${running}
-        ?loading=${running && mine}
-        title=${`cadder fem ${name} --viz: the official check; updates the verdicts file`}
-        @click=${() => void store.runFem(name)}
-      >${state.verdict ? "Run the check again" : "Run the check"}</wa-button>
+      ${button(state.verdict ? "Run the check again" : "Run the check", {
+        kind: stale ? "primary" : "secondary",
+        small: true,
+        disabled: running,
+        loading: running && mine,
+        title: `cadder fem ${name} --viz: the official check; updates the verdicts file`,
+        onClick: () => void store.runFem(name),
+      })}
       ${running && !mine ? html`<span class="muted">checking ${job.part}…</span>` : nothing}
     </p>
     ${running && mine ? html`<p class="muted fem-step">${job.step}</p>` : nothing}
@@ -83,7 +83,7 @@ function renderRun(store: Store, state: FemState): TemplateResult {
 function renderNoResult(store: Store, state: FemState): TemplateResult | typeof nothing {
   const job = store.femJob;
   if (job.state === "finished" && job.part === state.checked_as) {
-    return html`<p class="fem-error">The last check left no result: see its output.</p>`;
+    return message("danger", "The last check left no result: see its output.");
   }
   if (!state.verdict) return nothing;
   return html`<p class="muted">No result here to show (results are not committed): run the check for its criteria and pictures.</p>`;
@@ -100,11 +100,11 @@ function renderResult(store: Store, name: string, result: FemResultData): Templa
   const version = result.finished;
   return html`
     <h4>
-      Latest result: <span class="fem-status ${result.status}">${result.status}</span>
+      Latest result: ${badge(result.status, verdictTone(result.status))}
       <span class="muted">${result.finished.replace("T", " ")}</span>
     </h4>
     ${result.stale.length
-      ? html`<p class="fem-fresh stale">Made from an older ${result.stale.join(" and ")}.</p>`
+      ? message("warning", `Made from an older ${result.stale.join(" and ")}.`)
       : nothing}
     ${top ? html`<p class="muted">Governing: ${top.name} (${top.case}) at ${percent(top.utilization)}.</p>` : nothing}
     <table class="fem-criteria">
@@ -124,8 +124,7 @@ function renderResult(store: Store, name: string, result: FemResultData): Templa
       ? html`<p class="muted fem-small">Change since ${result.baseline.source} (${result.baseline.status}).</p>`
       : nothing}
     ${failed.length
-      ? html`<wa-callout variant="danger"><strong>Sanity checks failed</strong>
-          <ul>${failed.map((c) => html`<li>${c.name}: ${c.detail}</li>`)}</ul></wa-callout>`
+      ? message("danger", html`<strong>Sanity checks failed</strong>`, html`<ul>${failed.map((c) => html`<li>${c.name}: ${c.detail}</li>`)}</ul>`)
       : nothing}
     ${sheets.map(
       (path) => html`<figure class="fem-sheet">
@@ -168,12 +167,10 @@ export function renderFemDialog(store: Store): TemplateResult {
         ? html`
             <nav class="fem-pictures">
               ${shown.pictures.map(
-                (path) => html`<button class=${path === shown.path ? "on" : ""} @click=${() => store.showFemPicture({ ...shown, path })}>
-                  ${label(path)}
-                </button>`,
+                (path) => toggle(label(path), path === shown.path, () => store.showFemPicture({ ...shown, path })),
               )}
             </nav>
-            <img src=${femFileUrl(shown.name, shown.path, shown.version)} alt=${label(shown.path)} />
+            <img src=${femFileUrl(shown.name, shown.path, shown.version)} alt=${`${shown.name}: ${label(shown.path)}`} />
           `
         : nothing}
     </wa-dialog>

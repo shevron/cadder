@@ -1,6 +1,6 @@
 // The Changes tab's 3D view: one part, or an assembly's instances, in two revisions. Modes:
-// changes (added material green, removed red, on a ghost of the rest), overlay (before red,
-// after blue, translucent), swipe (before left of a split, after right), before, after; a
+// changes (added and removed material on a ghost of the rest), overlay (before and after,
+// translucent), swipe (before left of a split, after right), before, after; a
 // section plane that colors the cut solid's inside.
 //
 // Each mode draws in passes (three.js layers), the depth cleared between them, so a pass is
@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { ViewHelper } from "three/addons/helpers/ViewHelper.js";
+import { onThemeChange, token } from "./theme";
 
 export type DiffMode = "changes" | "overlay" | "swipe" | "before" | "after";
 export type View = "iso" | "front" | "back" | "left" | "right" | "top" | "bottom";
@@ -35,14 +36,22 @@ export interface DiffViewOptions {
   section: { axis: Axis; position: number; flip: boolean } | null; // keeps the side below position
 }
 
-const COLORS = {
-  ghost: 0x9aa3b2,
-  solid: 0xb8bcc4,
-  before: 0xd9483b,
-  after: 0x2f6fe0,
-  added: 0x1b9a55,
-  removed: 0xd9483b,
-};
+/** The diff's colors, read from the design tokens (--diff-*, --model-*, --viewport): they follow
+ * the theme (themeChanged). Overlay: only-before is removed, only-after is added; the modified color is for changed items. */
+function readColors() {
+  return {
+    viewport: token("--viewport"),
+    ghost: token("--diff-before"),
+    solid: token("--model-purchased"),
+    before: token("--diff-removed"), // overlay: what exists only before
+    after: token("--diff-added"), // and only after
+    modified: token("--diff-modified"),
+    added: token("--diff-added"),
+    removed: token("--diff-removed"),
+  };
+}
+
+let COLORS = readColors();
 
 const VIEWS: Record<View, [number, number, number]> = {
   iso: [0.51, -0.65, 0.56],
@@ -87,7 +96,9 @@ export class DiffViewer {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.localClippingEnabled = true;
     this.renderer.autoClear = false;
-    this.renderer.setClearColor(0xeef0f3);
+    this.renderer.setClearColor(COLORS.viewport);
+    this.renderer.domElement.setAttribute("role", "img");
+    this.renderer.domElement.setAttribute("aria-label", "3D view of the changes between the two revisions");
     host.appendChild(this.renderer.domElement);
 
     this.camera.up.set(0, 0, 1);
@@ -110,6 +121,11 @@ export class DiffViewer {
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     this.renderer.setAnimationLoop(() => this.render());
+    onThemeChange(() => {
+      COLORS = readColors();
+      this.renderer.setClearColor(COLORS.viewport);
+      this.build();
+    });
   }
 
   /** Show items: one part (``assembly`` false) or an assembly's instances. */
@@ -188,8 +204,12 @@ export class DiffViewer {
       this.passes = [1, 2];
     } else if (mode === "overlay") {
       for (const item of this.items) {
-        this.add(before(item), 1, COLORS.before, opacity, item.id);
-        this.add(after(item), 2, COLORS.after, opacity, item.id);
+        // only before: removed; only after: added; identical in both: neutral, drawn once
+        if (item.status === "unchanged") this.add(after(item), 1, COLORS.solid, opacity, item.id);
+        else {
+          this.add(before(item), 1, COLORS.before, opacity, item.id);
+          this.add(after(item), 2, COLORS.after, opacity, item.id);
+        }
       }
       this.passes = [1, 2];
     } else {
@@ -211,10 +231,10 @@ export class DiffViewer {
     else if (item.status === "added") this.add(item.B, 2, COLORS.added, 1, id);
     else if (item.status === "moved") {
       this.add(item.A, 2, COLORS.removed, 0.3, id);
-      this.add(item.B, 2, COLORS.after, 1, id);
+      this.add(item.B, 2, COLORS.modified, 1, id);
     } else if (this.assembly || !(item.Add || item.Rem)) {
       // the new shape, its added and removed material marked
-      this.add(item.B, 2, COLORS.after, item.Add || item.Rem ? 0.9 : 1, id);
+      this.add(item.B, 2, COLORS.modified, item.Add || item.Rem ? 0.9 : 1, id);
       this.add(item.Rem, 2, COLORS.removed, 1, id, true);
       this.add(item.Add, 2, COLORS.added, 1, id, true);
     } else {
@@ -225,7 +245,7 @@ export class DiffViewer {
     }
   }
 
-  private add(tris: Float32Array | null, pass: Pass, color: number, opacity: number, id: number, onTop = false): void {
+  private add(tris: Float32Array | null, pass: Pass, color: string, opacity: number, id: number, onTop = false): void {
     if (!tris || tris.length === 0) return;
     const geometry = this.geometry(tris);
     const translucent = opacity < 1;

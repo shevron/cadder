@@ -1,0 +1,137 @@
+/* Web Awesome follows the design tokens (design/tokens.css): its --wa-* variables are set from
+ * ours on :root, unlayered, so they win over the layered default theme and both themes work
+ * (the tokens change with data-theme; nothing here is theme specific). The variable names are
+ * Web Awesome 3.15's (dist/styles/themes/default.css). */
+
+:root {
+  /* the page's color scheme: native controls, scrollbars */
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] {
+    color-scheme: dark;
+  }
+}
+
+:root,
+.wa-light,
+.wa-dark {
+  --wa-color-scheme: light;
+
+  /* surfaces and text */
+  --wa-color-surface-raised: var(--surface);
+  --wa-color-surface-default: var(--surface);
+  --wa-color-surface-lowered: var(--surface-sunken);
+  --wa-color-surface-border: var(--line);
+  --wa-color-text-normal: var(--ink);
+  --wa-color-text-quiet: var(--ink-muted);
+  --wa-color-text-link: var(--accent);
+  --wa-color-overlay-modal: color-mix(in srgb, var(--ink) 50%, transparent);
+  --wa-color-overlay-inline: color-mix(in srgb, var(--ink) 15%, transparent);
+  --wa-color-mix-hover: var(--ink) 8%;
+  --wa-color-mix-active: var(--ink) 14%;
+
+  /* brand: the accent */
+  --wa-color-brand-fill-quiet: var(--accent-soft);
+  --wa-color-brand-fill-normal: var(--accent-soft);
+  --wa-color-brand-fill-loud: var(--accent);
+  --wa-color-brand-border-quiet: var(--accent-soft);
+  --wa-color-brand-border-normal: var(--accent);
+  --wa-color-brand-border-loud: var(--accent);
+  --wa-color-brand-on-quiet: var(--on-accent-soft);
+  --wa-color-brand-on-normal: var(--on-accent-soft);
+  --wa-color-brand-on-loud: var(--on-accent);
+
+  /* neutral: controls and quiet fills; control borders meet 3:1 (line-control) */
+  --wa-color-neutral-fill-quiet: var(--surface-hover);
+  --wa-color-neutral-fill-normal: var(--surface-sunken);
+  --wa-color-neutral-fill-loud: var(--ink);
+  --wa-color-neutral-border-quiet: var(--line);
+  --wa-color-neutral-border-normal: var(--line-control);
+  --wa-color-neutral-border-loud: var(--line-control);
+  --wa-color-neutral-on-quiet: var(--ink-muted);
+  --wa-color-neutral-on-normal: var(--ink);
+  --wa-color-neutral-on-loud: var(--surface);
+
+  /* status: success, warning (the design's amber), danger */
+  --wa-color-success-fill-quiet: var(--success-soft);
+  --wa-color-success-fill-normal: var(--success-soft);
+  --wa-color-success-fill-loud: var(--success);
+  --wa-color-success-border-quiet: var(--success-soft);
+  --wa-color-success-border-normal: var(--success);
+  --wa-color-success-border-loud: var(--success);
+  --wa-color-success-on-quiet: var(--on-success-soft);
+  --wa-color-success-on-normal: var(--on-success-soft);
+  --wa-color-success-on-loud: var(--on-accent);
+  --wa-color-warning-fill-quiet: var(--warning-soft);
+  --wa-color-warning-fill-normal: var(--warning-soft);
+  --wa-color-warning-fill-loud: var(--warning);
+  --wa-color-warning-border-quiet: var(--warning-soft);
+  --wa-color-warning-border-normal: var(--warning);
+  --wa-color-warning-border-loud: var(--warning);
+  --wa-color-warning-on-quiet: var(--on-warning-soft);
+  --wa-color-warning-on-normal: var(--on-warning-soft);
+  --wa-color-warning-on-loud: var(--on-accent);
+  --wa-color-danger-fill-quiet: var(--danger-soft);
+  --wa-color-danger-fill-normal: var(--danger-soft);
+  --wa-color-danger-fill-loud: var(--danger);
+  --wa-color-danger-border-quiet: var(--danger-soft);
+  --wa-color-danger-border-normal: var(--danger);
+  --wa-color-danger-border-loud: var(--danger);
+  --wa-color-danger-on-quiet: var(--on-danger-soft);
+  --wa-color-danger-on-normal: var(--on-danger-soft);
+  --wa-color-danger-on-loud: var(--on-accent);
+
+  /* focus: a 2px ring, 2px off the element, on every interactive element */
+  --wa-color-focus: var(--focus);
+  --wa-focus-ring-width: 2px;
+  --wa-focus-ring: solid 2px var(--focus);
+  --wa-focus-ring-offset: 2px;
+
+  /* type: Inter or the system font; 13px body (the design's body style) */
+  --wa-font-family-body: var(--font-sans);
+  --wa-font-family-heading: var(--font-sans);
+  --wa-font-family-code: var(--font-mono);
+  --wa-font-size-xs: 0.75rem;
+  --wa-font-size-s: 0.75rem;
+  --wa-font-size-m: 0.8125rem;
+  --wa-font-size-l: 1rem;
+  --wa-font-size-xl: 1.125rem;
+  --wa-font-weight-bold: 600;
+  --wa-font-weight-semibold: 600;
+  --wa-line-height-condensed: 1.25;
+
+  /* space: the 4px scale */
+  --wa-space-3xs: var(--space-half);
+  --wa-space-2xs: var(--space-1);
+  --wa-space-xs: var(--space-2);
+  --wa-space-s: var(--space-3);
+  --wa-space-m: var(--space-4);
+  --wa-space-l: var(--space-5);
+  --wa-space-xl: var(--space-6);
+
+  /* radius and elevation */
+  --wa-border-radius-s: var(--radius-sm);
+  --wa-border-radius-m: var(--radius-md);
+  --wa-border-radius-l: var(--radius-lg);
+  --wa-border-radius-pill: var(--radius-pill);
+  --wa-shadow-s: var(--shadow-segment);
+  --wa-shadow-m: var(--shadow-card);
+  --wa-shadow-l: var(--shadow-pop);
+
+  /* form controls */
+  --wa-form-control-background-color: var(--surface);
+  --wa-form-control-border-color: var(--line-control);
+  --wa-form-control-border-radius: var(--radius-md);
+  --wa-form-control-activated-color: var(--accent);
+  --wa-form-control-placeholder-color: var(--ink-muted);
+  --wa-form-control-hint-color: var(--ink-muted);
+  --wa-form-control-padding-block: 0.625em;
+  --wa-form-control-padding-inline: 0.75em;
+  --wa-panel-border-radius: var(--radius-lg);
+  --wa-tooltip-background-color: var(--ink);
+  --wa-tooltip-content-color: var(--surface);
+}

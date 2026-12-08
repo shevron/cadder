@@ -12,5 +12,6 @@ export default defineConfig({
     emptyOutDir: true,
     chunkSizeWarningLimit: 2000,
   },
-  server: { proxy: { "/api": studio } },
+  // ../design (the design tokens) is beside the app, outside its root
+  server: { proxy: { "/api": studio }, fs: { allow: [".."] } },
 });

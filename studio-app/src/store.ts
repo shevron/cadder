@@ -3,6 +3,7 @@
 // (#/assembly/machine/frame/end_left?slide_position=0.3, #/part/bracket); the settings in
 // localStorage.
 
+import { applyTheme, storedTheme, type Theme } from "./theme";
 import {
   api,
   ApiError,
@@ -16,6 +17,8 @@ import {
   type SceneData,
 } from "./api";
 
+export { type Theme } from "./theme";
+
 export type View = { type: "assembly"; name: string } | { type: "part"; id: string } | { type: "none" };
 
 export interface Settings {
@@ -26,10 +29,11 @@ export interface Settings {
   showConnections: boolean;
   edges: boolean;
   ghost: boolean; // the rest of the scene faded while something is selected
+  theme: Theme; // the color theme (theme.ts)
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false };
+const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false, theme: "system" };
 
 export class Store extends EventTarget {
   project: ProjectData | null = null;
@@ -113,8 +117,15 @@ export class Store extends EventTarget {
   }
 
   updateSettings(changes: Partial<Settings>): void {
-    this.settings = { ...this.settings, ...changes };
+    this.settings = { ...this.settings, ...changes, theme: storedTheme() }; // the theme is set by setTheme
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    this.changed();
+  }
+
+  /** Set the color theme: "light", "dark" or "system" (the operating system's). Kept in the settings. */
+  setTheme(theme: Theme): void {
+    applyTheme(theme);
+    this.settings = { ...this.settings, theme };
     this.changed();
   }
 
@@ -393,7 +404,7 @@ export function parentPath(path: string): string {
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"), theme: storedTheme() };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

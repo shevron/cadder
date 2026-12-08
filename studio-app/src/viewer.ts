@@ -15,17 +15,41 @@ import {
   type PartKind,
   type SceneData,
 } from "./api";
+import { onThemeChange, token } from "./theme";
 
-/** Colors for parts that nobody colored, by kind (cadder.part.PartKind). */
-const DEFAULT_COLORS: Record<PartKind, string> = {
-  printed: "#e8902a",
-  cut: "#c8a878",
-  sheet: "#b8a070",
-  purchased: "#a8acb2",
-  reference: "#d4d4cc",
-};
-const JOINT_COLORS: Record<string, number> = { Fixed: 0x7a7a7a, Revolute: 0x2a9d8f, Slider: 0xd1495b };
-const SELECTED_EMISSIVE = new THREE.Color(0x2266ff).multiplyScalar(0.45);
+/** The scene's colors, read from the design tokens (--model-*, --joint-*, --viewport): they
+ * follow the theme, so the viewer reads them again when it changes (themeChanged). */
+interface Palette {
+  viewport: string;
+  selection: string;
+  edges: string;
+  check: string;
+  kinds: Record<PartKind, string>; // for parts that nobody colored (cadder.part.PartKind)
+  joints: Record<string, string>;
+}
+
+function readPalette(): Palette {
+  return {
+    viewport: token("--viewport"),
+    selection: token("--model-selection"),
+    edges: token("--ink"),
+    check: token("--accent"), // a connection that is only checked, not made
+    kinds: {
+      printed: token("--model-printed"),
+      cut: token("--model-cut"),
+      sheet: token("--model-sheet"),
+      purchased: token("--model-purchased"),
+      reference: token("--model-reference"),
+    },
+    joints: { Fixed: token("--joint-fixed"), Revolute: token("--joint-revolute"), Slider: token("--joint-slider") },
+  };
+}
+
+let palette = readPalette();
+
+function selectedEmissive(): THREE.Color {
+  return new THREE.Color(palette.selection).multiplyScalar(0.2) // a light tint: the part keeps its own color;
+}
 
 export type Axis = "x" | "y" | "z";
 
@@ -66,7 +90,8 @@ export class Viewer {
   private readonly overlay = new THREE.Group(); // handles, connections
   private readonly clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private readonly materials: Record<"normal" | "selected" | "ghost", THREE.MeshStandardMaterial>;
-  private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.45 });
+  private readonly selectionMaterial = new THREE.LineBasicMaterial({ color: palette.selection });
+  private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: palette.edges, transparent: true, opacity: 0.45 });
   private readonly meshData = new Map<string, Promise<MeshData>>();
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
   private readonly edgeGeometries = new Map<THREE.BufferGeometry, THREE.EdgesGeometry>();
@@ -94,7 +119,9 @@ export class Viewer {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.localClippingEnabled = true;
     this.renderer.autoClear = false;
-    this.renderer.setClearColor(0xeef0f3);
+    this.renderer.setClearColor(palette.viewport);
+    this.renderer.domElement.setAttribute("role", "img");
+    this.renderer.domElement.setAttribute("aria-label", "3D view of the model. Click a part to select it.");
     host.appendChild(this.renderer.domElement);
     this.labels.domElement.className = "labels";
     host.appendChild(this.labels.domElement);
@@ -116,7 +143,7 @@ export class Viewer {
     const base = { vertexColors: true, metalness: 0.05, roughness: 0.75, side: THREE.DoubleSide };
     this.materials = {
       normal: new THREE.MeshStandardMaterial(base),
-      selected: new THREE.MeshStandardMaterial({ ...base, emissive: SELECTED_EMISSIVE }),
+      selected: new THREE.MeshStandardMaterial({ ...base, emissive: selectedEmissive() }),
       ghost: new THREE.MeshStandardMaterial({ ...base, transparent: true, opacity: 0.12, depthWrite: false }),
     };
 
@@ -125,6 +152,19 @@ export class Viewer {
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     this.renderer.setAnimationLoop(() => this.render());
+    onThemeChange(() => this.themeChanged());
+  }
+
+  /** Read the scene's colors again (the theme changed). */
+  private themeChanged(): void {
+    const kinds = JSON.stringify(palette.kinds);
+    palette = readPalette();
+    this.renderer.setClearColor(palette.viewport);
+    this.materials.selected.emissive = selectedEmissive();
+    this.edgeMaterial.color.set(palette.edges);
+    this.selectionMaterial.color.set(palette.selection);
+    if (JSON.stringify(palette.kinds) !== kinds) this.setScene(this.data); // the parts' own colors
+    else this.updateOverlay();
   }
 
   /** Where the part handles for the overlay come from (the store's part information). */
@@ -156,7 +196,7 @@ export class Viewer {
       const kind = data.parts[node.part!]?.kind ?? "purchased";
       const base = node.color ?? null;
       pending.push(
-        this.geometry(node.part!, base, DEFAULT_COLORS[kind]).then((geometry) => {
+        this.geometry(node.part!, base, palette.kinds[kind]).then((geometry) => {
           mesh.geometry = geometry;
           this.applyEdges(mesh);
           this.onProgress(++loaded, parts.length);
@@ -246,15 +286,18 @@ export class Viewer {
     this.edgeGeometries.clear();
   }
 
+  /** A mesh's edge lines: all of them when "Edges" is on, and the selected parts' in the selection
+   * color (the selection is an edge outline plus a light tint). */
   private applyEdges(mesh: THREE.Mesh): void {
     mesh.clear();
-    if (!this.options.edges || !mesh.geometry.getAttribute("position")) return;
+    const selected = this.isSelected(mesh.userData.path);
+    if ((!this.options.edges && !selected) || !mesh.geometry.getAttribute("position")) return;
     let edges = this.edgeGeometries.get(mesh.geometry);
     if (!edges) {
       edges = new THREE.EdgesGeometry(mesh.geometry, 30);
       this.edgeGeometries.set(mesh.geometry, edges);
     }
-    const lines = new THREE.LineSegments(edges, this.edgeMaterial);
+    const lines = new THREE.LineSegments(edges, selected ? this.selectionMaterial : this.edgeMaterial);
     lines.raycast = () => {};
     mesh.add(lines);
   }
@@ -276,6 +319,7 @@ export class Viewer {
     for (const [path, mesh] of this.meshes) {
       const selected = this.isSelected(path);
       mesh.visible = !(this.options.isolate && anySelected && !selected);
+      this.applyEdges(mesh);
       mesh.material = selected
         ? this.materials.selected
         : this.options.ghost && anySelected
@@ -292,7 +336,7 @@ export class Viewer {
       this.clip.normal.set(-normal[0], -normal[1], -normal[2]);
       this.clip.constant = section.position;
     }
-    for (const material of [...Object.values(this.materials), this.edgeMaterial]) {
+    for (const material of [...Object.values(this.materials), this.edgeMaterial, this.selectionMaterial]) {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
@@ -301,7 +345,7 @@ export class Viewer {
   // --- handles and connections ----------------------------------------------------------------
 
   private updateOverlay(): void {
-    const token = ++this.overlayToken;
+    const current = ++this.overlayToken;
     for (const child of [...this.overlay.children]) removeLabels(child);
     this.overlay.clear();
     const data = this.data;
@@ -316,7 +360,7 @@ export class Viewer {
     if (this.options.showHandles && node?.kind === "part" && node.part) {
       const placement = matrix4(node.placement);
       void this.handlesFor(node.part).then((handles) => {
-        if (token !== this.overlayToken) return;
+        if (current !== this.overlayToken) return;
         for (const found of handles) this.overlay.add(handleMarker(found, placement, size));
       });
     }
@@ -461,7 +505,7 @@ function handleMarker(found: HandleData, placement: THREE.Matrix4, size: number)
 /** A connection: its target handle's frame, a line to the own handle when they are apart, and
  * the joint's free motion (an arrow along a slider, a ring round a revolute's axis). */
 function connectionMarker(connection: ConnectionData, size: number): THREE.Object3D {
-  const color = connection.check ? 0x6c63ff : (JOINT_COLORS[connection.joint.type] ?? 0x7a7a7a);
+  const color = connection.check ? palette.check : (palette.joints[connection.joint.type] ?? palette.joints.Fixed);
   const group = new THREE.Group();
   const target = matrix4(connection.target_frame);
   const own = matrix4(connection.own_frame);

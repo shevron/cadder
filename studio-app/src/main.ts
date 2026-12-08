@@ -3,16 +3,15 @@
 // the theme without Web Awesome's native element styles (the toolbar's buttons are plain)
 import "@awesome.me/webawesome/dist/styles/layers.css";
 import "@awesome.me/webawesome/dist/styles/themes/default.css";
-import "@awesome.me/webawesome/dist/components/button/button.js";
-import "@awesome.me/webawesome/dist/components/callout/callout.js";
+import "../../design/tokens.css";
+import "./wa-theme.css";
 import "@awesome.me/webawesome/dist/components/dialog/dialog.js";
 import "@awesome.me/webawesome/dist/components/input/input.js";
-import "@awesome.me/webawesome/dist/components/slider/slider.js";
-import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 import "@awesome.me/webawesome/dist/components/split-panel/split-panel.js";
 import "@awesome.me/webawesome/dist/components/tree/tree.js";
 import "@awesome.me/webawesome/dist/components/tree-item/tree-item.js";
 import "./style.css";
+import "./ui.css";
 import "./changes";
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
@@ -20,7 +19,9 @@ import type { PartInfo } from "./api";
 import { DiffStore } from "./diff";
 import { renderFemDialog } from "./fem";
 import { renderInfo } from "./info";
-import { parentPath, Store } from "./store";
+import { badge, button, message, segmented, slider, toggle } from "./ui";
+import { parentPath, Store, type Theme } from "./store";
+import "./theme";
 import { type Badges, renderTree, type TreeState } from "./tree";
 import { type Axis, Viewer } from "./viewer";
 
@@ -61,6 +62,10 @@ class CadderStudio extends LitElement {
     };
     this.applyOptions();
     this.storeChanged();
+  }
+
+  setTheme(theme: Theme): void {
+    this.store.setTheme(theme);
   }
 
   private storeChanged(): void {
@@ -158,20 +163,26 @@ class CadderStudio extends LitElement {
       <header class="top">
         <span class="brand">cadder studio</span>
         <span class="project">${store.project?.name ?? ""}</span>
-        <nav>
-          ${(["browse", "changes", "settings"] as const).map(
-            (tab) => html`<button class=${this.tab === tab ? "active" : ""} @click=${() => {
+        <nav aria-label="Views">
+          ${segmented(
+            [
+              { value: "browse", label: "Browse" },
+              { value: "changes", label: "Changes" },
+              { value: "settings", label: "Settings" },
+            ] as const,
+            this.tab,
+            (tab) => {
               this.tab = tab;
               if (tab === "changes") void this.diff.start();
               this.requestUpdate();
-            }}>${{ browse: "Browse", changes: "Changes", settings: "Settings" }[tab]}</button>`,
+            },
+            { nav: true },
           )}
         </nav>
         <span class="state">
           ${store.loading ? html`<wa-spinner></wa-spinner> building…` : nothing}
           ${store.sourcesChanged
-            ? html`<span class="changed">Sources changed</span>
-                <wa-button size="s" variant="brand" @click=${() => void store.reload()}>Reload</wa-button>`
+            ? html`${badge("Sources changed", "warning")}${button("Reload", { kind: "primary", small: true, onClick: () => void store.reload() })}`
             : nothing}
         </span>
       </header>
@@ -180,6 +191,7 @@ class CadderStudio extends LitElement {
           <wa-input
             size="s"
             placeholder="Search"
+            label="Search the tree"
             with-clear
             @input=${(e: Event) => {
               this.tree.query = (e.target as HTMLInputElement).value ?? "";
@@ -235,28 +247,26 @@ class CadderStudio extends LitElement {
 
   private renderToolbar(): TemplateResult {
     const settings = this.store.settings;
-    const toggle = (label: string, on: boolean, action: () => void, title: string) =>
-      html`<button class=${on ? "on" : ""} title=${title} @click=${action}>${label}</button>`;
     return html`
       <div class="toolbar">
-        <button title="Fit the selection (or everything) in view" @click=${() => this.viewer?.fit()}>Fit</button>
+        ${button("Fit", { small: true, title: "Fit the selection (or everything) in view", onClick: () => this.viewer?.fit() })}
         <span class="sep"></span>
         ${(["x", "y", "z"] as const).map((axis) =>
           toggle(`Section ${axis.toUpperCase()}`, this.section?.axis === axis, () => this.setSection(axis), `Cut along ${axis}`),
         )}
         ${this.section
-          ? html`<wa-slider
-              class="section"
-              size="s"
-              .min=${this.section.range[0]}
-              .max=${this.section.range[1]}
-              .step=${(this.section.range[1] - this.section.range[0]) / 400}
-              .value=${this.section.position}
-              @input=${(e: Event) => {
-                this.section!.position = Number((e.target as HTMLInputElement).value);
+          ? slider({
+              label: "Section position",
+              class: "section",
+              min: this.section.range[0],
+              max: this.section.range[1],
+              step: (this.section.range[1] - this.section.range[0]) / 400,
+              value: this.section.position,
+              onInput: (value) => {
+                this.section!.position = value;
                 this.applyOptions();
-              }}
-            ></wa-slider>`
+              },
+            })
           : nothing}
         <span class="sep"></span>
         ${toggle("Handles", settings.showHandles, () => this.toggle("showHandles"), "The selected part's handles (z: face normal)")}
@@ -284,14 +294,14 @@ class CadderStudio extends LitElement {
           return html`
             <label title=${p.description}>
               <span class="name">${p.name}</span>
-              <wa-slider
-                size="s"
-                .min=${low}
-                .max=${high}
-                .step=${(high - low) / 200}
-                .value=${value}
-                @input=${(e: Event) => this.store.setValue(p.name, Number((e.target as HTMLInputElement).value))}
-              ></wa-slider>
+              ${slider({
+                label: p.name,
+                min: low,
+                max: high,
+                step: (high - low) / 200,
+                value,
+                onInput: (v) => this.store.setValue(p.name, v),
+              })}
               <span class="value">${Number(value.toPrecision(4))} ${p.unit}</span>
             </label>
           `;
@@ -318,7 +328,7 @@ class CadderStudio extends LitElement {
           <wa-input size="s" type="number" label="y (mm)" .value=${String(bed[1])} @change=${(e: Event) => setBed(1, (e.target as HTMLInputElement).value)}></wa-input>
         </div>
         <p class="muted">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
-        <wa-button size="s" @click=${() => store.updateSettings({ bedMm: null })}>Use the project's default</wa-button>
+        ${button("Use the project's default", { small: true, onClick: () => store.updateSettings({ bedMm: null }) })}
         <h3>Largest print height</h3>
         <div class="bed">
           <wa-input size="s" type="number" label="mm (empty: not checked)" .value=${store.height() === null ? "" : String(store.height())} @change=${(e: Event) => {
@@ -327,7 +337,7 @@ class CadderStudio extends LitElement {
           }}></wa-input>
         </div>
         <p class="muted">The project's default: ${store.project?.settings.height_mm ?? "not set"}${store.project?.settings.height_mm ? " mm" : ""}.</p>
-        <wa-button size="s" @click=${() => store.updateSettings({ heightMm: null })}>Use the project's default</wa-button>
+        ${button("Use the project's default", { small: true, onClick: () => store.updateSettings({ heightMm: null }) })}
         <h3>Gap between parts</h3>
         <div class="bed">
           <wa-input size="s" type="number" label="mm" .value=${String(store.settings.gapMm)} @change=${(e: Event) => {
@@ -335,10 +345,14 @@ class CadderStudio extends LitElement {
             if (gap >= 0) store.updateSettings({ gapMm: gap });
           }}></wa-input>
         </div>
-        <wa-button size="s" variant="brand" @click=${() => {
-          this.tab = "browse";
-          this.requestUpdate();
-        }}>Done</wa-button>
+        ${button("Done", {
+          kind: "primary",
+          small: true,
+          onClick: () => {
+            this.tab = "browse";
+            this.requestUpdate();
+          },
+        })}
       </div>
     `;
   }
@@ -348,15 +362,18 @@ class CadderStudio extends LitElement {
 function renderError(error: string): TemplateResult {
   const lines = error.trimEnd().split("\n");
   const at = lines.findIndex((line) => line.startsWith("Traceback"));
-  if (at < 0) return html`<div class="error"><strong>Error</strong><pre>${error}</pre></div>`;
+  if (at < 0) return html`<div class="error">${message("danger", html`<strong>Error</strong>`, html`<pre>${error}</pre>`)}</div>`;
   const what = lines.slice(0, at).join("\n").replace(/:$/, "");
-  return html`
-    <div class="error">
-      <strong>${what || "Error"}</strong>
-      <pre>${lines[lines.length - 1]}</pre>
-      <details><summary>Traceback</summary><pre>${lines.slice(at).join("\n")}</pre></details>
-    </div>
-  `;
+  return html`<div class="error">${message(
+    "danger",
+    html`<strong>${what || "Error"}</strong>`,
+    html`<pre>${lines[lines.length - 1]}</pre><details><summary>Traceback</summary><pre>${lines.slice(at).join("\n")}</pre></details>`,
+  )}</div>`;
 }
 
 customElements.define("cadder-studio", CadderStudio);
+
+// the console's way to the theme until Settings has one: cadder.setTheme("dark" | "light" | "system")
+(window as unknown as { cadder: object }).cadder = {
+  setTheme: (theme: Theme) => document.querySelector<CadderStudio>("cadder-studio")?.setTheme(theme),
+};

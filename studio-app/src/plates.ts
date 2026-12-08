@@ -4,6 +4,7 @@
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { platesUrl, type PlacedData, type PlatesData } from "./api";
 import type { Store } from "./store";
+import { button, download, message } from "./ui";
 
 const mm = (value: number) => (Math.round(value * 10) / 10).toString();
 
@@ -16,10 +17,10 @@ export function renderPlates(store: Store): TemplateResult {
     ${mm(query.gap)} mm apart, plates by material and print profile (Settings).</p>`;
   if (!plates) {
     return html`<h3>Print plates</h3>${setup}
-      <wa-button size="s" @click=${() => void store.loadPlates()}>Lay out</wa-button>`;
+      <p class="actions">${button("Lay out print plates", { kind: "primary", small: true, onClick: () => void store.loadPlates() })}</p>`;
   }
   if (plates.error) {
-    return html`<h3>Print plates</h3>${setup}<wa-callout variant="danger">${plates.error}</wa-callout>`;
+    return html`<h3>Print plates</h3>${setup}${message("danger", plates.error)}`;
   }
   if (!plates.data) return html`<h3>Print plates</h3>${setup}<wa-spinner></wa-spinner> laying out…`;
   const data = plates.data;
@@ -27,11 +28,10 @@ export function renderPlates(store: Store): TemplateResult {
   return html`
     <h3>Print plates</h3>
     ${setup}
-    <p>${count} parts on ${data.plates.length} ${data.plates.length === 1 ? "plate" : "plates"}.
-      <a href=${platesUrl(query, "plates.zip")} download>Download the STLs (zip)</a></p>
+    <p>${count} parts on ${data.plates.length} ${data.plates.length === 1 ? "plate" : "plates"}.</p>
+    <p class="actions">${download("Download STLs (zip)", platesUrl(query, "plates.zip"), { small: true })}</p>
     ${data.too_big.length
-      ? html`<wa-callout variant="warning">Too big for the printer:
-          ${data.too_big.map((p) => `${p.name} (${p.size.map(mm).join(" × ")} mm)`).join(", ")}</wa-callout>`
+      ? message("warning", `Too big for the printer: ${data.too_big.map((p) => `${p.name} (${p.size.map(mm).join(" × ")} mm)`).join(", ")}`)
       : nothing}
     ${data.plates.map((plate, i) => renderPlate(store, data, plate, i + 1))}
   `;
