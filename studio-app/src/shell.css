@@ -91,21 +91,23 @@
   box-shadow: var(--shadow-card);
   pointer-events: auto;
 }
+/* wide: the cards are as tall as their content, up to the window minus the insets; the parameter
+   card is the bottom card of the left column, right under the tree */
 .panel.tree {
   top: var(--inset);
   left: var(--inset);
-  bottom: calc(var(--inset) + var(--below-tree));
+  max-height: calc(100% - 2 * var(--inset) - var(--below-tree));
   width: var(--tree-w);
 }
 .panel.info {
   top: var(--inset);
   right: var(--inset);
-  bottom: var(--inset);
+  max-height: calc(100% - 2 * var(--inset));
   width: var(--inspector-w);
 }
 .panel.params {
   left: var(--inset);
-  bottom: var(--inset);
+  top: var(--params-top, auto);
   width: var(--tree-w);
 }
 .panel-head {
@@ -125,7 +127,7 @@
   font-weight: 600;
 }
 .panel-body {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
 }
@@ -205,6 +207,7 @@
   .shell > .panel.tree,
   .shell > .panel.info {
     position: relative;
+    max-height: none;
     inset: auto;
     width: auto;
     height: auto;
@@ -221,9 +224,14 @@
   .panel .collapse {
     display: none;
   }
+  /* the column's cards have a set height: the body fills it, the action bar stays at the bottom */
+  .shell > .panel .panel-body {
+    flex: 1 1 0;
+  }
   /* the parameters sit above the dock here, not beside it */
   .shell > .panel.params,
   .shell > .params-chip {
+    top: auto;
     bottom: calc(var(--inset) + var(--dock-h, var(--icon-btn)) + var(--space-2));
     left: var(--free-left);
   }

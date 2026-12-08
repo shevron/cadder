@@ -128,6 +128,8 @@ export class ShellLayout {
     // the parameters panel sits under the tree panel, and the dock stays clear of it
     const params = host.querySelector<HTMLElement>(".shell .panel.params");
     shell?.style.setProperty("--below-tree", params && !this.narrow ? `${params.offsetHeight + inset}px` : "0px");
+    const tree = host.querySelector<HTMLElement>(".shell .panel.tree");
+    shell?.style.setProperty("--params-top", tree ? `${tree.getBoundingClientRect().bottom - box.top + inset}px` : "auto");
     const dockLeft = params && !this.narrow ? Math.max(left, Math.round(params.getBoundingClientRect().right - box.left + inset)) : left;
     shell?.style.setProperty("--dock-left", `${dockLeft}px`);
     shell?.style.setProperty("--dock-right", `${right}px`);
