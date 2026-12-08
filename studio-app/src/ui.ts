@@ -285,7 +285,7 @@ export function dockButton(b: DockButton): TemplateResult {
 export function dock(groups: (TemplateResult | typeof nothing)[], label = "Viewport tools", above?: TemplateResult): TemplateResult {
   const shown = groups.filter((g) => g !== nothing);
   return html`<div class="dock-zone">${above ?? nothing}<div class="dock" role="toolbar" aria-label=${label}
-    @keydown=${dockKeys}>${shown.map((g, i) => html`${i ? html`<span class="dock-divider" role="separator" aria-orientation="vertical"></span>` : nothing}${g}`)}</div></div>`;
+    @keydown=${dockKeys} @focusin=${dockFocus}>${shown.map((g, i) => html`${i ? html`<span class="dock-divider" role="separator" aria-orientation="vertical"></span>` : nothing}${g}`)}</div></div>`;
 }
 
 /** A group of dock buttons; a radiogroup when it holds one exclusive choice. */
@@ -293,11 +293,32 @@ export function dockGroup(buttons: TemplateResult[], radiogroup?: string): Templ
   return html`<div class="dock-group" role=${radiogroup ? "radiogroup" : nothing} aria-label=${radiogroup ?? nothing}>${buttons}</div>`;
 }
 
+const rovers = new WeakMap<HTMLElement, HTMLElement>(); // each dock's one tab stop
+const dockItems = (dock: HTMLElement) => [...dock.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled)")];
+
+/** The dock is one tab stop (a roving tabindex): the last focused item, else the first. Call after rendering. */
+export function normalizeDock(dock: HTMLElement): void {
+  const items = dockItems(dock);
+  let rover = rovers.get(dock);
+  if (!rover || !items.includes(rover)) rover = items[0];
+  rovers.set(dock, rover);
+  for (const item of items) item.tabIndex = item === rover ? 0 : -1;
+}
+
+function dockFocus(event: FocusEvent): void {
+  const dock = event.currentTarget as HTMLElement;
+  const target = (event.target as HTMLElement).closest<HTMLElement>("button, select");
+  if (target && dockItems(dock).includes(target)) {
+    rovers.set(dock, target);
+    normalizeDock(dock);
+  }
+}
+
 /** Arrow keys, Home and End move between the dock's buttons. */
 function dockKeys(event: KeyboardEvent): void {
   const keys: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
-  const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const buttons = dockItems(event.currentTarget as HTMLElement);
+  const at = buttons.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   let next = -1;
   if (event.key in keys) next = (at + keys[event.key] + buttons.length) % buttons.length;
@@ -342,5 +363,49 @@ export function dockSelect(o: DockSelectOptions): TemplateResult {
       ${o.options.map((x) => html`<option value=${x.value}>${x.text}</option>`)}
     </select>
     <span class="ui-icon chevron-down dock-chevron" aria-hidden="true"></span>
+  </span>`;
+}
+
+// --- The dock's More menu (phone width) -------------------------------------------------------
+
+export interface MenuItem {
+  text: string;
+  icon?: IconName;
+  axis?: string;
+  pressed?: boolean;
+  onClick?: () => void;
+  select?: { options: { value: string; text: string }[]; onChange: (value: string) => void }; // a Look from row
+}
+
+/** The More button of the phone-width dock and its menu: the tools that no longer fit. */
+export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boolean) => void): TemplateResult {
+  return html`<span class="dock-more"
+    @focusout=${(e: FocusEvent) => {
+      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setOpen(false);
+    }}
+    @keydown=${(e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        (e.currentTarget as HTMLElement).querySelector<HTMLElement>(".dock-button")?.focus();
+      }
+    }}>
+    <button id="d-more" type="button" class="dock-button" aria-label="More tools" aria-haspopup="menu" aria-expanded=${String(open)} @click=${() => setOpen(!open)}>${icon("more", "md")}</button>
+    <wa-tooltip for="d-more" placement="top">More tools</wa-tooltip>
+    ${open
+      ? html`<div class="dock-menu" role="menu" aria-label="More tools">
+          ${items.map((item) =>
+            item.select
+              ? html`<label class="menu-select">${item.text}<select aria-label=${item.text} @change=${(e: Event) => {
+                  const el = e.target as HTMLSelectElement;
+                  item.select!.onChange(el.value);
+                  el.value = "";
+                  setOpen(false);
+                }}><option value="" disabled selected>Choose…</option>${item.select.options.map((o) => html`<option value=${o.value}>${o.text}</option>`)}</select></label>`
+              : html`<button type="button" role="menuitemcheckbox" class="menu-item" aria-checked=${String(!!item.pressed)} @click=${() => { item.onClick?.(); setOpen(false); }}>
+                  ${item.icon ? icon(item.icon) : nothing}<span>${item.text}${item.axis ? ` ${item.axis}` : ""}</span>
+                </button>`,
+          )}
+        </div>`
+      : nothing}
   </span>`;
 }

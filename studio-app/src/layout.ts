@@ -3,6 +3,8 @@
 // the free area of the viewport between the floating panels (for framing the model and for
 // centering the dock). Both the studio and the changes view use it.
 
+import { normalizeDock } from "./ui";
+
 const SETTINGS_KEY = "cadder-studio-settings";
 
 export interface LayoutState {
@@ -13,6 +15,7 @@ export interface LayoutState {
 }
 
 export const DEFAULT_DIVIDER = 240;
+const HYSTERESIS = 24; // px of room the labelled dock needs before it comes back from icons
 const DEFAULTS: LayoutState = { treeCollapsed: false, infoCollapsed: false, columnHidden: false, dividerPx: DEFAULT_DIVIDER };
 
 // the breakpoints of the shell (DESIGN.md, Layout)
@@ -127,11 +130,17 @@ export class ShellLayout {
     }
   }
 
-  /** The dock shows text labels while they fit between the panels, else icons only. */
+  /** The dock shows its labels while the labelled dock fits in the free area, else icons only
+   * (all or none), with a little hysteresis so it does not flicker at the edge. */
   private fitDock(host: HTMLElement, free: number): void {
     const dock = host.querySelector<HTMLElement>(".dock");
     if (!dock) return;
+    const was = dock.dataset.icons === "1";
     dock.classList.remove("icons");
-    if (this.compact || dock.scrollWidth > free - 2 * 8) dock.classList.add("icons");
+    const natural = dock.scrollWidth;
+    const icons = natural > free || (was && natural > free - HYSTERESIS);
+    dock.classList.toggle("icons", icons);
+    dock.dataset.icons = icons ? "1" : "0";
+    normalizeDock(dock);
   }
 }

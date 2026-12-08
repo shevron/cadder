@@ -24,7 +24,7 @@ import { renderInfo } from "./info";
 import { label } from "./labels";
 import { ShellLayout } from "./layout";
 import { columnToggles, divider } from "./shell";
-import { button, collapseButton, dock, dockButton, dockGroup, field, iconButton, message, segmented, slider } from "./ui";
+import { button, collapseButton, dock, dockButton, type DockButton, dockGroup, dockMore, field, iconButton, message, segmented, slider } from "./ui";
 import { parentPath, Store, type Theme } from "./store";
 import "./theme";
 import { type Badges, renderTree, type TreeState } from "./tree";
@@ -37,6 +37,7 @@ class CadderStudio extends LitElement {
   private tree: TreeState = { query: "", expanded: new Set() };
   private tab: "browse" | "changes" = "browse";
   private settingsOpen = false;
+  private moreOpen = false; // the dock's More menu (phone width)
   private settingsClosed = 0; // when the popover last closed: a click on the cog that closed it must not reopen it
   private fieldErrors: Record<string, string> = {};
   private partInfo: PartInfo | null = null;
@@ -259,7 +260,6 @@ class CadderStudio extends LitElement {
             </div>
           </aside>
           ${divider(layout)}
-          ${this.renderDock()}
           <aside class="panel info ${infoFolded ? "collapsed" : ""}" aria-label="Details">
             <div class="panel-head">
               <span class="panel-title">Details</span>
@@ -268,6 +268,7 @@ class CadderStudio extends LitElement {
             <div class="panel-body right">${info.body}</div>
             <div class="panel-actions">${info.actions}</div>
           </aside>
+          ${this.renderDock()}
           ${this.renderParameters()}
           <div class="over">
             ${store.selection === "" && store.scene && !store.error
@@ -302,61 +303,67 @@ class CadderStudio extends LitElement {
   private renderDock(): TemplateResult {
     const settings = this.store.settings;
     const section = this.section;
-    return dock(
-      [
-        dockGroup([
-          dockButton({ id: "d-fit", icon: "fit", text: "Fit", tip: "Fit the selection (or everything) in view", onClick: () => this.viewer?.fit() }),
-        ]),
-        dockGroup(
-          (["x", "y", "z"] as const).map((axis) =>
-            dockButton({
-              id: `d-section-${axis}`,
-              icon: "section-plane",
-              text: "Section",
-              axis: axis.toUpperCase(),
-              tip: `Cut along ${axis}`,
-              pressed: section?.axis === axis,
-              onClick: () => this.setSection(axis),
-            }),
-          ),
-        ),
-        dockGroup([
-          dockButton({ id: "d-handles", icon: "handles", text: "Handles", tip: "The selected part's handles (z: face normal)", pressed: settings.showHandles, onClick: () => this.toggle("showHandles") }),
-          dockButton({ id: "d-connections", icon: "connections", text: "Connections", tip: "The selection's connections", pressed: settings.showConnections, onClick: () => this.toggle("showConnections") }),
-          dockButton({ id: "d-edges", icon: "edges", text: "Edges", tip: "Draw edges", pressed: settings.edges, onClick: () => this.toggle("edges") }),
-          dockButton({ id: "d-ghost", icon: "ghost", text: "Ghost", tip: "Fade everything but the selection", pressed: settings.ghost, onClick: () => this.toggle("ghost") }),
-          dockButton({
-            id: "d-isolate",
-            icon: "isolate",
-            text: "Isolate",
-            tip: "Show only the selection (click: select, again or alt-click: parent, empty space: whole assembly)",
-            pressed: this.isolate,
-            onClick: () => {
-              this.isolate = !this.isolate;
+    const fit: DockButton = { id: "d-fit", icon: "fit", text: "Fit", tip: "Fit the selection (or everything) in view", onClick: () => this.viewer?.fit() };
+    const sections: DockButton[] = (["x", "y", "z"] as const).map((axis) => ({
+      id: `d-section-${axis}`,
+      icon: "section-plane",
+      text: "Section",
+      axis: axis.toUpperCase(),
+      tip: `Cut along ${axis}`,
+      pressed: section?.axis === axis,
+      onClick: () => this.setSection(axis),
+    }));
+    const handles: DockButton = { id: "d-handles", icon: "handles", text: "Handles", tip: "The selected part's handles (z: face normal)", pressed: settings.showHandles, onClick: () => this.toggle("showHandles") };
+    const connections: DockButton = { id: "d-connections", icon: "connections", text: "Connections", tip: "The selection's connections", pressed: settings.showConnections, onClick: () => this.toggle("showConnections") };
+    const edges: DockButton = { id: "d-edges", icon: "edges", text: "Edges", tip: "Draw edges", pressed: settings.edges, onClick: () => this.toggle("edges") };
+    const ghost: DockButton = { id: "d-ghost", icon: "ghost", text: "Ghost", tip: "Fade everything but the selection", pressed: settings.ghost, onClick: () => this.toggle("ghost") };
+    const isolate: DockButton = {
+      id: "d-isolate",
+      icon: "isolate",
+      text: "Isolate",
+      tip: "Show only the selection (click: select, again or alt-click: parent, empty space: whole assembly)",
+      pressed: this.isolate,
+      onClick: () => {
+        this.isolate = !this.isolate;
+        this.applyOptions();
+        this.requestUpdate();
+      },
+    };
+    const pill = section
+      ? html`<div class="section-pill">
+          <span>Section ${section.axis.toUpperCase()}</span>
+          ${slider({
+            label: "Section position",
+            class: "section",
+            min: section.range[0],
+            max: section.range[1],
+            step: (section.range[1] - section.range[0]) / 400,
+            value: section.position,
+            onInput: (value) => {
+              section.position = value;
               this.applyOptions();
-              this.requestUpdate();
             },
+          })}
+        </div>`
+      : undefined;
+    if (this.layout.overlay) {
+      // phone width: the four main tools and a menu for the rest
+      return dock(
+        [
+          dockGroup([fit, handles, connections, isolate].map(dockButton)),
+          dockMore([...sections, edges, ghost].map((b) => ({ text: b.text, axis: b.axis, icon: b.icon, pressed: b.pressed, onClick: b.onClick })), this.moreOpen, (open) => {
+            this.moreOpen = open;
+            this.requestUpdate();
           }),
-        ]),
-      ],
+        ],
+        "Viewport tools",
+        pill,
+      );
+    }
+    return dock(
+      [dockGroup([dockButton(fit)]), dockGroup(sections.map(dockButton)), dockGroup([handles, connections, edges, ghost, isolate].map(dockButton))],
       "Viewport tools",
-      section
-        ? html`<div class="section-pill">
-            <span>Section ${section.axis.toUpperCase()}</span>
-            ${slider({
-              label: "Section position",
-              class: "section",
-              min: section.range[0],
-              max: section.range[1],
-              step: (section.range[1] - section.range[0]) / 400,
-              value: section.position,
-              onInput: (value) => {
-                section.position = value;
-                this.applyOptions();
-              },
-            })}
-          </div>`
-        : undefined,
+      pill,
     );
   }
 

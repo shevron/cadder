@@ -15,7 +15,7 @@ import {
 } from "./diff";
 import { ShellLayout } from "./layout";
 import { columnToggles, divider, viewModeBar } from "./shell";
-import { changeBadge, button, checkbox, collapseButton, dock, dockButton, dockGroup, dockSelect, message, select, slider } from "./ui";
+import { changeBadge, button, checkbox, collapseButton, dock, dockButton, type DockButton, dockGroup, dockMore, dockSelect, type MenuItem, message, select, slider } from "./ui";
 import { type Axis, type DiffItem, type DiffMode, DiffViewer, type View } from "./diffviewer";
 
 type Selected = { kind: "part" | "assembly"; name: string } | null;
@@ -50,6 +50,7 @@ export class CadderChanges extends LitElement {
   private focused: number | null = null;
   private hardware = false;
   private showUnchanged = false;
+  private moreOpen = false; // the dock's More menu (phone width)
   private editing = false; // the pickers are unfolded again (after a comparison they fold into one row)
   private section: { axis: Axis; position: number; flip: boolean; range: [number, number] } | null = null;
   private layout = new ShellLayout(
@@ -229,7 +230,6 @@ export class CadderChanges extends LitElement {
           </div>
         </aside>
         ${divider(layout)}
-        ${this.renderDock()}
         <aside class="panel info changes-detail ${detailsFolded ? "collapsed" : ""}" aria-label="Details">
           <div class="panel-head">
             <span class="panel-title">Details</span>
@@ -239,6 +239,7 @@ export class CadderChanges extends LitElement {
             ${details === nothing ? html`<p class="muted pad">Select a change to see its details.</p>` : details}
           </div>
         </aside>
+        ${this.renderDock()}
         ${viewModeBar(
           MODES.map(([value, label, title]) => ({ value, label, title })),
           this.mode,
@@ -353,21 +354,81 @@ export class CadderChanges extends LitElement {
   private renderDock(): TemplateResult {
     const assembly = this.selected?.kind === "assembly";
     const section = this.section;
+    const fit: DockButton = { id: "d-fit", icon: "fit", text: "Fit", tip: "Fit everything in view", onClick: () => this.viewer?.fit() };
+    const zoom: DockButton = { id: "d-zoom", icon: "zoom-to-change", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) };
+    const hardware: DockButton | null =
+      assembly && this.mode === "changes"
+        ? {
+            id: "d-hardware",
+            icon: "hardware",
+            text: "Hardware",
+            tip: "Draw the unchanged hardware too",
+            pressed: this.hardware,
+            onClick: () => {
+              this.hardware = !this.hardware;
+              this.applyOptions();
+              this.requestUpdate();
+            },
+          }
+        : null;
+    const sections: DockButton[] = (["x", "y", "z"] as const).map((axis) => ({
+      id: `d-section-${axis}`,
+      icon: "section-plane",
+      text: "Section",
+      axis: axis.toUpperCase(),
+      tip: `Cut along ${axis}`,
+      pressed: section?.axis === axis,
+      onClick: () => this.setSection(axis),
+    }));
+    const views = VIEWS.map((v) => ({ value: v, text: v }));
+    const look = (value: string) => this.viewer?.view(value as View);
+    const pill = section
+      ? html`<div class="section-pill">
+          <span>Section ${section.axis.toUpperCase()}</span>
+          ${slider({
+            label: "Section position",
+            class: "section",
+            min: section.range[0],
+            max: section.range[1],
+            step: (section.range[1] - section.range[0]) / 400,
+            value: section.position,
+            onInput: (value) => {
+              section.position = value;
+              this.applyOptions();
+            },
+          })}
+          ${button(html`<span class="ui-icon flip" aria-hidden="true"></span>Flip`, {
+            kind: "ghost",
+            small: true,
+            title: "Cut away the other side",
+            onClick: () => {
+              section.flip = !section.flip;
+              this.applyOptions();
+            },
+          })}
+        </div>`
+      : undefined;
+    if (this.layout.overlay) {
+      // phone width: Fit and a menu for the rest
+      const items: MenuItem[] = [
+        { text: zoom.text, icon: zoom.icon, onClick: zoom.onClick },
+        { text: "Look from", select: { options: views, onChange: look } },
+        ...(hardware ? [{ text: hardware.text, icon: hardware.icon, pressed: hardware.pressed, onClick: hardware.onClick }] : []),
+        ...sections.map((b) => ({ text: b.text, axis: b.axis, icon: b.icon, pressed: b.pressed, onClick: b.onClick })),
+      ];
+      return dock(
+        [dockGroup([dockButton(fit)]), dockMore(items, this.moreOpen, (open) => {
+          this.moreOpen = open;
+          this.requestUpdate();
+        })],
+        "Diff view tools",
+        pill,
+      );
+    }
     return dock(
       [
-        dockGroup([
-          dockButton({ id: "d-fit", icon: "fit", text: "Fit", tip: "Fit everything in view", onClick: () => this.viewer?.fit() }),
-          dockButton({ id: "d-zoom", icon: "zoom-to-change", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) }),
-        ]),
-        dockGroup([
-          dockSelect({
-            label: "Look from",
-            icon: "look-from",
-            placeholder: "Look from",
-            options: VIEWS.map((v) => ({ value: v, text: v })),
-            onChange: (value) => this.viewer?.view(value as View),
-          }),
-        ]),
+        dockGroup([fit, zoom].map(dockButton)),
+        dockGroup([dockSelect({ label: "Look from", icon: "look-from", placeholder: "Look from", options: views, onChange: look })]),
         this.mode === "overlay" || (this.mode === "changes" && assembly)
           ? html`<span class="range">
               <span class="label">${this.mode === "overlay" ? "Opacity" : "Context"}</span>
@@ -385,63 +446,11 @@ export class CadderChanges extends LitElement {
               })}
             </span>`
           : nothing,
-        assembly && this.mode === "changes"
-          ? dockGroup([
-              dockButton({
-                id: "d-hardware",
-                icon: "hardware",
-                text: "Hardware",
-                tip: "Draw the unchanged hardware too",
-                pressed: this.hardware,
-                onClick: () => {
-                  this.hardware = !this.hardware;
-                  this.applyOptions();
-                  this.requestUpdate();
-                },
-              }),
-            ])
-          : nothing,
-        dockGroup(
-          (["x", "y", "z"] as const).map((axis) =>
-            dockButton({
-              id: `d-section-${axis}`,
-              icon: "section-plane",
-              text: "Section",
-              axis: axis.toUpperCase(),
-              tip: `Cut along ${axis}`,
-              pressed: section?.axis === axis,
-              onClick: () => this.setSection(axis),
-            }),
-          ),
-        ),
+        hardware ? dockGroup([dockButton(hardware)]) : nothing,
+        dockGroup(sections.map(dockButton)),
       ],
       "Diff view tools",
-      section
-        ? html`<div class="section-pill">
-            <span>Section ${section.axis.toUpperCase()}</span>
-            ${slider({
-              label: "Section position",
-              class: "section",
-              min: section.range[0],
-              max: section.range[1],
-              step: (section.range[1] - section.range[0]) / 400,
-              value: section.position,
-              onInput: (value) => {
-                section.position = value;
-                this.applyOptions();
-              },
-            })}
-            ${button(html`<span class="ui-icon flip" aria-hidden="true"></span>Flip`, {
-              kind: "ghost",
-              small: true,
-              title: "Cut away the other side",
-              onClick: () => {
-                section.flip = !section.flip;
-                this.applyOptions();
-              },
-            })}
-          </div>`
-        : undefined,
+      pill,
     );
   }
 

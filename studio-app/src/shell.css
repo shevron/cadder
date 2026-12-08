@@ -438,15 +438,10 @@
   opacity: 0.45;
   cursor: default;
 }
-/* the global focus ring is the accent, which is faint on the dark dock: the dock's own ring is its text color */
+/* the global focus ring is faint on the dock (2.4:1 in the light theme): the dock has its own, --dock-focus */
 .dock-button:focus-visible {
-  outline: 2px solid var(--on-dock);
-  outline-offset: 1px;
-}
-.dock-button[aria-pressed="true"]:focus-visible,
-.dock-button[aria-checked="true"]:focus-visible {
-  outline-color: var(--on-dock);
-  box-shadow: 0 0 0 1px var(--dock);
+  outline: 2px solid var(--dock-focus);
+  outline-offset: 2px;
 }
 .dock-button .axis {
   font-weight: 700;
@@ -666,4 +661,61 @@ wa-tooltip {
 .settings .hint {
   margin: var(--space-1) 0 0;
   font-size: var(--text-caption);
+}
+
+/* --- The dock's More menu ----------------------------------------------------------------------- */
+.dock-more {
+  position: relative;
+  display: inline-flex;
+}
+.dock-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-3));
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  z-index: var(--z-popover);
+}
+.menu-item,
+.menu-select {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-h);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: pointer;
+}
+.menu-item:hover {
+  background: var(--surface-hover);
+}
+.menu-item[aria-checked="true"] {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+  font-weight: 600;
+}
+.menu-select {
+  justify-content: space-between;
+}
+.menu-select select {
+  margin-left: var(--space-2);
+  height: var(--control-h-sm);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
 }
