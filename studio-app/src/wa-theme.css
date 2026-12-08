@@ -1,4 +1,4 @@
-/* Web Awesome follows the design tokens (design/tokens.css): its --wa-* variables are set from
+/* Web Awesome follows the design tokens (studio-app/design/tokens.css): its --wa-* variables are set from
  * ours on :root, unlayered, so they win over the layered default theme and both themes work
  * (the tokens change with data-theme; nothing here is theme specific). The variable names are
  * Web Awesome 3.15's (dist/styles/themes/default.css). */

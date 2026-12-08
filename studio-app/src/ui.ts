@@ -1,5 +1,5 @@
 // The shared UI primitives as Lit template helpers (light DOM, styled by ui.css; the spec is
-// design/components.md): Button, Toggle, SegmentedControl, StatusBadge, Message and Slider.
+// studio-app/design/components.md): Button, Toggle, SegmentedControl, StatusBadge, Message and Slider.
 // Importing this module also loads the Web Awesome components they use, so the studio and the
 // single-file report get them the same way.
 

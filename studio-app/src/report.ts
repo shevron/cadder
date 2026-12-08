@@ -3,7 +3,7 @@
 
 import "@awesome.me/webawesome/dist/styles/layers.css";
 import "@awesome.me/webawesome/dist/styles/themes/default.css";
-import "../../design/tokens.css";
+import "../design/tokens.css";
 import "./wa-theme.css";
 import "./style.css";
 import "./ui.css";

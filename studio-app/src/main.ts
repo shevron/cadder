@@ -3,7 +3,7 @@
 // the theme without Web Awesome's native element styles (the toolbar's buttons are plain)
 import "@awesome.me/webawesome/dist/styles/layers.css";
 import "@awesome.me/webawesome/dist/styles/themes/default.css";
-import "../../design/tokens.css";
+import "../design/tokens.css";
 import "./wa-theme.css";
 import "@awesome.me/webawesome/dist/components/dialog/dialog.js";
 import "@awesome.me/webawesome/dist/components/input/input.js";

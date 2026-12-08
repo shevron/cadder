@@ -1,4 +1,4 @@
-> Repo notes: in this repository the tokens are `design/tokens.css` (set `data-theme="light" | "dark" | "system"` on `<html>`), icons are in `design/icons/`, and component guidance (`design/components.md`) applies to the Lit templates in `studio-app/src/`. The live design system with component previews lives in the claude.ai artifact "cadder studio design system".
+> Repo notes: in this repository the tokens are `studio-app/design/tokens.css` (set `data-theme="light" | "dark" | "system"` on `<html>`), icons are in `studio-app/design/icons/`, and component guidance (`studio-app/design/components.md`) applies to the Lit templates in `studio-app/src/`. The live design system with component previews lives in the claude.ai artifact "cadder studio design system".
 
 # cadder studio
 
@@ -44,8 +44,12 @@ Rules:
 - Text on a `-soft` fill uses its `on-*-soft` partner. Text on `accent` uses `on-accent`.
 - Added, removed and modified always carry a sign (+, −, ~). Removed is also drawn as a dashed outline with no fill, and Before as a dashed gray outline.
 - Joint colors are always paired with a label (Fixed, Revolute, Slider).
-- Selection in 3D uses `model-selection`, a saturated blue that is the same in both themes. Draw it as an edge outline with a light tint, not a heavy emissive fill, so a selected part keeps its own color in dark theme too.
-- Diff view modes: Changes shows added, removed and modified in their own tokens, with Before as a dashed `diff-before` outline. Overlay draws what exists only before in `diff-removed` and only after in `diff-added`, translucent. Swipe, Before and After show true model colors with no tint.
+- Selection in 3D: a 2px silhouette outline in `model-selection-edge` (themed, 5.6:1 on the light viewport and 7.0:1 on the dark) plus a 15% tint of `model-selection` mixed into the part color. Never an emissive fill, which washes parts out. A 1px edge line is too faint; use a screen-space outline (post-processing outline pass) or, if the single-file report cannot afford the chunk, an inverted-hull shell. Where the outline sits against another part of a similar tone (orange on orange) the tint carries the selection; Isolate and Ghost are the tools for hard cases.
+- Diff view modes:
+  - Changes: added `diff-added`, modified `diff-modified`, removed as a dashed `diff-removed` outline with no fill, unchanged parts ghosted in `diff-context` at about 25% opacity, and the Before state as a dashed `diff-before` outline.
+  - Overlay: two translucent solids: the before state in `diff-removed` and the after state in `diff-added`, at about 45% opacity with depth write off and full-color edge lines, so each state stays identifiable where they overlap. Unchanged parts are `diff-context`, ghosted. It is not a material-level diff like Changes.
+  - Swipe, Before and After: every part in the neutral `diff-solid`. The diff data carries no part colors and the view is about geometry, so there is no tint and no "true color" version; if the data ever carries part kinds, use the `model-*` tokens then.
+- Scene lights use `scene-light-sky`, `scene-light-ground` and `scene-light-key`, the same in both themes so the `model-*` colors stay true. Intensities stay in code.
 
 ### Typography
 
@@ -85,6 +89,8 @@ The shell is the same at every size; the parts rearrange.
 
 The top bar holds: logo mark, product name, project name, the Browse / Changes segmented control, the sync status, and a cog that opens Settings in a popover. There is no search in the top bar; the filter lives in the tree panel and filters only the tree.
 
+Until the shell rework lands the app keeps its current structure (tabs, split panels, a toolbar above the viewport). Components still follow this spec inside it: toolbar buttons are `control-h-sm`, the viewport hint may wrap to its own row, and Settings stays a third segment. A narrow column never clips: buttons wrap, tables and facts stack (see Button, Table, InspectorFacts).
+
 The same panel structure serves Changes: the left or top block holds the revision pickers and the list of changes, the lower or right block holds the selected change, and the dock carries the diff view modes.
 
 ## Interaction states
@@ -108,11 +114,21 @@ The same panel structure serves Changes: the left or top block holds the revisio
 
 ## Iconography
 
-Outline icons on a 24px grid, 1.8px stroke, round caps and joins, drawn to be shown at 18 to 20px. The set under `assets/Icons/` covers the viewport tools and the shell. Files carry a fixed dark stroke so they preview here; when inlining in the app, replace the stroke color with `currentColor` so icons follow the text color. The semantic rules: an icon never replaces a label unless the width forces it, and then it gets a tooltip and an `aria-label`.
+Outline icons on a 24px grid, 1.8px stroke, round caps and joins, drawn to be shown at 18 to 20px. The set under `assets/Icons/` covers the viewport tools, the shell and the four message icons (`circle-check`, `circle-info`, `triangle-alert`, `circle-alert`). Warning and danger differ in shape as well as color. Files carry a fixed dark stroke so they preview here; when inlining in the app, replace the stroke color with `currentColor` so icons follow the text color. The semantic rules: an icon never replaces a label unless the width forces it, and then it gets a tooltip and an `aria-label`.
 
 ## Components
 
-Live previews are under `components/`: Button, SegmentedControl, ViewportDock, FloatingPanel, TreeRow, StatusBadge, InspectorFacts. Each README says what the consumer has to provide.
+Live previews are under `components/`. Each README says what the consumer has to provide.
+
+| Group | Components |
+| --- | --- |
+| Actions | Button, Toggle, SegmentedControl |
+| Forms | TextField, Select, Checkbox |
+| Status | StatusBadge, Message, FemResult |
+| Data | Table |
+| Viewport | ViewportDock, FloatingPanel, TreeRow, InspectorFacts |
+
+Rules that apply across them: a field label is always visible (the tree filter is the one exception); units are a suffix inside the field or in a table header, never in the label; one sentence with an icon is a Message, never a bare red text; a native element is used where it is the better control (Select), and Web Awesome elsewhere (`wa-button`, `wa-input`, `wa-checkbox`, `wa-slider`, `wa-dialog`).
 
 ## For other agents
 
