@@ -24,65 +24,31 @@ cadder-studio {
   flex-direction: column;
   height: 100vh;
 }
-
-.top {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: 6px var(--inset);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-.brand {
-  font-weight: 700;
-}
-.project {
-  color: var(--ink-muted);
-}
-.top nav {
-  display: flex;
-  gap: var(--space-half);
-}
-.state {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--ink-muted);
-}
-
-/* the split panels are grids: keep their rows to the window's height (the panels scroll) */
-wa-split-panel {
-  grid-template-rows: minmax(0, 1fr);
-  overflow: hidden;
-}
-.main {
+cadder-studio > main {
   flex: 1;
   min-height: 0;
-  --min: 160px;
-}
-.inner {
-  height: 100%;
-  --min: 160px; /* both panels fit beside the tree in a narrow window */
-}
-.left,
-.right {
-  height: 100%;
-  min-width: 0;
-  overflow: auto;
-  box-sizing: border-box;
-}
-.left {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: var(--space-2);
-  border-right: 1px solid var(--line);
 }
-.tree-scroll {
+cadder-studio > main > .workspace {
+  display: block;
   flex: 1;
-  overflow: auto;
 }
+
+/* the labels the 3D view draws over the handles and connections */
+.handle-label,
+.connection-label {
+  font-size: var(--text-eyebrow);
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  white-space: nowrap;
+}
+.connection-label {
+  transform: translateY(14px);
+  color: var(--ink);
+}
+
 .tree {
   --indent-size: var(--space-3);
   font-size: var(--text-body);
@@ -110,8 +76,11 @@ wa-split-panel {
   color: var(--on-warning-soft);
 }
 .right {
-  padding: 10px var(--inset);
-  border-left: 1px solid var(--line);
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-3) var(--space-3);
+}
+.pad {
+  padding: var(--space-3);
 }
 .right h2 {
   margin: var(--space-1) 0 var(--space-half);
@@ -224,98 +193,6 @@ wa-split-panel {
 }
 .muted {
   color: var(--ink-muted);
-}
-
-.center {
-  position: relative;
-  height: 100%;
-  min-width: 0; /* the split panel's column, not the content, sets the width */
-  display: flex;
-  flex-direction: column;
-}
-.toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-.toolbar .sep {
-  width: 8px;
-}
-.toolbar .hint {
-  margin-left: auto;
-  color: var(--ink-muted);
-  font-size: var(--text-caption);
-}
-/* the 3D view and what floats over it */
-.stage {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-}
-.view {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-.view canvas {
-  display: block;
-}
-.view .labels {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.handle-label,
-.connection-label {
-  font-size: var(--text-eyebrow);
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
-  white-space: nowrap;
-}
-.connection-label {
-  transform: translateY(14px);
-  color: var(--ink);
-}
-.progress {
-  position: absolute;
-  top: 8px;
-  left: 12px;
-  color: var(--ink-muted);
-  font-size: var(--text-caption);
-}
-.parameters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-5);
-  padding: 6px var(--space-3);
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-.parameters label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 360px;
-  max-width: 520px;
-}
-.parameters .name {
-  width: 10em;
-  flex: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--text-caption);
-  color: var(--ink);
-}
-.parameters .value {
-  width: 70px;
-  flex: none;
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
 }
 
 .settings {
@@ -723,16 +600,6 @@ body.report cadder-changes {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-}
-.ui-icon {
-  display: inline-block;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  background: var(--ink-muted);
-  mask: var(--icon) center / contain no-repeat;
-}
-.ui-icon.search {
-  --icon: url("../design/icons/search.svg");
 }
 .ui-table tr.total td {
   border-top: 1px solid var(--line-control);

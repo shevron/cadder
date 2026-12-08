@@ -78,6 +78,7 @@ export class DiffViewer {
   private readonly content = new THREE.Group();
   private readonly clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private readonly geometries = new WeakMap<Float32Array, THREE.BufferGeometry>();
+  private insets: [number, number] = [0, 0];
   private materials: THREE.Material[] = [];
   private edgeGeometries: THREE.BufferGeometry[] = [];
   private passes: Pass[] = [];
@@ -159,6 +160,29 @@ export class DiffViewer {
   }
 
   /** Frame everything, or (``change``) the changed material and items. */
+  /** The free area of the view: pixels at its left and right edges covered by floating panels.
+   * The camera frames and centers the model in the rest. */
+  setInsets(left: number, right: number): void {
+    this.insets = [left, right];
+    this.applyView();
+  }
+
+  /** The view offset that centers the scene in the free area. */
+  private applyView(): void {
+    const [left, right] = this.insets;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    if (!width || !height || (!left && !right)) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, (right - left) / 2, 0, width, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** The aspect of the free area (what fit() frames the model in). */
+  private freeAspect(): number {
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const free = Math.max(1, width - this.insets[0] - this.insets[1]);
+    return free / Math.max(1, height);
+  }
+
   fit(change = false): void {
     let box = new THREE.Box3();
     if (change) {
@@ -171,7 +195,7 @@ export class DiffViewer {
     if (box.isEmpty()) box = this.bounds();
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.camera.aspect));
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()));
     const distance = (Math.max(sphere.radius, 1) / Math.sin(halfFov)) * 1.1;
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     if (direction.lengthSq() === 0) direction.set(...VIEWS.iso).normalize();
@@ -345,7 +369,7 @@ export class DiffViewer {
     if (!width || !height) return;
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.applyView();
   }
 
   private render(): void {

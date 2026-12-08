@@ -7,19 +7,23 @@ import "../design/tokens.css";
 import "./wa-theme.css";
 import "@awesome.me/webawesome/dist/components/dialog/dialog.js";
 import "@awesome.me/webawesome/dist/components/input/input.js";
-import "@awesome.me/webawesome/dist/components/split-panel/split-panel.js";
 import "@awesome.me/webawesome/dist/components/tree/tree.js";
 import "@awesome.me/webawesome/dist/components/tree-item/tree-item.js";
 import "./style.css";
 import "./ui.css";
+import "./shell.css";
 import "./changes";
+import markUrl from "../design/icons/cadder-mark.svg";
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import type { PartInfo } from "./api";
 import { DiffStore } from "./diff";
 import { renderFemDialog } from "./fem";
 import { renderInfo } from "./info";
-import { badge, button, field, message, segmented, slider, toggle } from "./ui";
+import { label } from "./labels";
+import { ShellLayout } from "./layout";
+import { columnToggles, divider } from "./shell";
+import { badge, button, collapseButton, dock, dockButton, dockGroup, field, message, segmented, slider } from "./ui";
 import { parentPath, Store, type Theme } from "./store";
 import "./theme";
 import { type Badges, renderTree, type TreeState } from "./tree";
@@ -37,6 +41,11 @@ class CadderStudio extends LitElement {
   private section: { axis: Axis; position: number; range: [number, number] } | null = null;
   private shownScene: unknown = null;
   private shownView = "";
+  private layout = new ShellLayout(
+    () => this.querySelector<HTMLElement>(".workspace.browse"),
+    () => this.requestUpdate(),
+    (left, right) => this.viewer?.setInsets(left, right),
+  );
 
   // light DOM: the page's styles (Web Awesome's theme, style.css) apply
   createRenderRoot(): HTMLElement {
@@ -62,6 +71,11 @@ class CadderStudio extends LitElement {
     };
     this.applyOptions();
     this.storeChanged();
+    new ResizeObserver(() => this.layout.measure()).observe(host);
+  }
+
+  updated(): void {
+    this.layout.measure();
   }
 
   setTheme(theme: Theme): void {
@@ -160,8 +174,8 @@ class CadderStudio extends LitElement {
   render(): TemplateResult {
     const store = this.store;
     return html`
-      <header class="top">
-        <span class="brand">cadder studio</span>
+      <header class="topbar">
+        <span class="brand"><img src=${markUrl} alt="" width="22" height="22" />cadder studio</span>
         <span class="project">${store.project?.name ?? ""}</span>
         <nav aria-label="Views">
           ${segmented(
@@ -186,45 +200,74 @@ class CadderStudio extends LitElement {
             : nothing}
         </span>
       </header>
-      <wa-split-panel class="main" position-in-pixels="300" primary="start" ?hidden=${this.tab === "changes"}>
-        <aside slot="start" class="left">
-          <wa-input
-            size="s"
-            placeholder="Filter parts"
-            label="Filter parts"
-            with-clear
-            @input=${(e: Event) => {
-              this.tree.query = (e.target as HTMLInputElement).value ?? "";
-              this.requestUpdate();
-            }}
-          ><span slot="start" class="ui-icon search" aria-hidden="true"></span></wa-input>
-          <div
-            class="tree-scroll"
-            @wa-selection-change=${(e: Event) => this.treeSelected(e)}
-            @wa-expand=${(e: Event) => this.treeExpanded(e, true)}
-            @wa-collapse=${(e: Event) => this.treeExpanded(e, false)}
-          >
-            ${renderTree(store, this.tree, this.badges())}
-          </div>
-        </aside>
-        <wa-split-panel slot="end" class="inner" position="72" primary="end">
-          <section slot="start" class="center">
-            ${this.renderToolbar()}
-            <div class="stage">
-              <div id="view" class="view"></div>
-              ${this.progress[0] < this.progress[1]
-                ? html`<div class="progress">meshes ${this.progress[0]} / ${this.progress[1]}</div>`
-                : nothing}
-              ${store.error ? renderError(store.error) : nothing}
-            </div>
-            ${this.renderParameters()}
-          </section>
-          <aside slot="end" class="right">${renderInfo(store, this.partInfo)}</aside>
-        </wa-split-panel>
-      </wa-split-panel>
-      <cadder-changes class="main" .store=${this.diff} ?hidden=${this.tab !== "changes"}></cadder-changes>
+      <main>
+        ${this.renderBrowse()}
+        <cadder-changes class="workspace" .store=${this.diff} ?hidden=${this.tab !== "changes"}></cadder-changes>
+      </main>
       ${this.tab === "settings" ? this.renderSettings() : nothing}
       ${renderFemDialog(store)}
+    `;
+  }
+
+  /** Browse: the 3D view, and the tree, the details, the parameters and the dock floating over it. */
+  private renderBrowse(): TemplateResult {
+    const store = this.store;
+    const layout = this.layout;
+    const narrow = layout.narrow;
+    const treeFolded = layout.state.treeCollapsed && !narrow;
+    const infoFolded = layout.state.infoCollapsed && !narrow;
+    const toggles = columnToggles(layout);
+    const info = renderInfo(store, this.partInfo);
+    return html`
+      <div class="workspace browse" ?hidden=${this.tab === "changes"}>
+        <div id="view" class="view" ></div>
+        <div class="shell ${layout.columnOpen ? "" : "column-hidden"}">
+          ${toggles.bar}${toggles.open}
+          <aside class="panel tree ${treeFolded ? "collapsed" : ""}" aria-label="Project tree">
+            <div class="panel-head">
+              <span class="panel-title chip-title">Project tree</span>
+              <wa-input
+                class="panel-filter"
+                size="small"
+                placeholder="Filter parts"
+                label="Filter parts"
+                with-clear
+                @input=${(e: Event) => {
+                  this.tree.query = (e.target as HTMLInputElement).value ?? "";
+                  this.requestUpdate();
+                }}
+              ><span slot="start" class="ui-icon search" aria-hidden="true"></span></wa-input>
+              ${collapseButton("Project tree", treeFolded, () => layout.toggleTree(), "left")}
+            </div>
+            <div
+              class="panel-body tree-scroll"
+              @wa-selection-change=${(e: Event) => this.treeSelected(e)}
+              @wa-expand=${(e: Event) => this.treeExpanded(e, true)}
+              @wa-collapse=${(e: Event) => this.treeExpanded(e, false)}
+            >
+              ${renderTree(store, this.tree, this.badges())}
+            </div>
+          </aside>
+          ${divider(layout)}
+          ${this.renderDock()}
+          <aside class="panel info ${infoFolded ? "collapsed" : ""}" aria-label="Details">
+            <div class="panel-head">
+              <span class="panel-title">Details</span>
+              ${collapseButton("Details", infoFolded, () => layout.toggleInfo(), "right")}
+            </div>
+            <div class="panel-body right">${info.body}</div>
+            <div class="panel-actions">${info.actions}</div>
+          </aside>
+          ${this.renderParameters()}
+          <div class="over">
+            ${store.selection === "" && store.scene && !store.error
+              ? html`<span class="chip">Click a part to select it; click again for its parent</span>`
+              : nothing}
+            ${this.progress[0] < this.progress[1] ? html`<span class="chip">meshes ${this.progress[0]} / ${this.progress[1]}</span>` : nothing}
+            ${store.error ? renderError(store.error) : nothing}
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -245,68 +288,95 @@ class CadderStudio extends LitElement {
     };
   }
 
-  private renderToolbar(): TemplateResult {
+  /** The viewport tools: the dock at the bottom center. */
+  private renderDock(): TemplateResult {
     const settings = this.store.settings;
-    return html`
-      <div class="toolbar">
-        ${button("Fit", { small: true, title: "Fit the selection (or everything) in view", onClick: () => this.viewer?.fit() })}
-        <span class="sep"></span>
-        ${(["x", "y", "z"] as const).map((axis) =>
-          toggle(`Section ${axis.toUpperCase()}`, this.section?.axis === axis, () => this.setSection(axis), `Cut along ${axis}`),
-        )}
-        ${this.section
-          ? slider({
+    const section = this.section;
+    return dock(
+      [
+        dockGroup([
+          dockButton({ id: "d-fit", icon: "fit", text: "Fit", tip: "Fit the selection (or everything) in view", onClick: () => this.viewer?.fit() }),
+        ]),
+        dockGroup(
+          (["x", "y", "z"] as const).map((axis) =>
+            dockButton({
+              id: `d-section-${axis}`,
+              icon: "section-plane",
+              text: "Section",
+              axis: axis.toUpperCase(),
+              tip: `Cut along ${axis}`,
+              pressed: section?.axis === axis,
+              onClick: () => this.setSection(axis),
+            }),
+          ),
+        ),
+        dockGroup([
+          dockButton({ id: "d-handles", icon: "handles", text: "Handles", tip: "The selected part's handles (z: face normal)", pressed: settings.showHandles, onClick: () => this.toggle("showHandles") }),
+          dockButton({ id: "d-connections", icon: "connections", text: "Connections", tip: "The selection's connections", pressed: settings.showConnections, onClick: () => this.toggle("showConnections") }),
+          dockButton({ id: "d-edges", icon: "edges", text: "Edges", tip: "Draw edges", pressed: settings.edges, onClick: () => this.toggle("edges") }),
+          dockButton({ id: "d-ghost", icon: "ghost", text: "Ghost", tip: "Fade everything but the selection", pressed: settings.ghost, onClick: () => this.toggle("ghost") }),
+          dockButton({
+            id: "d-isolate",
+            icon: "isolate",
+            text: "Isolate",
+            tip: "Show only the selection (click: select, again or alt-click: parent, empty space: whole assembly)",
+            pressed: this.isolate,
+            onClick: () => {
+              this.isolate = !this.isolate;
+              this.applyOptions();
+              this.requestUpdate();
+            },
+          }),
+        ]),
+      ],
+      "Viewport tools",
+      section
+        ? html`<div class="section-pill">
+            <span>Section ${section.axis.toUpperCase()}</span>
+            ${slider({
               label: "Section position",
               class: "section",
-              min: this.section.range[0],
-              max: this.section.range[1],
-              step: (this.section.range[1] - this.section.range[0]) / 400,
-              value: this.section.position,
+              min: section.range[0],
+              max: section.range[1],
+              step: (section.range[1] - section.range[0]) / 400,
+              value: section.position,
               onInput: (value) => {
-                this.section!.position = value;
+                section.position = value;
                 this.applyOptions();
               },
-            })
-          : nothing}
-        <span class="sep"></span>
-        ${toggle("Handles", settings.showHandles, () => this.toggle("showHandles"), "The selected part's handles (z: face normal)")}
-        ${toggle("Connections", settings.showConnections, () => this.toggle("showConnections"), "The selection's connections")}
-        ${toggle("Edges", settings.edges, () => this.toggle("edges"), "Draw edges")}
-        ${toggle("Ghost", settings.ghost, () => this.toggle("ghost"), "Fade everything but the selection")}
-        ${toggle("Isolate", this.isolate, () => {
-          this.isolate = !this.isolate;
-          this.applyOptions();
-          this.requestUpdate();
-        }, "Show only the selection")}
-        <span class="hint">click: select · again or alt-click: parent · empty space: whole assembly</span>
-      </div>
-    `;
+            })}
+          </div>`
+        : undefined,
+    );
   }
 
+  /** The model's parameters: a small panel at the bottom left. */
   private renderParameters(): TemplateResult | typeof nothing {
     const scene = this.store.scene;
     if (!scene || !scene.parameters.length || this.store.view.type !== "assembly") return nothing;
     return html`
-      <div class="parameters">
-        ${scene.parameters.map((p) => {
-          const value = this.store.values[p.name] ?? p.value ?? p.default;
-          const [low, high] = p.range ?? [p.default - 100, p.default + 100];
-          return html`
-            <label title=${p.description}>
-              <span class="name">${p.name}</span>
-              ${slider({
-                label: p.name,
-                min: low,
-                max: high,
-                step: (high - low) / 200,
-                value,
-                onInput: (v) => this.store.setValue(p.name, v),
-              })}
-              <span class="value">${Number(value.toPrecision(4))} ${p.unit}</span>
-            </label>
-          `;
-        })}
-      </div>
+      <section class="panel params" aria-label="Parameters">
+        <div class="panel-body">
+          ${scene.parameters.map((p) => {
+            const value = this.store.values[p.name] ?? p.value ?? p.default;
+            const [low, high] = p.range ?? [p.default - 100, p.default + 100];
+            return html`
+              <label title=${p.description}>
+                <span class="name">${label(p.name)}</span>
+                <span class="value">${Number(value.toPrecision(4))} ${p.unit}</span>
+                ${slider({
+                  label: label(p.name),
+                  min: low,
+                  max: high,
+                  step: (high - low) / 200,
+                  value,
+                  onInput: (v) => this.store.setValue(p.name, v),
+                })}
+              </label>
+            `;
+          })}
+        </div>
+      </section>
     `;
   }
 

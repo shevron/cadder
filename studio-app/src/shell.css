@@ -1,0 +1,518 @@
+/* The shell (spec: design/DESIGN.md, Layout): the 3D view fills the workspace, and the panels, the
+   dock and the legend float over it. The wrapper takes no pointer events: only the things on it
+   do, so orbiting, panning and picking work in the gaps. Tokens only. */
+
+/* --- The top bar ----------------------------------------------------------------------------- */
+.topbar {
+  position: relative;
+  z-index: var(--z-topbar);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  height: var(--topbar-h);
+  padding: 0 var(--inset);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.topbar .brand img {
+  display: block;
+}
+.topbar .project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+.topbar nav {
+  display: flex;
+}
+.topbar .state {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* --- The workspace ----------------------------------------------------------------------------- */
+.workspace {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--viewport);
+}
+.workspace .view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.workspace .view canvas {
+  display: block;
+}
+.workspace .view .labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.shell {
+  --free-left: var(--inset); /* the free area of the view, set by layout.ts */
+  --free-right: var(--inset);
+  --dock-left: var(--inset);
+  --dock-right: var(--inset);
+  --below-tree: 0px;
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-panel);
+  pointer-events: none;
+}
+
+/* --- Panels ------------------------------------------------------------------------------------ */
+.panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  pointer-events: auto;
+}
+.panel.tree {
+  top: var(--inset);
+  left: var(--inset);
+  bottom: calc(var(--inset) + var(--below-tree));
+  width: var(--tree-w);
+}
+.panel.info {
+  top: var(--inset);
+  right: var(--inset);
+  bottom: var(--inset);
+  width: var(--inspector-w);
+}
+.panel.params {
+  left: var(--inset);
+  bottom: var(--inset);
+  width: var(--tree-w);
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.panel-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  flex: none;
+  padding: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.panel-actions:empty {
+  display: none;
+}
+.panel.info .panel-body,
+.panel.changes-detail .panel-body {
+  container-type: inline-size;
+}
+
+/* a folded panel is a chip: its title and the button that opens it */
+.panel.collapsed {
+  bottom: auto;
+  width: auto;
+  animation: chip-in 150ms;
+}
+.panel.collapsed .panel-head {
+  border-bottom: none;
+}
+.panel.collapsed .panel-body,
+.panel.collapsed .panel-actions,
+.panel.collapsed .panel-filter {
+  display: none;
+}
+.panel:not(.collapsed) .panel-title.chip-title {
+  display: none;
+}
+@keyframes chip-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* the filter in the tree panel's header */
+.panel-filter {
+  flex: 1;
+  min-width: 0;
+}
+.panel-filter::part(form-control-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.panel-filter {
+  --wa-form-control-height: var(--control-h-sm);
+  --wa-form-control-border-radius: var(--radius-md);
+}
+
+/* --- The narrow column: one column on the right, the divider between its panels -------------------- */
+.divider-h,
+.column-bar,
+.column-open {
+  display: none;
+}
+@media (max-width: 1279px) {
+  .shell {
+    --col-w: var(--inspector-w);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--col-w);
+    grid-template-rows: auto var(--tree-h, 240px) var(--inset) minmax(0, 1fr);
+    box-sizing: border-box;
+    padding: var(--inset);
+  }
+  .shell > .panel.tree,
+  .shell > .panel.info {
+    position: relative;
+    inset: auto;
+    width: auto;
+    height: auto;
+    grid-column: 2;
+  }
+  .shell > .panel.tree {
+    grid-row: 2;
+    min-height: 96px;
+  }
+  .shell > .panel.info {
+    grid-row: 4;
+    min-height: 160px;
+  }
+  .panel .collapse {
+    display: none;
+  }
+  .divider-h {
+    display: flex;
+    grid-column: 2;
+    grid-row: 3;
+    align-items: center;
+    justify-content: center;
+    cursor: row-resize;
+    pointer-events: auto;
+    touch-action: none;
+  }
+  .divider-h::after {
+    content: "";
+    width: 36px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--line-control);
+  }
+  .divider-h:hover::after,
+  .divider-h:focus-visible::after {
+    background: var(--ink-muted);
+  }
+  .column-bar {
+    display: flex;
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+    margin-bottom: var(--space-1);
+  }
+  .column-bar .ui-icon-button,
+  .column-open .ui-icon-button {
+    pointer-events: auto;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+  }
+  .column-bar {
+    pointer-events: none;
+  }
+  .column-open {
+    position: absolute;
+    top: var(--inset);
+    right: var(--inset);
+    display: block;
+    pointer-events: none;
+  }
+  .shell > .panel.tree,
+  .shell > .panel.info,
+  .shell > .divider-h,
+  .shell > .column-bar {
+    transition: transform 150ms, opacity 150ms, visibility 150ms;
+  }
+  .shell.column-hidden > .panel.tree,
+  .shell.column-hidden > .panel.info,
+  .shell.column-hidden > .divider-h,
+  .shell.column-hidden > .column-bar {
+    transform: translateX(calc(var(--col-w) + var(--inset)));
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@media (max-width: 800px) {
+  .shell {
+    --col-w: var(--column-w-compact);
+  }
+}
+@media (max-width: 700px) {
+  /* not designed yet: the column is an overlay over the view, closed until its button is pressed */
+  .shell {
+    --col-w: min(var(--inspector-w), calc(100% - 2 * var(--inset)));
+  }
+}
+
+/* --- Over the view: the hint, the legend, the progress, an error ------------------------------------ */
+.over {
+  position: absolute;
+  top: var(--inset);
+  left: var(--free-left);
+  right: var(--free-right);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+.over > * {
+  pointer-events: auto;
+}
+.chip {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  color: var(--ink-muted);
+  font-size: var(--text-caption);
+}
+.over .error {
+  align-self: stretch;
+  max-height: 60vh;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+.over .error .ui-message {
+  margin: 0;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  z-index: var(--z-labels);
+}
+.legend .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+}
+.legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-xs);
+}
+
+/* --- The dock ---------------------------------------------------------------------------------------- */
+.dock-zone {
+  position: absolute;
+  bottom: var(--inset);
+  left: var(--dock-left);
+  right: var(--dock-right);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+.dock-zone > * {
+  pointer-events: auto;
+}
+.dock {
+  --dock-line: transparent;
+  display: flex;
+  align-items: center;
+  gap: var(--space-half);
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--space-1);
+  border: 1px solid var(--dock-line);
+  border-radius: var(--radius-lg);
+  background: var(--dock);
+  color: var(--on-dock);
+  box-shadow: var(--shadow-dock);
+  overflow-x: auto;
+}
+[data-theme="dark"] .dock {
+  --dock-line: var(--line);
+}
+@media (prefers-color-scheme: dark) {
+  [data-theme="system"] .dock {
+    --dock-line: var(--line);
+  }
+}
+.dock-group {
+  display: flex;
+  gap: var(--space-half);
+}
+.dock-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1) var(--space-half);
+  background: color-mix(in srgb, var(--on-dock) 25%, transparent);
+}
+.dock-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  height: var(--control-h);
+  padding: 0 var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--on-dock);
+  font: inherit;
+  font-size: var(--text-body);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dock-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--on-dock) 10%, transparent);
+}
+.dock-button[aria-pressed="true"],
+.dock-button[aria-checked="true"] {
+  background: var(--dock-pressed);
+  color: var(--on-dock-pressed);
+}
+.dock-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* the global focus ring is the accent, which is faint on the dark dock: the dock's own ring is its text color */
+.dock-button:focus-visible {
+  outline: 2px solid var(--on-dock);
+  outline-offset: 1px;
+}
+.dock-button[aria-pressed="true"]:focus-visible,
+.dock-button[aria-checked="true"]:focus-visible {
+  outline-color: var(--on-dock);
+  box-shadow: 0 0 0 1px var(--dock);
+}
+.dock-button .axis {
+  font-weight: 700;
+}
+.dock.icons .dock-button {
+  min-width: var(--icon-btn);
+  height: var(--icon-btn);
+  padding: 0 var(--space-1);
+}
+.dock.icons .dock-button .label {
+  display: none;
+}
+.dock .range {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  color: var(--on-dock);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.dock .range wa-slider {
+  width: 96px;
+}
+.section-pill {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  font-size: var(--text-caption);
+}
+.section-pill wa-slider {
+  width: 160px;
+}
+wa-tooltip {
+  --wa-z-index-tooltip: var(--z-popover);
+}
+
+/* the parameters panel */
+.panel.params .panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+.panel.params label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-half) var(--space-2);
+  align-items: center;
+}
+.panel.params .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+}
+.panel.params .value {
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+.panel.params wa-slider {
+  grid-column: 1 / -1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell > *,
+  .panel.collapsed {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+[hidden] {
+  display: none !important;
+}

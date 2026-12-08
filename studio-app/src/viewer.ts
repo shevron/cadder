@@ -157,6 +157,7 @@ export class Viewer {
   private meshes = new Map<string, THREE.Mesh>(); // by node path
   private data: SceneData | null = null;
   private fitted = false;
+  private insets: [number, number] = [0, 0];
   private untouched = false; // fitted and not moved since: a resize fits again
   private selection = "";
   private highlight: Set<string> = new Set();
@@ -302,6 +303,30 @@ export class Viewer {
     return new THREE.Box3().setFromObject(this.model);
   }
 
+  /** The free area of the view: pixels at its left and right edges covered by floating panels.
+   * The camera frames and centers the model in the rest. */
+  setInsets(left: number, right: number): void {
+    this.insets = [left, right];
+    this.applyView();
+    if (this.untouched) this.fit();
+  }
+
+  /** The view offset that centers the scene in the free area. */
+  private applyView(): void {
+    const [left, right] = this.insets;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    if (!width || !height || (!left && !right)) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, (right - left) / 2, 0, width, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** The aspect of the free area (what fit() frames the model in). */
+  private freeAspect(): number {
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const free = Math.max(1, width - this.insets[0] - this.insets[1]);
+    return free / Math.max(1, height);
+  }
+
   /** Point the camera at the selection (or everything). */
   fit(): void {
     const box = new THREE.Box3();
@@ -312,7 +337,7 @@ export class Viewer {
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     if (direction.lengthSq() === 0) direction.set(0.5, -0.7, 0.5).normalize();
     // the narrower of the vertical and horizontal fields of view (a tall view is narrow)
-    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.camera.aspect));
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()));
     const distance = (sphere.radius / Math.sin(halfFov)) * 1.1;
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
@@ -488,7 +513,7 @@ export class Viewer {
     this.labels.setSize(width, height);
     this.outlinePx.value.set((2 * OUTLINE_PX) / width, (2 * OUTLINE_PX) / height);
     this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.applyView();
     if (this.untouched) this.fit();
   }
 

@@ -1,6 +1,6 @@
 # Component guidelines
 
-Specs for the shared UI primitives. Token names refer to design/tokens.css.
+Specs for the shared UI primitives. Token names refer to studio-app/design/tokens.css.
 
 ---
 

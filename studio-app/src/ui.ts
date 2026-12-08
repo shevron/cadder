@@ -9,6 +9,7 @@ import "@awesome.me/webawesome/dist/components/checkbox/checkbox.js";
 import "@awesome.me/webawesome/dist/components/input/input.js";
 import "@awesome.me/webawesome/dist/components/slider/slider.js";
 import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
+import "@awesome.me/webawesome/dist/components/tooltip/tooltip.js";
 import { html, nothing, type TemplateResult } from "lit";
 
 // --- Button ----------------------------------------------------------------------------------
@@ -206,4 +207,96 @@ export function field(o: FieldOptions): TemplateResult {
     .value=${o.value}
     @change=${(e: Event) => o.onChange((e.target as HTMLInputElement).value)}
     >${o.unit ? html`<span slot="end" class="ui-unit">${o.unit}</span>` : nothing}</wa-input>`;
+}
+
+// --- Icons -----------------------------------------------------------------------------------
+
+export type IconName =
+  | "cadder-mark" | "chevron-down" | "close" | "connections" | "edges" | "fit" | "ghost" | "handles"
+  | "isolate" | "search" | "section-plane" | "settings";
+
+/** An icon of design/icons, drawn in the text color (a CSS mask: `.ui-icon.<name>`). */
+export function icon(name: IconName, size: "sm" | "md" = "sm"): TemplateResult {
+  return html`<span class="ui-icon ${name} ${size}" aria-hidden="true"></span>`;
+}
+
+/** A ghost icon button (an aria-label is required): the cog, the collapse chevrons. */
+export function iconButton(name: IconName, label: string, onClick: () => void, extra: { expanded?: boolean; class?: string; id?: string } = {}): TemplateResult {
+  return html`<button
+    id=${extra.id ?? nothing}
+    type="button"
+    class="ui-icon-button ${extra.class ?? ""}"
+    aria-label=${label}
+    title=${label}
+    aria-expanded=${extra.expanded === undefined ? nothing : String(extra.expanded)}
+    @click=${onClick}
+  >${icon(name)}</button>`;
+}
+
+// --- Dock ------------------------------------------------------------------------------------
+
+export interface DockButton {
+  id: string; // unique: the tooltip is attached to it
+  icon: IconName;
+  text: string; // the label, and the aria-label when only the icon shows
+  axis?: string; // a letter drawn beside the icon (the section planes)
+  tip?: string; // the tooltip's text, if more than the label
+  pressed?: boolean; // a toggle or a radio
+  radio?: boolean; // one of a radiogroup: aria-checked, not aria-pressed
+  disabled?: boolean;
+  onClick: () => void;
+}
+
+/** One button of the viewport dock: an icon with a text label (hidden when the dock shows icons only). */
+export function dockButton(b: DockButton): TemplateResult {
+  const state = b.radio ? { role: "radio", "aria-checked": String(!!b.pressed) } : { "aria-pressed": b.pressed === undefined ? undefined : String(b.pressed) };
+  return html`<button
+      id=${b.id}
+      type="button"
+      class="dock-button"
+      aria-label=${b.axis ? `${b.text} ${b.axis}` : b.text}
+      role=${state.role ?? nothing}
+      aria-checked=${state["aria-checked"] ?? nothing}
+      aria-pressed=${state["aria-pressed"] ?? nothing}
+      ?disabled=${b.disabled}
+      @click=${b.onClick}
+    >${icon(b.icon, "md")}<span class="label">${b.text}</span>${b.axis ? html`<span class="axis">${b.axis}</span>` : nothing}</button
+    ><wa-tooltip for=${b.id} placement="top">${b.tip ?? (b.axis ? `${b.text} ${b.axis}` : b.text)}</wa-tooltip>`;
+}
+
+/** The dock: groups of buttons with a thin divider between them. */
+export function dock(groups: (TemplateResult | typeof nothing)[], label = "Viewport tools", above?: TemplateResult): TemplateResult {
+  const shown = groups.filter((g) => g !== nothing);
+  return html`<div class="dock-zone">${above ?? nothing}<div class="dock" role="toolbar" aria-label=${label}
+    @keydown=${dockKeys}>${shown.map((g, i) => html`${i ? html`<span class="dock-divider" role="separator" aria-orientation="vertical"></span>` : nothing}${g}`)}</div></div>`;
+}
+
+/** A group of dock buttons; a radiogroup when it holds one exclusive choice. */
+export function dockGroup(buttons: TemplateResult[], radiogroup?: string): TemplateResult {
+  return html`<div class="dock-group" role=${radiogroup ? "radiogroup" : nothing} aria-label=${radiogroup ?? nothing}>${buttons}</div>`;
+}
+
+/** Arrow keys, Home and End move between the dock's buttons. */
+function dockKeys(event: KeyboardEvent): void {
+  const keys: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
+  const buttons = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  if (at < 0) return;
+  let next = -1;
+  if (event.key in keys) next = (at + keys[event.key] + buttons.length) % buttons.length;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = buttons.length - 1;
+  if (next < 0) return;
+  event.preventDefault();
+  buttons[next].focus();
+}
+
+// --- Panels ----------------------------------------------------------------------------------
+
+/** A panel's collapse button: the chevron points where the panel goes. */
+export function collapseButton(title: string, collapsed: boolean, onClick: () => void, direction: "up" | "left" | "right"): TemplateResult {
+  return iconButton("chevron-down", `${collapsed ? "Show" : "Hide"} ${title.toLowerCase()}`, onClick, {
+    expanded: !collapsed,
+    class: `collapse ${direction} ${collapsed ? "closed" : "open"}`,
+  });
 }

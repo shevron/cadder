@@ -3,6 +3,7 @@
 // (#/assembly/machine/frame/end_left?slide_position=0.3, #/part/bracket); the settings in
 // localStorage.
 
+import { storedLayout, type LayoutState } from "./layout";
 import { applyTheme, storedTheme, type Theme } from "./theme";
 import {
   api,
@@ -30,10 +31,11 @@ export interface Settings {
   edges: boolean;
   ghost: boolean; // the rest of the scene faded while something is selected
   theme: Theme; // the color theme (theme.ts)
+  ui: LayoutState; // the shell's layout (layout.ts)
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false, theme: "system" };
+const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false, theme: "system", ui: storedLayout() };
 
 export class Store extends EventTarget {
   project: ProjectData | null = null;
@@ -117,7 +119,7 @@ export class Store extends EventTarget {
   }
 
   updateSettings(changes: Partial<Settings>): void {
-    this.settings = { ...this.settings, ...changes, theme: storedTheme() }; // the theme is set by setTheme
+    this.settings = { ...this.settings, ...changes, theme: storedTheme(), ui: storedLayout() }; // the theme and the layout are set by their own modules
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
     this.changed();
   }
@@ -404,7 +406,7 @@ export function parentPath(path: string): string {
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"), theme: storedTheme() };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"), theme: storedTheme(), ui: storedLayout() };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

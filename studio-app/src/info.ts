@@ -18,21 +18,26 @@ function row(name: string, value: unknown): TemplateResult | typeof nothing {
   return html`<tr><th>${label(name)}</th><td>${value}</td></tr>`;
 }
 
+export interface Info {
+  body: TemplateResult; // scrolls
+  actions: TemplateResult | typeof nothing; // pinned under it: at most two buttons
+}
+
 /** The information about the selected node (or the part shown). */
-export function renderInfo(store: Store, part: PartInfo | null): TemplateResult {
+export function renderInfo(store: Store, part: PartInfo | null): Info {
   const scene = store.scene;
-  if (!scene) return html`<p class="muted">Nothing shown.</p>`;
+  if (!scene) return { body: html`<p class="muted pad">Nothing shown.</p>`, actions: nothing };
   const node = store.selectedNode();
-  if (!node) return html`<p class="muted">${store.selection} isn't in this assembly.</p>`;
+  if (!node) return { body: html`<p class="muted pad">${store.selection} isn't in this assembly.</p>`, actions: nothing };
   if (node.kind === "assembly") return renderAssembly(store, scene, node);
   return renderPart(store, scene, node, part);
 }
 
-function renderAssembly(store: Store, scene: SceneData, node: NodeData): TemplateResult {
+function renderAssembly(store: Store, scene: SceneData, node: NodeData): Info {
   const parts = [...walk(node)].filter((n) => n.kind === "part");
   const bom = scene.boms[node.path];
   const problems = node.path === "" ? scene.problems : scene.problems.filter((p) => p.startsWith(node.path + "/"));
-  return html`
+  const body = html`
     <h2>${node.path === "" ? scene.name : node.name}</h2>
     <p class="class">${badge("Assembly", "accent")} ${node.class}${node.path ? html` · ${node.component}` : nothing}</p>
     <p>${node.path === "" ? scene.description : node.description}</p>
@@ -62,19 +67,21 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData): Templat
       )}
       <tr class="total"><td class="num">${bom.total}</td><td class="muted">in all, sub-assemblies included</td></tr>
     </table>
-    ${store.view.type === "assembly"
-      ? html`<p class="actions">${download("Download BOM (CSV)", bomCsvUrl(store.view.name, store.values, node.path))}</p>`
-      : nothing}
     ${node.path === "" && store.view.type === "assembly" ? renderPlates(store) : nothing}
   `;
+  const actions =
+    store.view.type === "assembly"
+      ? download("Download BOM (CSV)", bomCsvUrl(store.view.name, store.values, node.path), { small: true })
+      : nothing;
+  return { body, actions };
 }
 
-function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartInfo | null): TemplateResult {
+function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartInfo | null): Info {
   const quantity = [...walk(scene.root)].filter((n) => n.part === node.part).length;
   const connections = scene.connections.filter((c) => c.own.path === node.path || c.target.path === node.path);
   const info = scene.parts[node.part!];
   const size = part ? part.bbox[1].map((high, i) => high - part.bbox[0][i]) : null;
-  return html`
+  const body = html`
     <h2>${node.name}</h2>
     <p class="class">${badge(kindLabel(info?.kind), info?.kind === "printed" ? "printed" : "neutral")} ${info?.class ?? node.class}${node.name !== node.component ? html` · ${node.component}` : nothing}</p>
     <p>${info?.description}</p>
@@ -97,12 +104,6 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
           `
         : html`<tr><td colspan="2"><wa-spinner></wa-spinner></td></tr>`}
     </table>
-    <p class="actions">
-      ${store.view.type === "assembly"
-        ? button("Show on its own", { small: true, onClick: () => store.show({ type: "part", id: node.part! }) })
-        : nothing}
-      ${download("Download STL", stlUrl(node.part!), { small: true, title: "Its geometry as printed (print pose)" })}
-    </p>
     ${part?.material !== undefined ? renderFem(store, node.part!) : nothing}
     ${connections.length ? renderConnections(node, connections) : nothing}
     ${part && part.handles.length
@@ -118,6 +119,11 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
           </table>`
       : nothing}
   `;
+  const actions = html`${store.view.type === "assembly"
+      ? button("Show on its own", { small: true, onClick: () => store.show({ type: "part", id: node.part! }) })
+      : nothing}
+    ${download("Download STL", stlUrl(node.part!), { small: true, title: "Its geometry as printed (print pose)" })}`;
+  return { body, actions };
 }
 
 function renderConnections(node: NodeData, connections: ConnectionData[]): TemplateResult {
