@@ -3,7 +3,7 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 import { DEFAULT_DIVIDER, type ShellLayout } from "./layout";
-import { iconButton } from "./ui";
+import { iconButton, segmented } from "./ui";
 
 const STEP = 24;
 const px = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
@@ -62,4 +62,17 @@ export function columnToggles(layout: ShellLayout): { bar: TemplateResult; open:
     bar: html`<div class="column-bar">${iconButton("chevron-down", "Hide the side column", () => layout.toggleColumn(), { expanded: true, class: "collapse-column" })}</div>`,
     open: open ? nothing : html`<div class="column-open">${iconButton("chevron-down", "Show the side column", () => layout.toggleColumn(), { expanded: false, class: "collapse-column" })}</div>`,
   };
+}
+
+/** The Changes view's modes: a floating radiogroup at the top center, the legend chips under it. */
+export function viewModeBar<T extends string>(
+  modes: { value: T; label: string; title?: string }[],
+  current: T,
+  select: (value: T) => void,
+  legend: TemplateResult | typeof nothing,
+): TemplateResult {
+  return html`<div class="over mode-bar">
+    <div class="mode-bar-box">${segmented(modes, current, select, { radio: true, label: "View mode" })}</div>
+    ${legend}
+  </div>`;
 }

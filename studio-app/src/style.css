@@ -571,3 +571,16 @@ cadder-changes .swipe-line::after {
   text-align: center;
   line-height: 24px;
 }
+.picker.folded {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+.picker.folded .summary-row {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -432,6 +432,24 @@
 .ui-icon.settings {
   --icon: url("../design/icons/settings.svg");
 }
+.ui-icon.zoom-to-change {
+  --icon: url("../design/icons/zoom-to-change.svg");
+}
+.ui-icon.hardware {
+  --icon: url("../design/icons/hardware.svg");
+}
+.ui-icon.flip {
+  --icon: url("../design/icons/flip.svg");
+}
+.ui-icon.look-from {
+  --icon: url("../design/icons/look-from.svg");
+}
+.ui-icon.more {
+  --icon: url("../design/icons/more.svg");
+}
+.ui-icon.reset {
+  --icon: url("../design/icons/reset.svg");
+}
 .ui-icon.search {
   color: var(--ink-muted);
 }

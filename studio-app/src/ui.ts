@@ -75,7 +75,17 @@ export function segmented<T extends string>(
   select: (value: T) => void,
   options: { nav?: boolean; label?: string; radio?: boolean } = {},
 ): TemplateResult {
-  return html`<div class="ui-segmented" role=${options.nav ? nothing : options.radio ? "radiogroup" : "group"} aria-label=${options.label ?? nothing}>
+  const keys = (event: KeyboardEvent) => {
+    if (!options.radio) return;
+    const at = segments.findIndex((s) => s.value === current);
+    const move: Record<string, number> = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: segments.length - 1 };
+    if (!(event.key in move)) return;
+    event.preventDefault();
+    const next = (move[event.key] + segments.length) % segments.length;
+    select(segments[next].value);
+    void Promise.resolve().then(() => requestAnimationFrame(() => (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus()));
+  };
+  return html`<div class="ui-segmented" role=${options.nav ? nothing : options.radio ? "radiogroup" : "group"} aria-label=${options.label ?? nothing} @keydown=${keys}>
     ${segments.map(
       (segment) => html`<button
         type="button"
@@ -83,6 +93,7 @@ export function segmented<T extends string>(
         aria-current=${options.nav && segment.value === current ? "page" : nothing}
         role=${options.radio ? "radio" : nothing}
         aria-checked=${options.radio ? String(segment.value === current) : nothing}
+        tabindex=${options.radio ? (segment.value === current ? "0" : "-1") : nothing}
         aria-pressed=${options.nav || options.radio ? nothing : segment.value === current}
         title=${segment.title ?? nothing}
         @click=${() => select(segment.value)}
@@ -219,7 +230,7 @@ export function field(o: FieldOptions): TemplateResult {
 
 export type IconName =
   | "cadder-mark" | "chevron-down" | "close" | "connections" | "edges" | "fit" | "ghost" | "handles"
-  | "isolate" | "search" | "section-plane" | "settings";
+  | "isolate" | "search" | "section-plane" | "settings" | "zoom-to-change" | "hardware" | "flip" | "look-from" | "more" | "reset";
 
 /** An icon of design/icons, drawn in the text color (a CSS mask: `.ui-icon.<name>`). */
 export function icon(name: IconName, size: "sm" | "md" = "sm"): TemplateResult {
@@ -305,4 +316,31 @@ export function collapseButton(title: string, collapsed: boolean, onClick: () =>
     expanded: !collapsed,
     class: `collapse ${direction} ${collapsed ? "closed" : "open"}`,
   });
+}
+
+// --- Dock select -----------------------------------------------------------------------------
+
+export interface DockSelectOptions {
+  label: string;
+  icon: IconName;
+  placeholder: string; // the prompt shown while nothing is chosen
+  options: { value: string; text: string }[];
+  onChange: (value: string) => void;
+}
+
+/** A select in the dock's look: the icon, the prompt and a chevron; icon-only, a square button
+ * with the native select laid over it at zero opacity (the platform picker still opens). */
+export function dockSelect(o: DockSelectOptions): TemplateResult {
+  return html`<span class="dock-select">
+    ${icon(o.icon, "md")}
+    <select aria-label=${o.label} title=${o.label} @change=${(e: Event) => {
+      const el = e.target as HTMLSelectElement;
+      o.onChange(el.value);
+      el.value = "";
+    }}>
+      <option value="" disabled selected>${o.placeholder}</option>
+      ${o.options.map((x) => html`<option value=${x.value}>${x.text}</option>`)}
+    </select>
+    <span class="ui-icon chevron-down dock-chevron" aria-hidden="true"></span>
+  </span>`;
 }

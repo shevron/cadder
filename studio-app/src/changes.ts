@@ -14,8 +14,8 @@ import {
   revisionName,
 } from "./diff";
 import { ShellLayout } from "./layout";
-import { columnToggles, divider } from "./shell";
-import { changeBadge, button, checkbox, collapseButton, dock, dockButton, dockGroup, message, select, slider } from "./ui";
+import { columnToggles, divider, viewModeBar } from "./shell";
+import { changeBadge, button, checkbox, collapseButton, dock, dockButton, dockGroup, dockSelect, message, select, slider } from "./ui";
 import { type Axis, type DiffItem, type DiffMode, DiffViewer, type View } from "./diffviewer";
 
 type Selected = { kind: "part" | "assembly"; name: string } | null;
@@ -50,6 +50,7 @@ export class CadderChanges extends LitElement {
   private focused: number | null = null;
   private hardware = false;
   private showUnchanged = false;
+  private editing = false; // the pickers are unfolded again (after a comparison they fold into one row)
   private section: { axis: Axis; position: number; flip: boolean; range: [number, number] } | null = null;
   private layout = new ShellLayout(
     () => this,
@@ -238,7 +239,12 @@ export class CadderChanges extends LitElement {
             ${details === nothing ? html`<p class="muted pad">Select a change to see its details.</p>` : details}
           </div>
         </aside>
-        <div class="over">${this.selected ? this.renderLegend() : nothing}</div>
+        ${viewModeBar(
+          MODES.map(([value, label, title]) => ({ value, label, title })),
+          this.mode,
+          (mode) => this.setMode(mode),
+          this.selected ? this.renderLegend() : nothing,
+        )}
         ${this.renderEmpty()}
       </div>
     `;
@@ -256,12 +262,21 @@ export class CadderChanges extends LitElement {
         options: store.revisions.map((r) => ({ value: r.name, text: r.label })),
         onChange: (value) => (store[which] = value),
       });
+    if (this.data && !this.editing) {
+      const name = (r: { label: string; commit: string }) =>
+        r.label === "WORKTREE" ? "working tree" : r.commit === r.label ? r.label : `${r.label} ${r.commit.slice(0, 7)}`;
+      return html`<div class="picker folded">
+        <span class="summary-row" title=${`${revisionName(this.data.a)} to ${revisionName(this.data.b)}`}>${name(this.data.a)} to ${name(this.data.b)}</span>
+        ${running ? html`<wa-spinner></wa-spinner>` : nothing}
+        ${button("Edit", { kind: "ghost", small: true, onClick: () => { this.editing = true; this.requestUpdate(); } })}
+      </div>`;
+    }
     return html`
       <div class="picker">
         <label>From ${pick("a", "From revision")}</label>
         <label>To ${pick("b", "To revision")}</label>
         <div class="row">
-          ${button("Compare", { kind: "primary", disabled: running || !store.revisions.length, onClick: () => void store.compare() })}
+          ${button("Compare", { kind: "primary", disabled: running || !store.revisions.length, onClick: () => { this.editing = false; void store.compare(); } })}
           ${running ? html`<wa-spinner></wa-spinner><span class="muted">${status.step}…</span>` : nothing}
         </div>
         ${status.state === "error" || store.error
@@ -284,7 +299,7 @@ export class CadderChanges extends LitElement {
     const source = data.source;
     return html`
       <div class="diff-summary">
-        <div class="revs"><code>${revisionName(data.a)}</code> → <code>${revisionName(data.b)}</code></div>
+        ${this.store.embedded ? html`<div class="revs"><code>${revisionName(data.a)}</code> → <code>${revisionName(data.b)}</code></div>` : nothing}
         <div>${count(data.parts, "part")}${count(data.assemblies, "assembly")}</div>
         <details>
           <summary>Commits and source changes (${source.log.length} commits, ${source.files.length} files)</summary>
@@ -340,23 +355,18 @@ export class CadderChanges extends LitElement {
     const section = this.section;
     return dock(
       [
-        dockGroup(
-          MODES.map(([value, label, title]) =>
-            dockButton({ id: `d-mode-${value}`, text: label, tip: title, pressed: this.mode === value, radio: true, onClick: () => this.setMode(value) }),
-          ),
-          "View mode",
-        ),
         dockGroup([
           dockButton({ id: "d-fit", icon: "fit", text: "Fit", tip: "Fit everything in view", onClick: () => this.viewer?.fit() }),
-          dockButton({ id: "d-zoom", icon: "isolate", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) }),
-          html`<span class="look">${select({
+          dockButton({ id: "d-zoom", icon: "zoom-to-change", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) }),
+        ]),
+        dockGroup([
+          dockSelect({
             label: "Look from",
-            value: "",
-            small: true,
-            placeholder: "View…",
+            icon: "look-from",
+            placeholder: "Look from",
             options: VIEWS.map((v) => ({ value: v, text: v })),
             onChange: (value) => this.viewer?.view(value as View),
-          })}</span>`,
+          }),
         ]),
         this.mode === "overlay" || (this.mode === "changes" && assembly)
           ? html`<span class="range">
@@ -379,7 +389,7 @@ export class CadderChanges extends LitElement {
           ? dockGroup([
               dockButton({
                 id: "d-hardware",
-                icon: "handles",
+                icon: "hardware",
                 text: "Hardware",
                 tip: "Draw the unchanged hardware too",
                 pressed: this.hardware,
@@ -421,7 +431,8 @@ export class CadderChanges extends LitElement {
                 this.applyOptions();
               },
             })}
-            ${button("Flip", {
+            ${button(html`<span class="ui-icon flip" aria-hidden="true"></span>Flip`, {
+              kind: "ghost",
               small: true,
               title: "Cut away the other side",
               onClick: () => {

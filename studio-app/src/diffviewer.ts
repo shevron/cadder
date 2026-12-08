@@ -47,9 +47,9 @@ function readColors() {
     lightGround: token("--scene-light-ground"),
     lightKey: token("--scene-light-key"),
     before: token("--diff-removed"), // overlay: what exists only before
-    after: token("--diff-added"), // and only after
-    modified: token("--diff-modified"),
-    added: token("--diff-added"),
+    after: token("--model-diff-added"), // and only after
+    modified: token("--model-diff-modified"), // 3D meshes: the model-diff tokens (the --diff-* ones are for chips and text)
+    added: token("--model-diff-added"),
     removed: token("--diff-removed"),
   };
 }
