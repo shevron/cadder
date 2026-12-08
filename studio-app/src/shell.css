@@ -752,3 +752,11 @@ wa-tooltip {
 .settings .group-head .ui-button::part(base) {
   color: var(--ink);
 }
+.settings .group-head .ui-button .ui-icon {
+  vertical-align: middle;
+  margin-top: -2px;
+}
+/* the phone dock's menu opens upwards out of the dock: it must not be clipped */
+.dock:has(.dock-more) {
+  overflow: visible;
+}

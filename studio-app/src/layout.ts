@@ -57,6 +57,7 @@ export class ShellLayout {
     private readonly host: () => HTMLElement | null,
     private readonly changed: () => void,
     private readonly frame: (left: number, right: number) => void,
+    private readonly treeShare = TREE_SHARE, // the most of the column the upper panel takes by itself
   ) {
     for (const query of this.queries) query.addEventListener("change", () => this.changed());
   }
@@ -153,7 +154,7 @@ export class ShellLayout {
     const body = tree?.querySelector<HTMLElement>(".panel-body");
     const head = tree?.querySelector<HTMLElement>(".panel-head");
     const content = body && head ? head.offsetHeight + body.scrollHeight + 2 : low;
-    return Math.max(low, Math.min(content, TREE_SHARE * column, room));
+    return Math.max(low, Math.min(content, this.treeShare * column, room));
   }
 
   /** The dock shows its labels while the labelled dock fits in the free area, else icons only
