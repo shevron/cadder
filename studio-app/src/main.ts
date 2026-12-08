@@ -7,6 +7,7 @@ import "../design/tokens.css";
 import "./wa-theme.css";
 import "@awesome.me/webawesome/dist/components/dialog/dialog.js";
 import "@awesome.me/webawesome/dist/components/input/input.js";
+import "@awesome.me/webawesome/dist/components/popover/popover.js";
 import "@awesome.me/webawesome/dist/components/tree/tree.js";
 import "@awesome.me/webawesome/dist/components/tree-item/tree-item.js";
 import "./style.css";
@@ -23,7 +24,7 @@ import { renderInfo } from "./info";
 import { label } from "./labels";
 import { ShellLayout } from "./layout";
 import { columnToggles, divider } from "./shell";
-import { badge, button, collapseButton, dock, dockButton, dockGroup, field, message, segmented, slider } from "./ui";
+import { button, collapseButton, dock, dockButton, dockGroup, field, iconButton, message, segmented, slider } from "./ui";
 import { parentPath, Store, type Theme } from "./store";
 import "./theme";
 import { type Badges, renderTree, type TreeState } from "./tree";
@@ -34,7 +35,10 @@ class CadderStudio extends LitElement {
   private diff = new DiffStore();
   private viewer: Viewer | null = null;
   private tree: TreeState = { query: "", expanded: new Set() };
-  private tab: "browse" | "changes" | "settings" = "browse";
+  private tab: "browse" | "changes" = "browse";
+  private settingsOpen = false;
+  private settingsClosed = 0; // when the popover last closed: a click on the cog that closed it must not reopen it
+  private fieldErrors: Record<string, string> = {};
   private partInfo: PartInfo | null = null;
   private progress: [number, number] = [0, 0];
   private isolate = false;
@@ -76,6 +80,12 @@ class CadderStudio extends LitElement {
 
   updated(): void {
     this.layout.measure();
+  }
+
+  private toggleSettings(): void {
+    if (!this.settingsOpen && Date.now() - this.settingsClosed < 200) return; // that click closed it
+    this.settingsOpen = !this.settingsOpen;
+    this.requestUpdate();
   }
 
   setTheme(theme: Theme): void {
@@ -182,7 +192,6 @@ class CadderStudio extends LitElement {
             [
               { value: "browse", label: "Browse" },
               { value: "changes", label: "Changes" },
-              { value: "settings", label: "Settings" },
             ] as const,
             this.tab,
             (tab) => {
@@ -196,15 +205,16 @@ class CadderStudio extends LitElement {
         <span class="state">
           ${store.loading ? html`<wa-spinner></wa-spinner> building…` : nothing}
           ${store.sourcesChanged
-            ? html`${badge("Sources changed", "warning")}${button("Reload", { kind: "primary", small: true, onClick: () => void store.reload() })}`
-            : nothing}
+            ? html`<span class="sync warning" role="status"><span class="dot"></span>Sources changed${button("Reload", { small: true, onClick: () => void store.reload() })}</span>`
+            : html`<span class="sync" role="status"><span class="dot"></span>Up to date</span>`}
+          ${iconButton("settings", "Settings", () => this.toggleSettings(), { expanded: this.settingsOpen, id: "settings-cog", class: "settings-cog" })}
         </span>
       </header>
       <main>
         ${this.renderBrowse()}
         <cadder-changes class="workspace" .store=${this.diff} ?hidden=${this.tab !== "changes"}></cadder-changes>
       </main>
-      ${this.tab === "settings" ? this.renderSettings() : nothing}
+      ${this.renderSettings()}
       ${renderFemDialog(store)}
     `;
   }
@@ -380,59 +390,93 @@ class CadderStudio extends LitElement {
     `;
   }
 
+  /** The settings popover under the cog: appearance and the print plates' inputs. */
   private renderSettings(): TemplateResult {
     const store = this.store;
     const bed = store.bed();
+    const errors = this.fieldErrors;
+    const check = (key: string, text: string, ok: boolean, message: string) => {
+      if (ok || text === "") delete errors[key];
+      else errors[key] = message;
+      this.requestUpdate();
+    };
     const setBed = (index: 0 | 1, value: string) => {
       const next: [number, number] = [...bed];
       next[index] = Number(value);
       if (next.every((v) => v > 0)) store.updateSettings({ bedMm: next });
     };
+    const group = (title: string, reset: () => void, resetText = "Use the project's default") => html`
+      <div class="group-head"><h3>${title}</h3>${button(resetText, { kind: "ghost", small: true, onClick: reset })}</div>`;
+    const theme = store.settings.theme;
     return html`
-      <div class="settings">
-        <h2>Settings</h2>
-        <p class="muted">Kept in this browser.</p>
-        <div class="group-head"><h3>Print bed</h3>${button("Use the project's default", { kind: "ghost", small: true, onClick: () => store.updateSettings({ bedMm: null }) })}</div>
-        <div class="bed">
-          ${field({ label: "x", unit: "mm", number: true, value: String(bed[0]), onChange: (v) => setBed(0, v) })}
-          ${field({ label: "y", unit: "mm", number: true, value: String(bed[1]), onChange: (v) => setBed(1, v) })}
+      <wa-popover
+        id="settings-popover"
+        class="settings-popover"
+        for="settings-cog"
+        placement="bottom-end"
+        distance="6"
+        ?open=${this.settingsOpen}
+        @wa-after-show=${() => this.querySelector<HTMLElement>("#settings-popover [aria-checked='true'], #settings-popover input")?.focus()}
+        @wa-hide=${(e: Event) => {
+          if (e.target !== e.currentTarget) return;
+          this.settingsOpen = false;
+          this.settingsClosed = Date.now();
+          this.requestUpdate();
+        }}
+        @wa-after-hide=${(e: Event) => {
+          if (e.target === e.currentTarget) this.querySelector<HTMLElement>("#settings-cog")?.focus();
+        }}
+      >
+        <div class="settings" aria-label="Settings" role="group">
+          <div class="group-head"><h3>Appearance</h3></div>
+          ${segmented(
+            [
+              { value: "light", label: "Light" },
+              { value: "dark", label: "Dark" },
+              { value: "system", label: "System" },
+            ] as const,
+            theme,
+            (value) => this.setTheme(value),
+            { radio: true, label: "Color theme" },
+          )}
+          ${group("Print bed", () => store.updateSettings({ bedMm: null }))}
+          <div class="bed">
+            ${field({ label: "x", unit: "mm", number: true, value: String(bed[0]), error: errors.bedX, onChange: (v) => setBed(0, v), onBlur: (v) => check("bedX", v, Number(v) > 0, "Enter a size above 0.") })}
+            ${field({ label: "y", unit: "mm", number: true, value: String(bed[1]), error: errors.bedY, onChange: (v) => setBed(1, v), onBlur: (v) => check("bedY", v, Number(v) > 0, "Enter a size above 0.") })}
+          </div>
+          <p class="muted hint">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
+          ${group("Largest print height", () => store.updateSettings({ heightMm: null }))}
+          <div class="bed">
+            ${field({
+              label: "Height",
+              unit: "mm",
+              number: true,
+              value: store.height() === null ? "" : String(store.height()),
+              error: errors.height,
+              onChange: (text) => {
+                if (text === "" || Number(text) > 0) store.updateSettings({ heightMm: text === "" ? null : Number(text) });
+              },
+              onBlur: (v) => check("height", v, Number(v) > 0, "Enter a height above 0, or leave it empty."),
+            })}
+          </div>
+          <p class="muted hint">Empty: not checked. The project's default: ${store.project?.settings.height_mm ? `${store.project.settings.height_mm} mm` : "not set"}.</p>
+          ${group("Gap between parts", () => store.updateSettings({ gapMm: 5 }), "Use the default")}
+          <div class="bed">
+            ${field({
+              label: "Gap",
+              unit: "mm",
+              number: true,
+              value: String(store.settings.gapMm),
+              error: errors.gap,
+              onChange: (text) => {
+                if (Number(text) >= 0) store.updateSettings({ gapMm: Number(text) });
+              },
+              onBlur: (v) => check("gap", v, Number(v) >= 0, "Enter a gap of 0 or more."),
+            })}
+          </div>
+          <p class="muted hint">Between parts on a print plate. Kept in this browser.</p>
         </div>
-        <p class="muted">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
-        <div class="group-head"><h3>Largest print height</h3>${button("Use the project's default", { kind: "ghost", small: true, onClick: () => store.updateSettings({ heightMm: null }) })}</div>
-        <div class="bed">
-          ${field({
-            label: "Height",
-            unit: "mm",
-            number: true,
-            hint: "Empty: not checked",
-            value: store.height() === null ? "" : String(store.height()),
-            onChange: (text) => {
-              if (text === "" || Number(text) > 0) store.updateSettings({ heightMm: text === "" ? null : Number(text) });
-            },
-          })}
-        </div>
-        <p class="muted">The project's default: ${store.project?.settings.height_mm ?? "not set"}${store.project?.settings.height_mm ? " mm" : ""}.</p>
-        <h3>Gap between parts</h3>
-        <div class="bed">
-          ${field({
-            label: "Gap",
-            unit: "mm",
-            number: true,
-            value: String(store.settings.gapMm),
-            onChange: (text) => {
-              if (Number(text) >= 0) store.updateSettings({ gapMm: Number(text) });
-            },
-          })}
-        </div>
-        ${button("Done", {
-          kind: "primary",
-          small: true,
-          onClick: () => {
-            this.tab = "browse";
-            this.requestUpdate();
-          },
-        })}
-      </div>
+      </wa-popover>
     `;
   }
 }

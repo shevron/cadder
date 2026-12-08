@@ -73,15 +73,17 @@ export function segmented<T extends string>(
   segments: Segment<T>[],
   current: T,
   select: (value: T) => void,
-  options: { nav?: boolean; label?: string } = {},
+  options: { nav?: boolean; label?: string; radio?: boolean } = {},
 ): TemplateResult {
-  return html`<div class="ui-segmented" role=${options.nav ? nothing : "group"} aria-label=${options.label ?? nothing}>
+  return html`<div class="ui-segmented" role=${options.nav ? nothing : options.radio ? "radiogroup" : "group"} aria-label=${options.label ?? nothing}>
     ${segments.map(
       (segment) => html`<button
         type="button"
         class="ui-segment"
         aria-current=${options.nav && segment.value === current ? "page" : nothing}
-        aria-pressed=${options.nav ? nothing : segment.value === current}
+        role=${options.radio ? "radio" : nothing}
+        aria-checked=${options.radio ? String(segment.value === current) : nothing}
+        aria-pressed=${options.nav || options.radio ? nothing : segment.value === current}
         title=${segment.title ?? nothing}
         @click=${() => select(segment.value)}
       >${segment.label}</button>`,
@@ -194,7 +196,9 @@ export interface FieldOptions {
   unit?: string; // a suffix inside the field
   number?: boolean;
   hint?: string;
+  error?: string; // a danger message under the field (shown by the consumer after blur)
   onChange: (value: string) => void;
+  onBlur?: (value: string) => void;
 }
 
 /** A single-line input with a visible label and the unit as a suffix inside (`wa-input`). */
@@ -205,8 +209,10 @@ export function field(o: FieldOptions): TemplateResult {
     label=${o.label}
     hint=${o.hint ?? ""}
     .value=${o.value}
+    ?data-invalid=${!!o.error}
     @change=${(e: Event) => o.onChange((e.target as HTMLInputElement).value)}
-    >${o.unit ? html`<span slot="end" class="ui-unit">${o.unit}</span>` : nothing}</wa-input>`;
+    @blur=${(e: Event) => o.onBlur?.((e.target as HTMLInputElement).value)}
+    >${o.unit ? html`<span slot="end" class="ui-unit">${o.unit}</span>` : nothing}</wa-input>${o.error ? message("danger", o.error) : nothing}`;
 }
 
 // --- Icons -----------------------------------------------------------------------------------

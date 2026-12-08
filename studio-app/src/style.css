@@ -195,22 +195,6 @@ cadder-studio > main > .workspace {
   color: var(--ink-muted);
 }
 
-.settings {
-  position: fixed;
-  top: var(--topbar-h);
-  right: 0;
-  bottom: 0;
-  left: 0;
-  background: var(--surface);
-  padding: var(--space-5) 40px;
-  overflow: auto;
-}
-.settings .bed {
-  margin-bottom: var(--space-2);
-  display: flex;
-  gap: var(--space-3);
-  max-width: 320px;
-}
 
 .right .actions {
   display: flex;
@@ -457,7 +441,6 @@ body.report cadder-changes {
 }
 
 .group-head {
-  max-width: 320px;
   display: flex;
   align-items: center;
   justify-content: space-between;
