@@ -641,12 +641,12 @@ wa-tooltip {
 }
 .settings-popover {
   --arrow-size: 0;
-  --max-width: 320px;
+  --max-width: var(--popover-w);
   z-index: var(--z-popover);
 }
 .settings-popover::part(body) {
   box-sizing: border-box;
-  width: min(320px, calc(100vw - 2 * var(--inset)));
+  width: min(var(--popover-w), calc(100vw - 2 * var(--inset)));
   padding: var(--space-3) var(--space-4) var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -687,7 +687,7 @@ wa-tooltip {
   bottom: calc(100% + var(--space-3));
   display: flex;
   flex-direction: column;
-  min-width: 160px;
+  min-width: var(--menu-min-w);
   padding: var(--space-1);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);

@@ -243,6 +243,14 @@
   --bp-wide: 1280px;
   --bp-compact: 800px;
   --bp-phone: 700px;
+  --popover-w: 320px;
+  --popover-gap: 8px;
+  --menu-min-w: 160px;
+  --dock-hysteresis: 24px;
+  --param-full-w: 360px;
+  --split-tree-max: 40%;
+  --split-list-max: 60%;
+  --axis-size: 64px;
   --z-labels: 5;
   --z-panel: 10;
   --z-topbar: 20;

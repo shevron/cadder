@@ -93,7 +93,9 @@ The shell is built (Browse, Changes, Settings popover). Rules it follows:
 - Breakpoints are the `bp-*` size tokens: 1280px, 800px, 700px. A CSS media query must repeat the literal.
 - The dock shows labels when it fits in the free area and icons otherwise; it is decided by measuring, not by a breakpoint (see ViewportDock).
 - Framing: the camera frames the model in the free area between the panels or beside the column, not under them.
-- Tab order: top bar, tree, column divider, details, then the dock (a single tab stop; arrow keys move inside it).
+- Tab order: top bar, tree, the column divider (only below 1280px, where the column exists), details, then the dock (a single tab stop; arrow keys move inside it).
+- Viewport overlays: the axis helper (`axis-size`) is in the top left corner of the free area, below any top overlay band (mode bar and legend), `inset` from the edges, and hidden at 700px and below. It never sits under a panel, the dock or the ParameterPanel.
+- Overlay mode: draw the before state's edge lines in `diff-removed` and the after state's in `diff-added`, not gray, so the two states stay readable where the translucent solids overlap.
 - A narrow column never clips: buttons wrap, tables and facts stack (see Button, Table, InspectorFacts).
 - The viewport hint is not permanent. An empty-state chip at the top center says "Click a part to select it; click again for its parent" while nothing is selected; alt-click and empty-space selection live in the Isolate tooltip.
 
@@ -140,7 +142,7 @@ Live previews are under `components/`. Each README says what the consumer has to
 | Forms | TextField, Select, Checkbox |
 | Status | StatusBadge, Message, FemResult |
 | Data | Table |
-| Viewport | ViewportDock, ViewModeBar, ParameterPanel, FloatingPanel, TreeRow, InspectorFacts |
+| Viewport | DockMenu, ViewportDock, ViewModeBar, ParameterPanel, FloatingPanel, TreeRow, InspectorFacts |
 | Shell | SyncStatus, SettingsPopover |
 
 Rules that apply across them: a field label is always visible (the tree filter is the one exception); units are a suffix inside the field or in a table header, never in the label; one sentence with an icon is a Message, never a bare red text; a native element is used where it is the better control (Select), and Web Awesome elsewhere (`wa-button`, `wa-input`, `wa-checkbox`, `wa-slider`, `wa-dialog`).

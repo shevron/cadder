@@ -57,7 +57,7 @@ export class CadderChanges extends LitElement {
     () => this,
     () => this.requestUpdate(),
     (left, right) => this.viewer?.setInsets(left, right),
-    0.6, // the list of changes needs more of the column than the tree does
+    "--split-list-max", // the list of changes needs more of the column than the tree does
   );
 
   createRenderRoot(): HTMLElement {

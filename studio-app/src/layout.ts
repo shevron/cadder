@@ -15,9 +15,11 @@ export interface LayoutState {
   paramsCollapsed: boolean;
 }
 
-const TREE_SHARE = 0.4; // the tree's most, of the column, while the divider is not dragged
-const PARAMS_FULL = 360; // below this free width the parameters panel takes all of it
-const HYSTERESIS = 24; // px of room the labelled dock needs before it comes back from icons
+/** A design token's value as a number (px, or a share for a percentage). */
+function tokenNumber(name: string): number {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return (parseFloat(value) || 0) / (value.endsWith("%") ? 100 : 1);
+}
 const DEFAULTS: LayoutState = { treeCollapsed: false, infoCollapsed: false, columnHidden: false, dividerPx: null, paramsCollapsed: false };
 
 // the breakpoints of the shell (DESIGN.md, Layout)
@@ -57,7 +59,7 @@ export class ShellLayout {
     private readonly host: () => HTMLElement | null,
     private readonly changed: () => void,
     private readonly frame: (left: number, right: number) => void,
-    private readonly treeShare = TREE_SHARE, // the most of the column the upper panel takes by itself
+    private readonly shareToken = "--split-tree-max", // the most of the column the upper panel takes by itself
   ) {
     for (const query of this.queries) query.addEventListener("change", () => this.changed());
   }
@@ -132,7 +134,7 @@ export class ShellLayout {
     shell?.style.setProperty("--tree-h", `${this.treeHeight(host)}px`);
     // the parameters panel: above the dock in the column layouts, the full free width when that is under 360px
     const free = box.width - left - right;
-    shell?.style.setProperty("--params-w", free < PARAMS_FULL ? `${free}px` : "var(--tree-w)");
+    shell?.style.setProperty("--params-w", free < tokenNumber("--param-full-w") ? `${free}px` : "var(--tree-w)");
     const dock = host.querySelector<HTMLElement>(".dock");
     shell?.style.setProperty("--dock-h", `${dock ? dock.offsetHeight : 0}px`);
     this.fitDock(host, box.width - dockLeft - right);
@@ -154,7 +156,7 @@ export class ShellLayout {
     const body = tree?.querySelector<HTMLElement>(".panel-body");
     const head = tree?.querySelector<HTMLElement>(".panel-head");
     const content = body && head ? head.offsetHeight + body.scrollHeight + 2 : low;
-    return Math.max(low, Math.min(content, this.treeShare * column, room));
+    return Math.max(low, Math.min(content, tokenNumber(this.shareToken) * column, room));
   }
 
   /** The dock shows its labels while the labelled dock fits in the free area, else icons only
@@ -165,7 +167,7 @@ export class ShellLayout {
     const was = dock.dataset.icons === "1";
     dock.classList.remove("icons");
     const natural = dock.scrollWidth;
-    const icons = natural > free || (was && natural > free - HYSTERESIS);
+    const icons = natural > free || (was && natural > free - tokenNumber("--dock-hysteresis"));
     dock.classList.toggle("icons", icons);
     dock.dataset.icons = icons ? "1" : "0";
     normalizeDock(dock);

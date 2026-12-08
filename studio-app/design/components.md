@@ -87,6 +87,8 @@ The view modes of the Changes view (Changes, Overlay, Swipe, Before, After) as o
 - A floating bar: `surface` fill, 1px `line` border, `radius-lg`, `shadow-card`, `z-panel`. Inside, a SegmentedControl track (`surface-sunken`) with its normal segments. Padding `space-1` around the track.
 - Legend chips below it: `surface` fill, 1px `line`, `radius-pill`, `caption`, a `swatch` square in the diff token, `space-2` gap, wrapping to a second row if needed, `z-labels`. The legend text is always present; the swatch color is never the only signal.
 - At `bp-phone` and below the legend sits under the bar and wraps; the bar never wraps.
+- **Keep the legend short.** Labels are one or two words: added, removed, modified, unchanged; in Overlay "before" and "after". Longer meaning goes in a tooltip ("removed, or the old position of a part that moved"). The version goes in the chip as plain text with no nested parentheses: "before · HEAD 7c39967", "after · working tree", not "before (HEAD (7c39967a))".
+- Where the bar and the legend fit side by side in the free area they do so (bar first, then the legend); otherwise the legend wraps under the bar. The camera framing treats the top overlay band (bar plus legend) as covered, so the model is framed below it and not under it.
 
 **The consumer provides** the modes, the selected mode and the legend entries for that mode.
 
@@ -254,10 +256,11 @@ The dock is the horizontal tool strip floating at the bottom center of the viewp
 - One dock per viewport, centered in the free area (the window minus the floating panels or the column). It stays horizontal at every width.
 - **Labels or icons is decided by measurement, not by a fixed breakpoint.** Show icon plus label when the labelled dock fits in the free area with `inset` on both sides; otherwise icon-only. Measure with a `ResizeObserver` and add a little hysteresis so it does not flicker. Do not collapse part of the dock; it is all labelled or all icons.
 - Icon-only buttons need an `aria-label` and a `wa-tooltip` with the name. A section button shows the plane icon plus the axis letter in both variants.
-- At `bp-phone` (700px) and below the dock shows Fit, Handles, Connections, Isolate and a More button (`more.svg`) that opens a menu with Section X, Y, Z, Edges, Ghost, and in Changes Zoom to change, Look from and Hardware. Menu items keep their pressed state.
+- At `bp-phone` (700px) and below the dock shows, in Browse, Fit, Handles, Connections, Isolate and a More button (`more.svg`); in Changes, Fit, Zoom to change and More. Everything else, including the opacity slider, is in the DockMenu. The menu has its own spec.
+- The free area for centering is the window minus the panels and the column; it is measured, not assumed. Hysteresis is `dock-hysteresis`.
 - The dock is one tab stop: arrow keys move between its buttons (roving `tabindex`), Home and End jump, Enter and Space activate.
 
-**Section pill.** While a section plane is on, a small pill floats directly above the dock: the axis label, a slider (`slider-w-pill`), and a ghost Flip button (`flip.svg`). It closes when the plane is turned off.
+**Section pill.** While a section plane is on, a small pill floats directly above the dock (in the narrow layouts the stack from the bottom is dock, section pill, ParameterPanel, each `space-2` above the last, measured, never overlapping): the axis label, a slider (`slider-w-pill`), and a ghost Flip button (`flip.svg`). It closes when the plane is turned off.
 
 **Look from.** In the dock it is a select with the dock look: transparent fill, `on-dock` text, 1px border in `on-dock` at 35% opacity, `look-from.svg` before the label, `chevron-down.svg` after. In the icon-only variant it is a `icon-btn` square showing only `look-from.svg`, with the native select laid over it at zero opacity, so the platform picker still opens.
 
@@ -271,14 +274,33 @@ The dock is the horizontal tool strip floating at the bottom center of the viewp
 
 ---
 
+# DockMenu
+
+The More menu of the dock at phone width (700px and below): a small card that opens above the dock with the tools that no longer fit.
+
+**Contents**
+- Browse: Section X, Y, Z, Edges, Ghost (the dock keeps Fit, Handles, Connections, Isolate and the More button).
+- Changes: the dock keeps Fit, Zoom to change and the More button. The menu holds Look from, Hardware, an Opacity row and Section X, Y, Z. This is the only place the opacity slider has at phone width.
+- Items keep the pressed state they have in the dock.
+
+**Specs**
+- A card above the dock, aligned to the More button's side, `popover-gap` above the dock: `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`, `z-popover`, width at least `menu-min-w`, padding `space-1`.
+- Item: `control-h` high, `radius-md`, icon `icon-md` and a label in `body`, `space-2` gap. Hover `surface-hover`. Pressed: `accent-soft` fill, `on-accent-soft` text, `aria-pressed="true"` (a toggle) or a check mark after the label for a choice.
+- Look from is a row with the label and the native select. Opacity is a row with the label above a full-width slider (`wa-slider`).
+- `role="menu"` with `menuitemcheckbox` or `menuitem`; the More button has `aria-haspopup="menu"` and `aria-expanded`. Arrows move, Home and End jump, Esc closes and returns focus to the More button, a click outside closes it. Choosing a toggle keeps the menu open; choosing a one-shot item closes it.
+
+**The consumer provides** the items for the current view and their pressed state.
+
+---
+
 # ParameterPanel
 
 The small floating card with the sliders of a parametric model ("Position 20 mm").
 
 **Use**
-- Bottom left of the viewport, `inset` from the edges. On wide screens it sits at the same height as the dock, left of it. In the narrow layouts it sits directly above the dock, left aligned to the free area, and is never placed over the dock.
+- Bottom left of the viewport, `inset` from the edges. On wide screens it is the bottom card of the left column, under the tree card, at the tree card's width; the dock centers in the free area between the columns. In the narrow layouts it sits directly above the dock (and above the section pill when that is open), left aligned to the free area, and is never placed over either.
 - One row per parameter: name left, value right (tabular figures, with unit), the slider below. At most three rows before the card scrolls.
-- If the free area is narrower than 360px the card takes the full free width.
+- If the free area is narrower than `param-full-w` the card takes the full free width.
 - It may cover part of the model; it is a panel, and it can be hidden with its own collapse button when it is in the way (the state persists).
 
 **Specs**
@@ -298,6 +320,7 @@ A floating panel is the card that holds the tree, the inspector or the Compare f
 - Every panel has a header with a title and a collapse button. A collapsed panel leaves a small tab at the edge to reopen it.
 - Below about 1280px the tree and inspector share one column of the same card style, split vertically by a draggable divider (a 14px strip with a 36 by 4px grip). The column as a whole collapses.
 - The filter input belongs to the tree panel and filters only the tree.
+- **Wide layout heights.** The floating cards are as tall as their content, up to the window minus the top bar and the insets, so a tree with five rows is a short card, not a full-height empty one. The tree card is top aligned. The details card grows with its content up to the same maximum, with its action bar pinned at the bottom of the card; the bottom of the left column holds the ParameterPanel.
 - **Shared column heights.** The tree is as tall as its content, up to 40% of the column; the details take the rest and never less than `panel-min-details`. A dragged divider overrides this and is remembered. Keyboard: the divider is `role="separator"`, arrow keys move it in 24px steps, double-click resets; minimums `panel-min-tree` and `panel-min-details`.
 - **Changes list panel.** Before a comparison the panel shows the two pickers and Compare. Once a comparison exists, the pickers fold into one summary row ("HEAD 7c39967 to working tree") with a ghost Edit button, so the list of changes gets the height. Editing unfolds them again.
 - **Phone width.** At `bp-phone` and below the column is an overlay over the viewport, closed by default, `min(92vw, 360px)` wide, opened by a floating button on the right edge. A bottom-sheet design is future work.
@@ -334,7 +357,7 @@ A tree row is one assembly or part in the project tree, with an expand chevron f
 The inspector body shows the selected node as a name, its key facts, then sections for checks and handles, and a pinned action bar.
 
 **Use**
-- Header: name (`title`), then the kind as a StatusBadge, and the parent as a `caption` ("in slide"). Do not repeat the kind in the caption: not "Printed part PrintedPart", not "Assembly Assembly · sled". Facts follow immediately: label above value, two columns, with human labels and units (see Content fundamentals).
+- Header: name (`title`), then the kind as a StatusBadge, and the parent as a `caption` ("in slide"). Do not repeat the kind anywhere: not in the caption ("Printed part PrintedPart") and not as a "Class" fact next to the badge. There is no Class row; the code class name (PrintedPart) is the badge's tooltip. Facts follow immediately: label above value, two columns, with human labels and units (see Content fundamentals).
 - Sections follow in a fixed order: facts, Strength check (verdict pill and a Run check button), Handles (chips), Connections. Rare or long content (the parts list, print plates) sits in its own section further down and scrolls.
 - The action bar is pinned at the bottom: at most two secondary buttons, or one primary and one secondary.
 - Selecting something else replaces the content in place; the panel never needs a tab switch.
@@ -364,6 +387,7 @@ The sync state of the studio against the project sources, at the right of the to
 
 **Use**
 - Never show green when the studio cannot tell: Unknown is neutral.
+- Every state has a tooltip: Up to date says when the sources were last checked if the studio knows; the others say what the state means.
 - Reload is the only action; it is not a primary button. The whole group is `role="status"` so a change is announced once.
 - At `bp-phone` and below the words hide for Up to date and Unknown (the dot stays, with a tooltip and an `aria-label`); Sources changed always keeps its words.
 
@@ -376,11 +400,11 @@ The sync state of the studio against the project sources, at the right of the to
 The popover that opens from the cog in the top bar. It replaces the Settings view.
 
 **Use**
-- Anchored below the cog, right aligned, 8px below the top bar (not touching it) and `inset` from the window edge; width 320px, or the window width minus two `inset` on a phone. `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`, `z-popover`. The cog shows `aria-expanded` and a pressed look while it is open.
+- Anchored below the cog, right aligned, `popover-gap` below the top bar (not touching it) and `inset` from the window edge; width `popover-w`, or the window width minus two `inset` on a phone. `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`, `z-popover`. The cog shows `aria-expanded` and a pressed look while it is open.
 - Esc or a click outside closes it. Focus moves into it on open and returns to the cog on close. `wa-popover` does not return focus itself; do it in code.
 - Groups, in this order: Appearance (Light, Dark, System as a radiogroup SegmentedControl), Print bed, Largest print height, Gap between parts. Gap `space-5` between groups.
 - **A group with one field has no field label**: the group title names it ("Gap between parts", with the unit as the suffix inside the field). A group with two fields (Print bed) labels them "x" and "y". No "Height" under "Largest print height".
-- Each group title row ends with a ghost small reset button: `reset.svg` plus the label. The label is "Use the project's default" when the project defines a default; when it does not (Gap), "Reset to 5 mm", with the value shown. The button is disabled when the value already equals the default.
+- Each group title row ends with a ghost small reset button: `reset.svg` plus the label. The label is "Use the project's default" when the project defines a default; when it does not and the field has a default value (Gap), "Reset to 5 mm", with the value shown. A field whose default is empty (Largest print height) says "Clear". The button is disabled when the value already equals the default.
 - Changes apply and persist at once; there is no Done button. Validation (a TextField error Message) appears after blur. If the popover closes with an invalid value, the field reverts to the last valid value, so the stored value and the field text never disagree.
 
 **The consumer provides** the current values, the project defaults and the setters.
