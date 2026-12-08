@@ -83,6 +83,25 @@ class CadderStudio extends LitElement {
     this.layout.measure();
   }
 
+  /** The sync state next to the cog (spec: SyncStatus): never green when the studio cannot tell. */
+  private renderSync(): TemplateResult {
+    const store = this.store;
+    const words = (text: string) => (this.layout.overlay ? nothing : text);
+    if (store.reloading) return html`<span class="sync" role="status"><wa-spinner></wa-spinner>Reloading…</span>`;
+    if (store.reloadFailed) {
+      return html`<span class="sync failed" role="status"><span class="ui-icon circle-alert" aria-hidden="true"></span>Could not reload${button("Retry", { kind: "ghost", small: true, onClick: () => void store.reload() })}</span>`;
+    }
+    if (store.sourcesChanged) {
+      return html`<span class="sync warning" role="status"><span class="dot"></span>Sources changed${button("Reload", { small: true, onClick: () => void store.reload() })}</span>`;
+    }
+    if (store.statusUnknown) {
+      return html`<span id="sync-state" class="sync unknown" role="status" aria-label="Status unknown"><span class="dot"></span>${words("Status unknown")}</span>
+        <wa-tooltip for="sync-state" placement="bottom">The studio cannot tell whether the sources changed.</wa-tooltip>`;
+    }
+    return html`<span id="sync-state" class="sync" role="status" aria-label="Up to date"><span class="dot"></span>${words("Up to date")}</span>
+      <wa-tooltip for="sync-state" placement="bottom">The sources are as they were when the project was loaded.</wa-tooltip>`;
+  }
+
   private toggleSettings(): void {
     if (!this.settingsOpen && Date.now() - this.settingsClosed < 200) return; // that click closed it
     this.settingsOpen = !this.settingsOpen;
@@ -206,9 +225,7 @@ class CadderStudio extends LitElement {
         </nav>
         <span class="state">
           ${store.loading ? html`<wa-spinner></wa-spinner> building…` : nothing}
-          ${store.sourcesChanged
-            ? html`<span class="sync warning" role="status"><span class="dot"></span>Sources changed${button("Reload", { small: true, onClick: () => void store.reload() })}</span>`
-            : html`<span class="sync" role="status"><span class="dot"></span>Up to date</span>`}
+          ${this.renderSync()}
           ${iconButton("settings", "Settings", () => this.toggleSettings(), { expanded: this.settingsOpen, id: "settings-cog", class: "settings-cog" })}
         </span>
       </header>
@@ -419,8 +436,9 @@ class CadderStudio extends LitElement {
       next[index] = Number(value);
       if (next.every((v) => v > 0)) store.updateSettings({ bedMm: next });
     };
-    const group = (title: string, reset: () => void, resetText = "Use the project's default") => html`
-      <div class="group-head"><h3>${title}</h3>${button(resetText, { kind: "ghost", small: true, onClick: reset })}</div>`;
+    const group = (title: string, reset: () => void, resetText: string, atDefault: boolean) => html`
+      <div class="group-head"><h3>${title}</h3>${button(html`<span class="ui-icon reset" aria-hidden="true"></span>${resetText}`, { kind: "ghost", small: true, disabled: atDefault, onClick: reset })}</div>`;
+    const defaults = store.project?.settings;
     const theme = store.settings.theme;
     return html`
       <wa-popover
@@ -428,7 +446,7 @@ class CadderStudio extends LitElement {
         class="settings-popover"
         for="settings-cog"
         placement="bottom-end"
-        distance="6"
+        distance="16"
         ?open=${this.settingsOpen}
         @wa-after-show=${() => this.querySelector<HTMLElement>("#settings-popover [aria-checked='true'], #settings-popover input")?.focus()}
         @wa-hide=${(e: Event) => {
@@ -438,7 +456,10 @@ class CadderStudio extends LitElement {
           this.requestUpdate();
         }}
         @wa-after-hide=${(e: Event) => {
-          if (e.target === e.currentTarget) this.querySelector<HTMLElement>("#settings-cog")?.focus();
+          if (e.target !== e.currentTarget) return;
+          this.fieldErrors = {}; // an invalid value is gone: the fields show the stored values again
+          this.requestUpdate();
+          this.querySelector<HTMLElement>("#settings-cog")?.focus();
         }}
       >
         <div class="settings" aria-label="Settings" role="group">
@@ -453,16 +474,17 @@ class CadderStudio extends LitElement {
             (value) => this.setTheme(value),
             { radio: true, label: "Color theme" },
           )}
-          ${group("Print bed", () => store.updateSettings({ bedMm: null }))}
+          ${group("Print bed", () => store.updateSettings({ bedMm: null }), "Use the project's default", store.settings.bedMm === null)}
           <div class="bed">
             ${field({ label: "x", unit: "mm", number: true, value: String(bed[0]), error: errors.bedX, onChange: (v) => setBed(0, v), onBlur: (v) => check("bedX", v, Number(v) > 0, "Enter a size above 0.") })}
             ${field({ label: "y", unit: "mm", number: true, value: String(bed[1]), error: errors.bedY, onChange: (v) => setBed(1, v), onBlur: (v) => check("bedY", v, Number(v) > 0, "Enter a size above 0.") })}
           </div>
           <p class="muted hint">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
-          ${group("Largest print height", () => store.updateSettings({ heightMm: null }))}
+          ${group("Largest print height", () => store.updateSettings({ heightMm: null }), defaults?.height_mm ? "Use the project's default" : "Clear", store.settings.heightMm === null)}
           <div class="bed">
             ${field({
-              label: "Height",
+              label: "Largest print height",
+              hideLabel: true,
               unit: "mm",
               number: true,
               value: store.height() === null ? "" : String(store.height()),
@@ -474,10 +496,11 @@ class CadderStudio extends LitElement {
             })}
           </div>
           <p class="muted hint">Empty: not checked. The project's default: ${store.project?.settings.height_mm ? `${store.project.settings.height_mm} mm` : "not set"}.</p>
-          ${group("Gap between parts", () => store.updateSettings({ gapMm: 5 }), "Use the default")}
+          ${group("Gap between parts", () => store.updateSettings({ gapMm: 5 }), "Reset to 5 mm", store.settings.gapMm === 5)}
           <div class="bed">
             ${field({
-              label: "Gap",
+              label: "Gap between parts",
+              hideLabel: true,
               unit: "mm",
               number: true,
               value: String(store.settings.gapMm),

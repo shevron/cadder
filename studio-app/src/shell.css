@@ -732,3 +732,23 @@ wa-tooltip {
   color: var(--ink);
   font: inherit;
 }
+.sync.unknown .dot {
+  background: var(--ink-muted);
+}
+.sync.failed {
+  padding: var(--space-half) var(--space-half) var(--space-half) var(--badge-pad-x);
+  border-radius: var(--radius-pill);
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.sync.failed .ui-icon {
+  color: var(--danger);
+}
+.settings .group-head .ui-button .ui-icon {
+  margin-right: var(--space-1);
+}
+.settings .group-head .ui-button::part(base) {
+  color: var(--ink);
+}

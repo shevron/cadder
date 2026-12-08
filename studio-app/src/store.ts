@@ -48,6 +48,9 @@ export class Store extends EventTarget {
   error: string | null = null;
   loading = false;
   sourcesChanged = false;
+  reloading = false; // a reload is running
+  reloadFailed = false; // the last reload failed
+  statusUnknown = false; // the server does not answer: whether sources changed is not known
   generation = 0;
   settings: Settings = loadSettings();
   /** The print plates of the shown assembly (laid out on request), for the query they were made with. */
@@ -253,12 +256,19 @@ export class Store extends EventTarget {
   }
 
   async reload(): Promise<void> {
+    this.reloading = true;
+    this.reloadFailed = false;
+    this.changed();
     try {
       this.generation = (await api.reload()).generation;
       this.sourcesChanged = false;
       await this.refresh();
     } catch (error) {
+      this.reloadFailed = true;
       this.fail(error);
+    } finally {
+      this.reloading = false;
+      this.changed();
     }
   }
 
@@ -279,6 +289,10 @@ export class Store extends EventTarget {
   private async poll(): Promise<void> {
     try {
       const status = await api.status();
+      if (this.statusUnknown) {
+        this.statusUnknown = false;
+        this.changed();
+      }
       if (status.generation !== this.generation) {
         this.generation = status.generation;
         await this.refresh();
@@ -289,7 +303,11 @@ export class Store extends EventTarget {
         this.changed();
       }
     } catch {
-      // the server is gone or busy: try again later
+      // the server is gone or busy: try again later; the status is not known meanwhile
+      if (!this.statusUnknown) {
+        this.statusUnknown = true;
+        this.changed();
+      }
     }
   }
 

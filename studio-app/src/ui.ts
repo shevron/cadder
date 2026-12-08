@@ -11,6 +11,7 @@ import "@awesome.me/webawesome/dist/components/slider/slider.js";
 import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 import "@awesome.me/webawesome/dist/components/tooltip/tooltip.js";
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 
 // --- Button ----------------------------------------------------------------------------------
 
@@ -203,6 +204,7 @@ export function checkbox(label: string, checked: boolean, onChange: (checked: bo
 
 export interface FieldOptions {
   label: string; // visible, above the field; never carries the unit
+  hideLabel?: boolean; // a group title names the field: the label stays for assistive technology only
   value: string;
   unit?: string; // a suffix inside the field
   number?: boolean;
@@ -215,11 +217,11 @@ export interface FieldOptions {
 /** A single-line input with a visible label and the unit as a suffix inside (`wa-input`). */
 export function field(o: FieldOptions): TemplateResult {
   return html`<wa-input
-    class="ui-field ${o.number ? "number" : ""}"
+    class="ui-field ${o.number ? "number" : ""} ${o.hideLabel ? "hide-label" : ""}"
     type=${o.number ? "number" : "text"}
     label=${o.label}
     hint=${o.hint ?? ""}
-    .value=${o.value}
+    .value=${live(o.value)}
     ?data-invalid=${!!o.error}
     @change=${(e: Event) => o.onChange((e.target as HTMLInputElement).value)}
     @blur=${(e: Event) => o.onBlur?.((e.target as HTMLInputElement).value)}
