@@ -163,18 +163,63 @@ cadder-studio > main > .workspace {
   padding: 6px;
   white-space: pre-wrap;
 }
-.fem-sheet {
+.fem-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
   margin: var(--space-2) 0;
 }
-.fem-sheet img {
-  width: 100%;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+.fem-thumb {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: zoom-in;
 }
-.fem-sheet figcaption {
+.fem-thumb img {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.fem-thumb:hover img {
+  border-color: var(--line-control);
+}
+.caption {
   font-size: var(--text-caption);
-  color: var(--ink-muted);
+}
+/* the criteria: a table in a wide column, blocks in a narrow one */
+.fem-blocks {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fem-blocks li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+.fem-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+@container (max-width: 339px) {
+  .fem-criteria {
+    display: none;
+  }
+  .fem-blocks {
+    display: block;
+  }
 }
 .fem-dialog {
   --width: min(1400px, 92vw);
@@ -182,14 +227,17 @@ cadder-studio > main > .workspace {
 .fem-dialog img {
   display: block;
   max-width: 100%;
-  max-height: 76vh;
+  max-height: 70vh;
   margin: 0 auto;
+  object-fit: contain;
+  background: var(--surface-sunken);
 }
 .fem-pictures {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-bottom: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
 }
 .muted {
   color: var(--ink-muted);

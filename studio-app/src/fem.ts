@@ -4,7 +4,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import { femFileUrl, type FemResultData, type FemState } from "./api";
 import type { Store } from "./store";
-import { badge, button, message, toggle, verdictTone } from "./ui";
+import { badge, button, message, verdictTone } from "./ui";
 
 const percent = (value: number) => `${Math.round(value * 100)} %`;
 
@@ -70,7 +70,7 @@ function renderRun(store: Store, state: FemState): TemplateResult {
       })}
       ${running && !mine ? html`<span class="muted">checking ${job.part}…</span>` : nothing}
     </p>
-    ${running && mine ? html`<p class="muted fem-step">${job.step}</p>` : nothing}
+    ${running && mine ? message("info", html`Checking…${job.step ? html` <span class="muted">${job.step}</span>` : nothing}`) : nothing}
     ${!running && mine && job.output?.length
       ? html`<details class="fem-output" ?open=${job.code !== 0}>
           <summary>Output of the last check${job.code === null || job.code === undefined ? "" : ` (exit code ${job.code})`}</summary>
@@ -96,6 +96,8 @@ function renderResult(store: Store, name: string, result: FemResultData): Templa
     null,
   );
   const failed = result.checks.filter((c) => !c.ok);
+  const rank: Record<string, number> = { FAIL: 0, MARGINAL: 1, PASS: 2 }; // the failing ones first
+  const criteria = [...result.criteria].sort((x, y) => (rank[x.status] ?? 3) - (rank[y.status] ?? 3) || y.utilization - x.utilization);
   const sheets = result.pictures.filter((p) => p.endsWith("_sheet.png"));
   const version = result.finished;
   return html`
@@ -104,45 +106,58 @@ function renderResult(store: Store, name: string, result: FemResultData): Templa
       <span class="muted">${result.finished.replace("T", " ")}</span>
     </h4>
     ${result.stale.length
-      ? message("warning", `Made from an older ${result.stale.join(" and ")}.`)
+      ? message(
+          "warning",
+          `Sources changed since this check (the ${result.stale.join(" and ")}).`,
+          button("Run again", { kind: "ghost", small: true, disabled: store.femJob.state === "running", onClick: () => void store.runFem(name) }),
+        )
       : nothing}
     ${top ? html`<p class="muted">Governing: ${top.name} (${top.case}) at ${percent(top.utilization)}.</p>` : nothing}
     <table class="fem-criteria ui-table">
-      <tr><th>Criterion</th><th>Case</th><th class="num">Used</th><th>Change</th></tr>
-      ${result.criteria.map((c) => {
-        const before = result.baseline.utilization?.[`${c.name} (${c.case})`];
-        const change = before === undefined ? "" : `${c.utilization >= before ? "+" : "−"}${percent(Math.abs(c.utilization - before))}`;
-        return html`<tr title=${c.detail}>
+      <tr><th scope="col">Criterion</th><th scope="col">Case</th><th scope="col" class="num">Used</th><th scope="col" class="num">Change</th></tr>
+      ${criteria.map((c) => html`<tr title=${c.detail}>
           <td>${c.name}</td>
           <td>${c.case}</td>
-          <td class="num"><span class="fem-used ${c.status}">${percent(c.utilization)}</span></td>
-          <td class="num muted">${change}</td>
-        </tr>`;
-      })}
+          <td class="num">${badge(percent(c.utilization), verdictTone(c.status))}</td>
+          <td class="num muted">${changeOf(result, c)}</td>
+        </tr>`)}
     </table>
+    <ul class="fem-blocks">
+      ${criteria.map((c) => html`<li title=${c.detail}>
+          <span class="fem-block-head"><span>${c.name} <span class="muted">(${c.case})</span></span>${badge(percent(c.utilization), verdictTone(c.status))}</span>
+          <span class="caption muted">${changeOf(result, c) ? `${changeOf(result, c)} since the baseline` : "no baseline"}</span>
+        </li>`)}
+    </ul>
     ${result.baseline.source
       ? html`<p class="muted fem-small">Change since ${result.baseline.source} (${result.baseline.status}).</p>`
       : nothing}
     ${failed.length
       ? message("danger", html`<strong>Sanity checks failed</strong>`, html`<ul>${failed.map((c) => html`<li>${c.name}: ${c.detail}</li>`)}</ul>`)
       : nothing}
-    ${sheets.map(
-      (path) => html`<figure class="fem-sheet">
-        <img
-          src=${femFileUrl(name, path, version)}
-          alt=${`${name}: ${caseOf(path)}`}
+    <div class="fem-grid">
+      ${sheets.map(
+        (path) => html`<button
+          type="button"
+          class="fem-thumb"
           title="Show it large"
           @click=${() => store.showFemPicture({ name, path, version, pictures: result.pictures.filter((p) => p.endsWith(".png")) })}
-        />
-        <figcaption>${caseOf(path)}</figcaption>
-      </figure>`,
-    )}
+        >
+          <img src=${femFileUrl(name, path, version)} alt=${`${name}: ${caseOf(path)}`} />
+          <span class="caption">${caseOf(path)}</span>
+        </button>`,
+      )}
+    </div>
     ${!sheets.length ? html`<p class="muted">No pictures: the check ran without them.</p>` : nothing}
     <p class="fem-small">
       ${result.report ? html`<a href=${femFileUrl(name, "report.md", version)} target="_blank">The full report</a>` : nothing}
       <span class="muted">${result.seconds} s</span>
     </p>
   `;
+}
+
+function changeOf(result: FemResultData, c: FemResultData["criteria"][number]): string {
+  const before = result.baseline.utilization?.[`${c.name} (${c.case})`];
+  return before === undefined ? "" : `${c.utilization >= before ? "+" : "−"}${percent(Math.abs(c.utilization - before))}`;
 }
 
 /** The load case of a picture ("viz/push_sheet.png" → "push"). */
@@ -154,23 +169,32 @@ function caseOf(path: string): string {
 export function renderFemDialog(store: Store): TemplateResult {
   const shown = store.femPicture;
   const label = (path: string) => path.split("/").pop()!.replace(/\.png$/, "").replace(/_/g, " ");
+  const step = (by: number) => {
+    if (!shown) return;
+    const at = shown.pictures.indexOf(shown.path);
+    store.showFemPicture({ ...shown, path: shown.pictures[(at + by + shown.pictures.length) % shown.pictures.length] });
+  };
   return html`
     <wa-dialog
       class="fem-dialog"
       label=${shown ? `${shown.name}: ${label(shown.path)}` : "FEM"}
       ?open=${shown !== null}
+      @keydown=${(e: KeyboardEvent) => {
+        if (e.key === "ArrowLeft") step(-1);
+        else if (e.key === "ArrowRight") step(1);
+      }}
       @wa-after-hide=${(e: Event) => {
         if (e.target === e.currentTarget) store.showFemPicture(null);
       }}
     >
       ${shown
         ? html`
-            <nav class="fem-pictures">
-              ${shown.pictures.map(
-                (path) => toggle(label(path), path === shown.path, () => store.showFemPicture({ ...shown, path })),
-              )}
-            </nav>
             <img src=${femFileUrl(shown.name, shown.path, shown.version)} alt=${`${shown.name}: ${label(shown.path)}`} />
+            <div class="fem-pictures">
+              ${button(html`Previous`, { kind: "ghost", small: true, disabled: shown.pictures.length < 2, onClick: () => step(-1) })}
+              <span class="caption muted">${shown.pictures.indexOf(shown.path) + 1} of ${shown.pictures.length}</span>
+              ${button(html`Next`, { kind: "ghost", small: true, disabled: shown.pictures.length < 2, onClick: () => step(1) })}
+            </div>
           `
         : nothing}
     </wa-dialog>
