@@ -252,52 +252,6 @@ cadder-studio > main > .workspace {
 cadder-changes {
   display: block;
 }
-.changes {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  height: 100%;
-}
-.changes-list {
-  overflow: auto;
-  border-right: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-}
-.changes-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-.changes .toolbar .range {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-caption);
-  color: var(--ink-muted);
-}
-.picker {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
-.picker label {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-half);
-  font-size: var(--text-caption);
-  color: var(--ink-muted);
-}
-.picker .ui-select {
-  display: flex;
-}
-.picker .row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
 .diff-summary {
   display: flex;
   flex-direction: column;
@@ -375,101 +329,8 @@ cadder-changes {
   background: var(--diff-modified);
   vertical-align: middle;
 }
-.changes .stage {
-  background: var(--viewport);
-}
-.changes .divider {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--accent);
-  cursor: ew-resize;
-  touch-action: none;
-}
-.changes .divider::after {
-  content: "⇔";
-  position: absolute;
-  top: 50%;
-  left: -11px;
-  width: 24px;
-  height: 24px;
-  margin-top: -12px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--on-accent);
-  text-align: center;
-  line-height: 24px;
-}
-.changes .legend {
-  position: absolute;
-  left: 12px;
-  top: 8px;
-  display: flex;
-  gap: var(--space-3);
-  padding: 3px 10px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
-  font-size: var(--text-caption);
-  pointer-events: none;
-}
-.changes .legend i {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--space-half);
-  margin-right: 5px;
-}
-.legend .sw-before,
-.legend .sw-unchanged {
-  background: var(--diff-before);
-}
-.legend .sw-modified {
-  background: var(--diff-modified);
-}
-.legend .sw-added {
-  background: var(--diff-added);
-}
-.legend .sw-removed {
-  background: var(--diff-removed);
-}
-.changes .empty {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ink-muted);
-  pointer-events: none;
-}
 .changes-details {
-  max-height: 34%;
-  overflow: auto;
   padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--line);
-  font-size: var(--text-body);
-}
-.changes-details:empty {
-  display: none;
-}
-.changes-details table {
-  border-collapse: collapse;
-  margin-top: var(--space-1);
-}
-.changes-details th,
-.changes-details td {
-  text-align: left;
-  padding: var(--space-half) var(--inset) var(--space-half) 0;
-  font-variant-numeric: tabular-nums;
-}
-.changes-details th {
-  color: var(--ink-muted);
-  font-weight: 500;
-}
-.changes-details td.num,
-.changes-details th.num {
-  text-align: right;
 }
 .changes-details table.instances tr:not(:first-child) {
   cursor: pointer;
@@ -515,6 +376,7 @@ body.report {
   height: 100vh;
 }
 body.report cadder-changes {
+  display: block;
   flex: 1;
   min-height: 0;
 }
@@ -604,4 +466,77 @@ body.report cadder-changes {
 .ui-table tr.total td {
   border-top: 1px solid var(--line-control);
   font-weight: 600;
+}
+
+/* the Changes view (changes.ts) */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+.picker label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  font-size: var(--text-caption);
+  color: var(--ink-muted);
+}
+.picker .ui-select {
+  display: flex;
+}
+.picker .row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.legend .sw-before {
+  background: var(--diff-before);
+}
+.legend .sw-unchanged {
+  background: var(--diff-context);
+}
+.legend .sw-modified {
+  background: var(--diff-modified);
+}
+.legend .sw-added {
+  background: var(--diff-added);
+}
+.legend .sw-removed {
+  background: var(--diff-removed);
+}
+cadder-changes .empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+cadder-changes .swipe-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: var(--z-labels);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  cursor: ew-resize;
+  touch-action: none;
+}
+cadder-changes .swipe-line::after {
+  content: "⇔";
+  position: absolute;
+  top: 50%;
+  left: -11px;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  text-align: center;
+  line-height: 24px;
 }

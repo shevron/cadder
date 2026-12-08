@@ -237,7 +237,7 @@ export function iconButton(name: IconName, label: string, onClick: () => void, e
 
 export interface DockButton {
   id: string; // unique: the tooltip is attached to it
-  icon: IconName;
+  icon?: IconName; // none: the label always shows
   text: string; // the label, and the aria-label when only the icon shows
   axis?: string; // a letter drawn beside the icon (the section planes)
   tip?: string; // the tooltip's text, if more than the label
@@ -253,14 +253,14 @@ export function dockButton(b: DockButton): TemplateResult {
   return html`<button
       id=${b.id}
       type="button"
-      class="dock-button"
+      class="dock-button ${b.icon ? "" : "no-icon"}"
       aria-label=${b.axis ? `${b.text} ${b.axis}` : b.text}
       role=${state.role ?? nothing}
       aria-checked=${state["aria-checked"] ?? nothing}
       aria-pressed=${state["aria-pressed"] ?? nothing}
       ?disabled=${b.disabled}
       @click=${b.onClick}
-    >${icon(b.icon, "md")}<span class="label">${b.text}</span>${b.axis ? html`<span class="axis">${b.axis}</span>` : nothing}</button
+    >${b.icon ? icon(b.icon, "md") : nothing}<span class="label">${b.text}</span>${b.axis ? html`<span class="axis">${b.axis}</span>` : nothing}</button
     ><wa-tooltip for=${b.id} placement="top">${b.tip ?? (b.axis ? `${b.text} ${b.axis}` : b.text)}</wa-tooltip>`;
 }
 

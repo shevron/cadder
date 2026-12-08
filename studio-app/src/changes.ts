@@ -13,7 +13,9 @@ import {
   type PartDiff,
   revisionName,
 } from "./diff";
-import { changeBadge, button, checkbox, message, segmented, select, slider, toggle } from "./ui";
+import { ShellLayout } from "./layout";
+import { columnToggles, divider } from "./shell";
+import { changeBadge, button, checkbox, collapseButton, dock, dockButton, dockGroup, message, select, slider } from "./ui";
 import { type Axis, type DiffItem, type DiffMode, DiffViewer, type View } from "./diffviewer";
 
 type Selected = { kind: "part" | "assembly"; name: string } | null;
@@ -49,6 +51,11 @@ export class CadderChanges extends LitElement {
   private hardware = false;
   private showUnchanged = false;
   private section: { axis: Axis; position: number; flip: boolean; range: [number, number] } | null = null;
+  private layout = new ShellLayout(
+    () => this,
+    () => this.requestUpdate(),
+    (left, right) => this.viewer?.setInsets(left, right),
+  );
 
   createRenderRoot(): HTMLElement {
     return this;
@@ -72,6 +79,11 @@ export class CadderChanges extends LitElement {
       this.setFocus(item && item.status !== "unchanged" ? id : null);
     };
     this.storeChanged();
+    new ResizeObserver(() => this.layout.measure()).observe(this);
+  }
+
+  updated(): void {
+    this.layout.measure();
   }
 
   private get data(): DiffData | null {
@@ -193,22 +205,41 @@ export class CadderChanges extends LitElement {
   // ---- rendering
 
   render(): TemplateResult {
+    const layout = this.layout;
+    const narrow = layout.narrow;
+    const listFolded = layout.state.treeCollapsed && !narrow;
+    const detailsFolded = layout.state.infoCollapsed && !narrow;
+    const toggles = columnToggles(layout);
+    const details = this.renderDetails();
     return html`
-      <div class="changes">
-        <aside class="changes-list">
-          ${this.store.embedded ? nothing : this.renderPicker()} ${this.renderSummary()} ${this.renderList()}
-        </aside>
-        <section class="changes-main">
-          ${this.renderToolbar()}
-          <div class="stage">
-            <div class="view diff-view"></div>
-            ${this.mode === "swipe" && this.selected
-              ? html`<div class="divider" style="left:${this.split * 100}%" @pointerdown=${(e: PointerEvent) => this.dragSplit(e)}></div>`
-              : nothing}
-            ${this.selected ? this.renderLegend() : nothing} ${this.renderEmpty()}
+      <div class="view diff-view"></div>
+      ${this.mode === "swipe" && this.selected
+        ? html`<div class="swipe-line" style="left:${this.split * 100}%" @pointerdown=${(e: PointerEvent) => this.dragSplit(e)}></div>`
+        : nothing}
+      <div class="shell ${layout.columnOpen ? "" : "column-hidden"}">
+        ${toggles.bar}${toggles.open}
+        <aside class="panel tree changes-list ${listFolded ? "collapsed" : ""}" aria-label="Changes">
+          <div class="panel-head">
+            <span class="panel-title">Changes</span>
+            ${collapseButton("Changes", listFolded, () => layout.toggleTree(), "left")}
           </div>
-          <div class="changes-details">${this.renderDetails()}</div>
-        </section>
+          <div class="panel-body">
+            ${this.store.embedded ? nothing : this.renderPicker()} ${this.renderSummary()} ${this.renderList()}
+          </div>
+        </aside>
+        ${divider(layout)}
+        ${this.renderDock()}
+        <aside class="panel info changes-detail ${detailsFolded ? "collapsed" : ""}" aria-label="Details">
+          <div class="panel-head">
+            <span class="panel-title">Details</span>
+            ${collapseButton("Details", detailsFolded, () => layout.toggleInfo(), "right")}
+          </div>
+          <div class="panel-body changes-details">
+            ${details === nothing ? html`<p class="muted pad">Select a change to see its details.</p>` : details}
+          </div>
+        </aside>
+        <div class="over">${this.selected ? this.renderLegend() : nothing}</div>
+        ${this.renderEmpty()}
       </div>
     `;
   }
@@ -303,30 +334,33 @@ export class CadderChanges extends LitElement {
     `;
   }
 
-  private renderToolbar(): TemplateResult {
+  /** The view modes and tools: the dock at the bottom center. */
+  private renderDock(): TemplateResult {
     const assembly = this.selected?.kind === "assembly";
-    return html`
-      <div class="toolbar">
-        ${segmented(
-          MODES.map(([value, label, title]) => ({ value, label, title })),
-          this.mode,
-          (mode) => this.setMode(mode),
-          { label: "View mode" },
-        )}
-        <span class="sep"></span>
-        ${select({
-          label: "Look from",
-          value: "",
-          small: true,
-          placeholder: "View…",
-          options: VIEWS.map((v) => ({ value: v, text: v })),
-          onChange: (value) => this.viewer?.view(value as View),
-        })}
-        ${button("Fit", { small: true, title: "Fit everything in view", onClick: () => this.viewer?.fit() })}
-        ${button("Zoom to change", { small: true, title: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) })}
-        ${this.mode === "overlay" || (this.mode === "changes" && assembly)
+    const section = this.section;
+    return dock(
+      [
+        dockGroup(
+          MODES.map(([value, label, title]) =>
+            dockButton({ id: `d-mode-${value}`, text: label, tip: title, pressed: this.mode === value, radio: true, onClick: () => this.setMode(value) }),
+          ),
+          "View mode",
+        ),
+        dockGroup([
+          dockButton({ id: "d-fit", icon: "fit", text: "Fit", tip: "Fit everything in view", onClick: () => this.viewer?.fit() }),
+          dockButton({ id: "d-zoom", icon: "isolate", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) }),
+          html`<span class="look">${select({
+            label: "Look from",
+            value: "",
+            small: true,
+            placeholder: "View…",
+            options: VIEWS.map((v) => ({ value: v, text: v })),
+            onChange: (value) => this.viewer?.view(value as View),
+          })}</span>`,
+        ]),
+        this.mode === "overlay" || (this.mode === "changes" && assembly)
           ? html`<span class="range">
-              opacity
+              <span class="label">${this.mode === "overlay" ? "Opacity" : "Context"}</span>
               ${slider({
                 label: this.mode === "overlay" ? "Opacity" : "The context's opacity",
                 class: "opacity",
@@ -340,47 +374,69 @@ export class CadderChanges extends LitElement {
                 },
               })}
             </span>`
-          : nothing}
-        ${assembly && this.mode === "changes"
-          ? toggle("Hardware", this.hardware, () => {
-              this.hardware = !this.hardware;
-              this.applyOptions();
-              this.requestUpdate();
-            }, "Draw the unchanged hardware too")
-          : nothing}
-        <span class="sep"></span>
-        ${(["x", "y", "z"] as const).map(
-          (axis) => toggle(`Section ${axis.toUpperCase()}`, this.section?.axis === axis, () => this.setSection(axis), `Cut along ${axis}`),
-        )}
-        ${this.section
-          ? html`${slider({
-                label: "Section position",
-                class: "section",
-                min: this.section.range[0],
-                max: this.section.range[1],
-                step: (this.section.range[1] - this.section.range[0]) / 400,
-                value: this.section.position,
-                onInput: (value) => {
-                  this.section!.position = value;
-                  this.applyOptions();
-                },
-              })}
-              ${button("Flip", {
-                small: true,
-                title: "Cut away the other side",
+          : nothing,
+        assembly && this.mode === "changes"
+          ? dockGroup([
+              dockButton({
+                id: "d-hardware",
+                icon: "handles",
+                text: "Hardware",
+                tip: "Draw the unchanged hardware too",
+                pressed: this.hardware,
                 onClick: () => {
-                  this.section!.flip = !this.section!.flip;
+                  this.hardware = !this.hardware;
                   this.applyOptions();
+                  this.requestUpdate();
                 },
-              })}`
-          : nothing}
-      </div>
-    `;
+              }),
+            ])
+          : nothing,
+        dockGroup(
+          (["x", "y", "z"] as const).map((axis) =>
+            dockButton({
+              id: `d-section-${axis}`,
+              icon: "section-plane",
+              text: "Section",
+              axis: axis.toUpperCase(),
+              tip: `Cut along ${axis}`,
+              pressed: section?.axis === axis,
+              onClick: () => this.setSection(axis),
+            }),
+          ),
+        ),
+      ],
+      "Diff view tools",
+      section
+        ? html`<div class="section-pill">
+            <span>Section ${section.axis.toUpperCase()}</span>
+            ${slider({
+              label: "Section position",
+              class: "section",
+              min: section.range[0],
+              max: section.range[1],
+              step: (section.range[1] - section.range[0]) / 400,
+              value: section.position,
+              onInput: (value) => {
+                section.position = value;
+                this.applyOptions();
+              },
+            })}
+            ${button("Flip", {
+              small: true,
+              title: "Cut away the other side",
+              onClick: () => {
+                section.flip = !section.flip;
+                this.applyOptions();
+              },
+            })}
+          </div>`
+        : undefined,
+    );
   }
 
   private renderLegend(): TemplateResult {
     const data = this.data!;
-    const swatch = (kind: string, text: string) => html`<span><i class="sw-${kind}"></i>${text}</span>`;
+    const swatch = (kind: string, text: string) => html`<span class="chip"><i class="sw-${kind}"></i>${text}</span>`;
     const part = this.selectedPart();
     const volume = (x: number | null | undefined) => (x === null || x === undefined ? "" : ` ${fmt(x, 1)} mm³`);
     let items: TemplateResult[];
@@ -392,7 +448,7 @@ export class CadderChanges extends LitElement {
         swatch("removed", `removed${volume(part?.removedVolume)}${part ? "" : " / old position"}`),
         ...(part ? [] : [swatch("modified", "moved / modified"), swatch("unchanged", "unchanged")]),
       ];
-    else items = [html`<span>${this.mode === "swipe" ? "before | after" : this.mode}</span>`];
+    else items = [html`<span class="chip">${this.mode === "swipe" ? "before | after" : this.mode}</span>`];
     return html`<div class="legend">${items}</div>`;
   }
 

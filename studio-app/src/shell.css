@@ -456,6 +456,35 @@
 .dock.icons .dock-button .label {
   display: none;
 }
+.dock.icons .dock-button.no-icon {
+  min-width: 0;
+  padding: 0 var(--space-2);
+}
+.dock.icons .dock-button.no-icon .label {
+  display: inline;
+}
+.dock.icons .range .label {
+  display: none;
+}
+/* a select in the dock: the dock's colors */
+.dock .ui-select select {
+  background: transparent;
+  color: var(--on-dock);
+  border-color: color-mix(in srgb, var(--on-dock) 30%, transparent);
+}
+.dock .ui-select select option {
+  background: var(--dock);
+  color: var(--on-dock);
+}
+.dock .ui-select::after {
+  background: var(--on-dock);
+}
+.dock .ui-select select:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--on-dock) 10%, transparent);
+}
+.dock .look {
+  display: inline-flex;
+}
 .dock .range {
   display: inline-flex;
   align-items: center;
