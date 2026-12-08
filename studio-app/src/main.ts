@@ -19,7 +19,7 @@ import type { PartInfo } from "./api";
 import { DiffStore } from "./diff";
 import { renderFemDialog } from "./fem";
 import { renderInfo } from "./info";
-import { badge, button, message, segmented, slider, toggle } from "./ui";
+import { badge, button, field, message, segmented, slider, toggle } from "./ui";
 import { parentPath, Store, type Theme } from "./store";
 import "./theme";
 import { type Badges, renderTree, type TreeState } from "./tree";
@@ -190,14 +190,14 @@ class CadderStudio extends LitElement {
         <aside slot="start" class="left">
           <wa-input
             size="s"
-            placeholder="Search"
-            label="Search the tree"
+            placeholder="Filter parts"
+            label="Filter parts"
             with-clear
             @input=${(e: Event) => {
               this.tree.query = (e.target as HTMLInputElement).value ?? "";
               this.requestUpdate();
             }}
-          ></wa-input>
+          ><span slot="start" class="ui-icon search" aria-hidden="true"></span></wa-input>
           <div
             class="tree-scroll"
             @wa-selection-change=${(e: Event) => this.treeSelected(e)}
@@ -322,28 +322,37 @@ class CadderStudio extends LitElement {
       <div class="settings">
         <h2>Settings</h2>
         <p class="muted">Kept in this browser.</p>
-        <h3>Print bed</h3>
+        <div class="group-head"><h3>Print bed</h3>${button("Use the project's default", { kind: "ghost", small: true, onClick: () => store.updateSettings({ bedMm: null }) })}</div>
         <div class="bed">
-          <wa-input size="s" type="number" label="x (mm)" .value=${String(bed[0])} @change=${(e: Event) => setBed(0, (e.target as HTMLInputElement).value)}></wa-input>
-          <wa-input size="s" type="number" label="y (mm)" .value=${String(bed[1])} @change=${(e: Event) => setBed(1, (e.target as HTMLInputElement).value)}></wa-input>
+          ${field({ label: "x", unit: "mm", number: true, value: String(bed[0]), onChange: (v) => setBed(0, v) })}
+          ${field({ label: "y", unit: "mm", number: true, value: String(bed[1]), onChange: (v) => setBed(1, v) })}
         </div>
         <p class="muted">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
-        ${button("Use the project's default", { small: true, onClick: () => store.updateSettings({ bedMm: null }) })}
-        <h3>Largest print height</h3>
+        <div class="group-head"><h3>Largest print height</h3>${button("Use the project's default", { kind: "ghost", small: true, onClick: () => store.updateSettings({ heightMm: null }) })}</div>
         <div class="bed">
-          <wa-input size="s" type="number" label="mm (empty: not checked)" .value=${store.height() === null ? "" : String(store.height())} @change=${(e: Event) => {
-            const text = (e.target as HTMLInputElement).value;
-            if (text === "" || Number(text) > 0) store.updateSettings({ heightMm: text === "" ? null : Number(text) });
-          }}></wa-input>
+          ${field({
+            label: "Height",
+            unit: "mm",
+            number: true,
+            hint: "Empty: not checked",
+            value: store.height() === null ? "" : String(store.height()),
+            onChange: (text) => {
+              if (text === "" || Number(text) > 0) store.updateSettings({ heightMm: text === "" ? null : Number(text) });
+            },
+          })}
         </div>
         <p class="muted">The project's default: ${store.project?.settings.height_mm ?? "not set"}${store.project?.settings.height_mm ? " mm" : ""}.</p>
-        ${button("Use the project's default", { small: true, onClick: () => store.updateSettings({ heightMm: null }) })}
         <h3>Gap between parts</h3>
         <div class="bed">
-          <wa-input size="s" type="number" label="mm" .value=${String(store.settings.gapMm)} @change=${(e: Event) => {
-            const gap = Number((e.target as HTMLInputElement).value);
-            if (gap >= 0) store.updateSettings({ gapMm: gap });
-          }}></wa-input>
+          ${field({
+            label: "Gap",
+            unit: "mm",
+            number: true,
+            value: String(store.settings.gapMm),
+            onChange: (text) => {
+              if (Number(text) >= 0) store.updateSettings({ gapMm: Number(text) });
+            },
+          })}
         </div>
         ${button("Done", {
           kind: "primary",

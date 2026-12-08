@@ -1,9 +1,12 @@
 // The shared UI primitives as Lit template helpers (light DOM, styled by ui.css; the spec is
-// studio-app/design/components.md): Button, Toggle, SegmentedControl, StatusBadge, Message and Slider.
+// studio-app/design/components.md): Button, Toggle, SegmentedControl, StatusBadge, Message, Slider, Select, Checkbox
+// and TextField.
 // Importing this module also loads the Web Awesome components they use, so the studio and the
 // single-file report get them the same way.
 
 import "@awesome.me/webawesome/dist/components/button/button.js";
+import "@awesome.me/webawesome/dist/components/checkbox/checkbox.js";
+import "@awesome.me/webawesome/dist/components/input/input.js";
 import "@awesome.me/webawesome/dist/components/slider/slider.js";
 import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 import { html, nothing, type TemplateResult } from "lit";
@@ -112,13 +115,12 @@ export function changeBadge(status: string, text = status): TemplateResult {
 
 // --- Message ---------------------------------------------------------------------------------
 
-const ICONS = { danger: "!", warning: "!", success: "✓", info: "i" };
 
 /** An error, warning, success or note: an icon and a sentence on a soft fill. Longer detail
  * (a traceback) goes in as extra content. */
-export function message(tone: keyof typeof ICONS, content: TemplateResult | string, extra: TemplateResult | typeof nothing = nothing): TemplateResult {
+export function message(tone: "danger" | "warning" | "success" | "info", content: TemplateResult | string, extra: TemplateResult | typeof nothing = nothing): TemplateResult {
   return html`<div class="ui-message ${tone}" role=${tone === "danger" ? "alert" : "status"}>
-    <span class="ui-message-icon" aria-hidden="true">${ICONS[tone]}</span>
+    <span class="ui-message-icon" aria-hidden="true"></span>
     <div class="ui-message-body"><div>${content}</div>${extra}</div>
   </div>`;
 }
@@ -147,4 +149,61 @@ export function slider(options: SliderOptions): TemplateResult {
     .value=${options.value}
     @input=${(e: Event) => options.onInput(Number((e.target as HTMLInputElement).value))}
   ></wa-slider>`;
+}
+
+// --- Select ----------------------------------------------------------------------------------
+
+export interface SelectOptions {
+  label: string; // the accessible name
+  value: string;
+  options: { value: string; text: string; title?: string }[];
+  placeholder?: string; // a disabled prompt option ("View…"), shown while value is ""
+  disabled?: boolean;
+  small?: boolean; // toolbar height
+  onChange: (value: string) => void;
+}
+
+/** A native `<select>` in the inputs' look, with a drawn chevron (the spec: Select). */
+export function select(o: SelectOptions): TemplateResult {
+  return html`<span class="ui-select ${o.small ? "small" : ""}">
+    <select
+      aria-label=${o.label}
+      .value=${o.value}
+      ?disabled=${o.disabled}
+      @change=${(e: Event) => o.onChange((e.target as HTMLSelectElement).value)}
+    >
+      ${o.placeholder ? html`<option value="" disabled ?selected=${o.value === ""}>${o.placeholder}</option>` : nothing}
+      ${o.options.map((x) => html`<option value=${x.value} title=${x.title ?? x.text} ?selected=${x.value === o.value}>${x.text}</option>`)}
+    </select>
+  </span>`;
+}
+
+// --- Checkbox --------------------------------------------------------------------------------
+
+/** A filter or option that applies when changed: `wa-checkbox`, the label to the right. */
+export function checkbox(label: string, checked: boolean, onChange: (checked: boolean) => void): TemplateResult {
+  return html`<wa-checkbox class="ui-checkbox" size="small" .checked=${checked} @change=${(e: Event) => onChange((e.target as HTMLInputElement).checked)}>${label}</wa-checkbox>`;
+}
+
+// --- TextField -------------------------------------------------------------------------------
+
+export interface FieldOptions {
+  label: string; // visible, above the field; never carries the unit
+  value: string;
+  unit?: string; // a suffix inside the field
+  number?: boolean;
+  hint?: string;
+  onChange: (value: string) => void;
+}
+
+/** A single-line input with a visible label and the unit as a suffix inside (`wa-input`). */
+export function field(o: FieldOptions): TemplateResult {
+  return html`<wa-input
+    class="ui-field ${o.number ? "number" : ""}"
+    type=${o.number ? "number" : "text"}
+    label=${o.label}
+    hint=${o.hint ?? ""}
+    .value=${o.value}
+    @change=${(e: Event) => o.onChange((e.target as HTMLInputElement).value)}
+    >${o.unit ? html`<span slot="end" class="ui-unit">${o.unit}</span>` : nothing}</wa-input>`;
 }

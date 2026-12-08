@@ -29,7 +29,7 @@
   --wa-color-text-normal: var(--ink);
   --wa-color-text-quiet: var(--ink-muted);
   --wa-color-text-link: var(--accent);
-  --wa-color-overlay-modal: color-mix(in srgb, var(--ink) 50%, transparent);
+  --wa-color-overlay-modal: var(--scrim);
   --wa-color-overlay-inline: color-mix(in srgb, var(--ink) 15%, transparent);
   --wa-color-mix-hover: var(--ink) 8%;
   --wa-color-mix-active: var(--ink) 14%;

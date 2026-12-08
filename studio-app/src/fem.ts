@@ -107,7 +107,7 @@ function renderResult(store: Store, name: string, result: FemResultData): Templa
       ? message("warning", `Made from an older ${result.stale.join(" and ")}.`)
       : nothing}
     ${top ? html`<p class="muted">Governing: ${top.name} (${top.case}) at ${percent(top.utilization)}.</p>` : nothing}
-    <table class="fem-criteria">
+    <table class="fem-criteria ui-table">
       <tr><th>Criterion</th><th>Case</th><th class="num">Used</th><th>Change</th></tr>
       ${result.criteria.map((c) => {
         const before = result.baseline.utilization?.[`${c.name} (${c.case})`];

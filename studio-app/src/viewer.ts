@@ -21,8 +21,10 @@ import { onThemeChange, token } from "./theme";
  * follow the theme, so the viewer reads them again when it changes (themeChanged). */
 interface Palette {
   viewport: string;
-  selection: string;
+  selection: string; // the tint mixed into a selected part
+  outline: string; // the selection's silhouette
   edges: string;
+  lights: { sky: string; ground: string; key: string };
   check: string;
   kinds: Record<PartKind, string>; // for parts that nobody colored (cadder.part.PartKind)
   joints: Record<string, string>;
@@ -32,6 +34,8 @@ function readPalette(): Palette {
   return {
     viewport: token("--viewport"),
     selection: token("--model-selection"),
+    outline: token("--model-selection-edge"),
+    lights: { sky: token("--scene-light-sky"), ground: token("--scene-light-ground"), key: token("--scene-light-key") },
     edges: token("--ink"),
     check: token("--accent"), // a connection that is only checked, not made
     kinds: {
@@ -47,8 +51,58 @@ function readPalette(): Palette {
 
 let palette = readPalette();
 
-function selectedEmissive(): THREE.Color {
-  return new THREE.Color(palette.selection).multiplyScalar(0.2) // a light tint: the part keeps its own color;
+/** How much of the selection color is mixed into a selected part's own color (DESIGN.md). */
+const SELECTION_TINT = 0.15;
+/** The selection outline's width on screen, in pixels. */
+const OUTLINE_PX = 2;
+
+/** The selected parts' look: the part's color with a light tint of the selection color. */
+function tintedMaterial(material: THREE.MeshStandardMaterial, tint: { value: THREE.Color }): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTint = tint;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nuniform vec3 uTint;`)
+      .replace("#include <color_fragment>", `#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uTint, ${SELECTION_TINT.toFixed(2)});`);
+  };
+  material.customProgramCacheKey = () => "cadder-selected";
+}
+
+/** The selection's silhouette: the part's back faces pushed OUTLINE_PX outwards on the screen along
+ * their smoothed normals (an inverted hull), so the outline is the same width at any zoom. */
+function outlineMaterial(color: string, px: { value: THREE.Vector2 }): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uPx = px;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\nattribute vec3 smoothNormal;\nuniform vec2 uPx;`)
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+  vec2 outDir = (projectionMatrix * vec4(normalize(normalMatrix * smoothNormal), 0.0)).xy;
+  if (length(outDir) > 0.0) gl_Position.xy += normalize(outDir) * uPx * gl_Position.w;`,
+      );
+  };
+  material.customProgramCacheKey = () => "cadder-outline";
+  return material;
+}
+
+/** A copy of a geometry's positions with vertex normals averaged over the faces that share a vertex
+ * (the part's own normals are flat, which would tear the hull open at every edge). */
+function outlineGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+  const sums = new Map<string, THREE.Vector3>();
+  const key = (i: number) => `${Math.round(position.getX(i) * 1000)},${Math.round(position.getY(i) * 1000)},${Math.round(position.getZ(i) * 1000)}`;
+  for (let i = 0; i < position.count; i++) {
+    const sum = sums.get(key(i)) ?? new THREE.Vector3();
+    sums.set(key(i), sum.add(new THREE.Vector3(normal.getX(i), normal.getY(i), normal.getZ(i))));
+  }
+  const smooth = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) sums.get(key(i))!.normalize().toArray(smooth, i * 3);
+  const hull = new THREE.BufferGeometry();
+  hull.setAttribute("position", position);
+  hull.setAttribute("smoothNormal", new THREE.BufferAttribute(smooth, 3));
+  return hull;
 }
 
 export type Axis = "x" | "y" | "z";
@@ -90,7 +144,12 @@ export class Viewer {
   private readonly overlay = new THREE.Group(); // handles, connections
   private readonly clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private readonly materials: Record<"normal" | "selected" | "ghost", THREE.MeshStandardMaterial>;
-  private readonly selectionMaterial = new THREE.LineBasicMaterial({ color: palette.selection });
+  private readonly tint = { value: new THREE.Color(palette.selection) };
+  private readonly outlinePx = { value: new THREE.Vector2(1, 1) };
+  private readonly outlineMaterial = outlineMaterial(palette.outline, this.outlinePx);
+  private readonly sky = new THREE.HemisphereLight(palette.lights.sky, palette.lights.ground, 1.6);
+  private readonly sun = new THREE.DirectionalLight(palette.lights.key, 1.6);
+  private readonly outlineGeometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: palette.edges, transparent: true, opacity: 0.45 });
   private readonly meshData = new Map<string, Promise<MeshData>>();
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
@@ -134,8 +193,8 @@ export class Viewer {
     this.helper = new ViewHelper(this.camera, this.renderer.domElement);
     this.helper.center = this.controls.target;
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f98, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    this.scene.add(this.sky);
+    const sun = this.sun;
     sun.position.set(0.4, -0.6, 1);
     this.camera.add(sun);
     this.scene.add(this.camera, this.model, this.overlay);
@@ -143,10 +202,11 @@ export class Viewer {
     const base = { vertexColors: true, metalness: 0.05, roughness: 0.75, side: THREE.DoubleSide };
     this.materials = {
       normal: new THREE.MeshStandardMaterial(base),
-      selected: new THREE.MeshStandardMaterial({ ...base, emissive: selectedEmissive() }),
+      selected: new THREE.MeshStandardMaterial(base),
       ghost: new THREE.MeshStandardMaterial({ ...base, transparent: true, opacity: 0.12, depthWrite: false }),
     };
 
+    tintedMaterial(this.materials.selected, this.tint);
     this.renderer.domElement.addEventListener("pointerdown", (e) => this.pointerDown(e));
     this.renderer.domElement.addEventListener("pointerup", (e) => this.pointerUp(e));
     new ResizeObserver(() => this.resize()).observe(host);
@@ -160,9 +220,12 @@ export class Viewer {
     const kinds = JSON.stringify(palette.kinds);
     palette = readPalette();
     this.renderer.setClearColor(palette.viewport);
-    this.materials.selected.emissive = selectedEmissive();
+    this.tint.value.set(palette.selection);
+    this.outlineMaterial.color.set(palette.outline);
+    this.sky.color.set(palette.lights.sky);
+    this.sky.groundColor.set(palette.lights.ground);
+    this.sun.color.set(palette.lights.key);
     this.edgeMaterial.color.set(palette.edges);
-    this.selectionMaterial.color.set(palette.selection);
     if (JSON.stringify(palette.kinds) !== kinds) this.setScene(this.data); // the parts' own colors
     else this.updateOverlay();
   }
@@ -284,22 +347,34 @@ export class Viewer {
     for (const geometry of this.geometries.values()) geometry.dispose();
     this.geometries.clear();
     this.edgeGeometries.clear();
+    for (const hull of this.outlineGeometries.values()) hull.dispose();
+    this.outlineGeometries.clear();
   }
 
-  /** A mesh's edge lines: all of them when "Edges" is on, and the selected parts' in the selection
-   * color (the selection is an edge outline plus a light tint). */
+  /** A mesh's children: its edge lines when "Edges" is on, and the selected parts' outline. */
   private applyEdges(mesh: THREE.Mesh): void {
     mesh.clear();
-    const selected = this.isSelected(mesh.userData.path);
-    if ((!this.options.edges && !selected) || !mesh.geometry.getAttribute("position")) return;
-    let edges = this.edgeGeometries.get(mesh.geometry);
-    if (!edges) {
-      edges = new THREE.EdgesGeometry(mesh.geometry, 30);
-      this.edgeGeometries.set(mesh.geometry, edges);
+    if (!mesh.geometry.getAttribute("position")) return;
+    if (this.options.edges) {
+      let edges = this.edgeGeometries.get(mesh.geometry);
+      if (!edges) {
+        edges = new THREE.EdgesGeometry(mesh.geometry, 30);
+        this.edgeGeometries.set(mesh.geometry, edges);
+      }
+      const lines = new THREE.LineSegments(edges, this.edgeMaterial);
+      lines.raycast = () => {};
+      mesh.add(lines);
     }
-    const lines = new THREE.LineSegments(edges, selected ? this.selectionMaterial : this.edgeMaterial);
-    lines.raycast = () => {};
-    mesh.add(lines);
+    if (this.isSelected(mesh.userData.path)) {
+      let hull = this.outlineGeometries.get(mesh.geometry);
+      if (!hull) {
+        hull = outlineGeometry(mesh.geometry);
+        this.outlineGeometries.set(mesh.geometry, hull);
+      }
+      const outline = new THREE.Mesh(hull, this.outlineMaterial);
+      outline.raycast = () => {};
+      mesh.add(outline);
+    }
   }
 
   private selectedMeshes(): THREE.Mesh[] {
@@ -336,7 +411,7 @@ export class Viewer {
       this.clip.normal.set(-normal[0], -normal[1], -normal[2]);
       this.clip.constant = section.position;
     }
-    for (const material of [...Object.values(this.materials), this.edgeMaterial, this.selectionMaterial]) {
+    for (const material of [...Object.values(this.materials), this.edgeMaterial, this.outlineMaterial]) {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
@@ -411,6 +486,7 @@ export class Viewer {
     const height = Math.max(1, this.host.clientHeight);
     this.renderer.setSize(width, height);
     this.labels.setSize(width, height);
+    this.outlinePx.value.set((2 * OUTLINE_PX) / width, (2 * OUTLINE_PX) / height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     if (this.untouched) this.fit();

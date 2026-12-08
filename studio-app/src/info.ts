@@ -41,8 +41,8 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData): Templat
       ? message("danger", html`<strong>Problems</strong>`, html`<ul>${problems.map((p) => html`<li>${p}</li>`)}</ul>`)
       : message("success", "Checks pass.")}
     <h3>Bill of materials</h3>
-    <table class="bom">
-      <tr><th>Qty</th><th>Part</th></tr>
+    <table class="bom ui-table">
+      <tr><th scope="col" class="num">Qty</th><th scope="col">Part</th></tr>
       ${bom.lines.map(
         (line) => html`<tr
           class="clickable ${line.kind}"
@@ -53,14 +53,14 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData): Templat
           @blur=${() => store.highlightPart(null)}
           @click=${() => store.show({ type: "part", id: line.id })}
           @keydown=${(e: KeyboardEvent) => {
-            if (e.key === "Enter") store.show({ type: "part", id: line.id });
+            if (e.key === "Enter" || e.key === " ") store.show({ type: "part", id: line.id });
           }}
           title="Show this part on its own (Enter)"
         >
-          <td>${line.qty}</td><td title=${line.description}>${line.name} <span class="muted">${line.ipn}</span></td>
+          <td class="num">${line.qty}</td><td title=${line.description}>${line.name} <span class="muted">${line.ipn}</span></td>
         </tr>`,
       )}
-      <tr><td>${bom.total}</td><td class="muted">in all, sub-assemblies included</td></tr>
+      <tr class="total"><td class="num">${bom.total}</td><td class="muted">in all, sub-assemblies included</td></tr>
     </table>
     ${store.view.type === "assembly"
       ? html`<p class="actions">${download("Download BOM (CSV)", bomCsvUrl(store.view.name, store.values, node.path))}</p>`
@@ -107,7 +107,7 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
     ${connections.length ? renderConnections(node, connections) : nothing}
     ${part && part.handles.length
       ? html`<h3>Handles</h3>
-          <table class="handles">
+          <table class="handles ui-table">
             <tr><th>Name</th><th>Kind</th><th>Size</th><th>At (mm)</th></tr>
             ${part.handles.map(
               (h) => html`<tr>
@@ -123,7 +123,7 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
 function renderConnections(node: NodeData, connections: ConnectionData[]): TemplateResult {
   return html`
     <h3>Connections</h3>
-    <table class="connections">
+    <table class="connections ui-table">
       ${connections.map((c) => {
         const own = c.own.path === node.path;
         const mine = own ? c.own : c.target;

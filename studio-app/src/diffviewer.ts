@@ -41,8 +41,11 @@ export interface DiffViewOptions {
 function readColors() {
   return {
     viewport: token("--viewport"),
-    ghost: token("--diff-before"),
-    solid: token("--model-purchased"),
+    ghost: token("--diff-context"), // unchanged parts, ghosted
+    solid: token("--diff-solid"), // swipe, before, after: geometry only, no part colors
+    lightSky: token("--scene-light-sky"),
+    lightGround: token("--scene-light-ground"),
+    lightKey: token("--scene-light-key"),
     before: token("--diff-removed"), // overlay: what exists only before
     after: token("--diff-added"), // and only after
     modified: token("--diff-modified"),
@@ -76,13 +79,14 @@ export class DiffViewer {
   private readonly clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private readonly geometries = new WeakMap<Float32Array, THREE.BufferGeometry>();
   private materials: THREE.Material[] = [];
+  private edgeGeometries: THREE.BufferGeometry[] = [];
   private passes: Pass[] = [];
   private swipe = false;
   private items: DiffItem[] = [];
   private assembly = false;
   private options: DiffViewOptions = {
     mode: "changes",
-    opacity: 0.6,
+    opacity: 0.45,
     split: 0.5,
     focus: null,
     hardware: false,
@@ -108,8 +112,8 @@ export class DiffViewer {
     this.helper = new ViewHelper(this.camera, this.renderer.domElement);
     this.helper.center = this.controls.target;
 
-    const sky = new THREE.HemisphereLight(0xffffff, 0x8a8f98, 1.6);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    const sky = new THREE.HemisphereLight(COLORS.lightSky, COLORS.lightGround, 1.6);
+    const sun = new THREE.DirectionalLight(COLORS.lightKey, 1.6);
     sun.position.set(0.4, -0.6, 1);
     for (const light of [sky, sun]) light.layers.enableAll();
     this.camera.add(sun);
@@ -124,6 +128,9 @@ export class DiffViewer {
     onThemeChange(() => {
       COLORS = readColors();
       this.renderer.setClearColor(COLORS.viewport);
+      sky.color.set(COLORS.lightSky);
+      sky.groundColor.set(COLORS.lightGround);
+      sun.color.set(COLORS.lightKey);
       this.build();
     });
   }
@@ -189,6 +196,8 @@ export class DiffViewer {
     for (const child of [...this.content.children]) this.content.remove(child);
     for (const material of this.materials) material.dispose();
     this.materials = [];
+    for (const edges of this.edgeGeometries) edges.dispose();
+    this.edgeGeometries = [];
     const { mode, opacity, focus } = this.options;
     const before = (item: DiffItem) => item.A ?? (item.status === "unchanged" ? item.B : null);
     const after = (item: DiffItem) => item.B ?? (item.status === "unchanged" ? item.A : null);
@@ -205,10 +214,10 @@ export class DiffViewer {
     } else if (mode === "overlay") {
       for (const item of this.items) {
         // only before: removed; only after: added; identical in both: neutral, drawn once
-        if (item.status === "unchanged") this.add(after(item), 1, COLORS.solid, opacity, item.id);
+        if (item.status === "unchanged") this.add(after(item), 1, COLORS.ghost, opacity, item.id);
         else {
-          this.add(before(item), 1, COLORS.before, opacity, item.id);
-          this.add(after(item), 2, COLORS.after, opacity, item.id);
+          this.add(before(item), 1, COLORS.before, opacity, item.id, false, true);
+          this.add(after(item), 2, COLORS.after, opacity, item.id, false, true);
         }
       }
       this.passes = [1, 2];
@@ -245,7 +254,7 @@ export class DiffViewer {
     }
   }
 
-  private add(tris: Float32Array | null, pass: Pass, color: string, opacity: number, id: number, onTop = false): void {
+  private add(tris: Float32Array | null, pass: Pass, color: string, opacity: number, id: number, onTop = false, edges = false): void {
     if (!tris || tris.length === 0) return;
     const geometry = this.geometry(tris);
     const translucent = opacity < 1;
@@ -275,6 +284,14 @@ export class DiffViewer {
     mesh.layers.set(pass);
     mesh.userData.item = id;
     this.content.add(mesh);
+    if (edges) {
+      // overlay: full-color edge lines keep each state identifiable where they overlap
+      const lines = new THREE.LineSegments(this.edges(geometry), new THREE.LineBasicMaterial({ color }));
+      this.materials.push(lines.material);
+      lines.layers.set(pass);
+      lines.raycast = () => {};
+      this.content.add(lines);
+    }
     if (translucent) {
       // the depth pre-pass: opaque, so it is drawn before every translucent mesh of the pass
       const depth = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
@@ -284,6 +301,12 @@ export class DiffViewer {
       prepass.raycast = () => {};
       this.content.add(prepass);
     }
+  }
+
+  private edges(geometry: THREE.BufferGeometry): THREE.EdgesGeometry {
+    const edges = new THREE.EdgesGeometry(geometry, 30);
+    this.edgeGeometries.push(edges);
+    return edges;
   }
 
   private geometry(tris: Float32Array): THREE.BufferGeometry {

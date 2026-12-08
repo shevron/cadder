@@ -127,13 +127,13 @@ wa-split-panel {
   color: var(--ink-muted);
   font-size: var(--text-caption);
 }
-.right table {
+.right table.props {
   border-collapse: collapse;
   width: 100%;
   font-size: var(--text-caption);
 }
-.right th,
-.right td {
+.right .props th,
+.right .props td {
   text-align: left;
   padding: var(--space-half) 6px var(--space-half) 0;
   vertical-align: top;
@@ -329,6 +329,7 @@ wa-split-panel {
   overflow: auto;
 }
 .settings .bed {
+  margin-bottom: var(--space-2);
   display: flex;
   gap: var(--space-3);
   max-width: 320px;
@@ -391,16 +392,6 @@ cadder-changes {
   min-width: 0;
   min-height: 0;
 }
-.changes .toolbar select,
-.picker select {
-  font: inherit;
-  font-size: var(--text-caption);
-  padding: var(--space-half) var(--space-1);
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-}
 .changes .toolbar .range {
   display: inline-flex;
   align-items: center;
@@ -422,9 +413,8 @@ cadder-changes {
   font-size: var(--text-caption);
   color: var(--ink-muted);
 }
-.picker select {
-  width: 100%;
-  color: var(--ink);
+.picker .ui-select {
+  display: flex;
 }
 .picker .row {
   display: flex;
@@ -725,4 +715,26 @@ body.report cadder-changes {
 }
 .stage > .error .ui-message {
   margin: 0;
+}
+
+.group-head {
+  max-width: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ui-icon {
+  display: inline-block;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  background: var(--ink-muted);
+  mask: var(--icon) center / contain no-repeat;
+}
+.ui-icon.search {
+  --icon: url("../design/icons/search.svg");
+}
+.ui-table tr.total td {
+  border-top: 1px solid var(--line-control);
+  font-weight: 600;
 }

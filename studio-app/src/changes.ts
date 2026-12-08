@@ -13,7 +13,7 @@ import {
   type PartDiff,
   revisionName,
 } from "./diff";
-import { changeBadge, button, message, segmented, slider, toggle } from "./ui";
+import { changeBadge, button, checkbox, message, segmented, select, slider, toggle } from "./ui";
 import { type Axis, type DiffItem, type DiffMode, DiffViewer, type View } from "./diffviewer";
 
 type Selected = { kind: "part" | "assembly"; name: string } | null;
@@ -43,7 +43,7 @@ export class CadderChanges extends LitElement {
   private loading = false;
   private mode: DiffMode = "changes";
   private userMode = false;
-  private opacity = 0.6;
+  private opacity = 0.45;
   private split = 0.5;
   private focused: number | null = null;
   private hardware = false;
@@ -217,21 +217,18 @@ export class CadderChanges extends LitElement {
     const store = this.store;
     const status = store.status;
     const running = status.state === "running";
-    const pick = (which: "a" | "b") => html`
-      <select
-        .value=${store[which]}
-        ?disabled=${running}
-        @change=${(e: Event) => {
-          store[which] = (e.target as HTMLSelectElement).value;
-        }}
-      >
-        ${store.revisions.map((r) => html`<option value=${r.name} ?selected=${r.name === store[which]}>${r.label}</option>`)}
-      </select>
-    `;
+    const pick = (which: "a" | "b", label: string) =>
+      select({
+        label,
+        value: store[which],
+        disabled: running,
+        options: store.revisions.map((r) => ({ value: r.name, text: r.label })),
+        onChange: (value) => (store[which] = value),
+      });
     return html`
       <div class="picker">
-        <label>From ${pick("a")}</label>
-        <label>To ${pick("b")}</label>
+        <label>From ${pick("a", "From revision")}</label>
+        <label>To ${pick("b", "To revision")}</label>
         <div class="row">
           ${button("Compare", { kind: "primary", disabled: running || !store.revisions.length, onClick: () => void store.compare() })}
           ${running ? html`<wa-spinner></wa-spinner><span class="muted">${status.step}…</span>` : nothing}
@@ -268,12 +265,10 @@ export class CadderChanges extends LitElement {
           ${source.params ? renderDiffText("params", source.params) : nothing}
           ${!source.log.length && !source.files.length && !source.params ? html`<div class="muted">No source changes.</div>` : nothing}
         </details>
-        <label class="check">
-          <input type="checkbox" .checked=${this.showUnchanged} @change=${() => {
-            this.showUnchanged = !this.showUnchanged;
-            this.requestUpdate();
-          }} /> show unchanged
-        </label>
+        ${checkbox("Show unchanged", this.showUnchanged, (checked) => {
+          this.showUnchanged = checked;
+          this.requestUpdate();
+        })}
       </div>
     `;
   }
@@ -319,13 +314,14 @@ export class CadderChanges extends LitElement {
           { label: "View mode" },
         )}
         <span class="sep"></span>
-        <select title="Look from" @change=${(e: Event) => {
-          this.viewer?.view((e.target as HTMLSelectElement).value as View);
-          (e.target as HTMLSelectElement).value = "";
-        }}>
-          <option value="">View…</option>
-          ${VIEWS.map((v) => html`<option value=${v}>${v}</option>`)}
-        </select>
+        ${select({
+          label: "Look from",
+          value: "",
+          small: true,
+          placeholder: "View…",
+          options: VIEWS.map((v) => ({ value: v, text: v })),
+          onChange: (value) => this.viewer?.view(value as View),
+        })}
         ${button("Fit", { small: true, title: "Fit everything in view", onClick: () => this.viewer?.fit() })}
         ${button("Zoom to change", { small: true, title: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) })}
         ${this.mode === "overlay" || (this.mode === "changes" && assembly)
@@ -447,7 +443,7 @@ export class CadderChanges extends LitElement {
     const source = this.data!.source.parts[p.name];
     return html`
       <div><strong>${p.name}</strong> ${changeBadge(p.status)} ${p.note ? html`<span class="muted">${p.note}</span>` : nothing}</div>
-      <table>
+      <table class="ui-table">
         <tr><th></th><th class="num">before</th><th class="num">after</th><th class="num">Δ</th><th></th></tr>
         ${row("Volume", a ? fmt(a.volume, 1) : "–", b ? fmt(b.volume, 1) : "–", signed(p.volume_delta, 1), "mm³")}
         ${[0, 1, 2].map((k) => row(`Size ${"XYZ"[k]}`, size(a, k), size(b, k), p.size_delta ? signed(p.size_delta[k]) : "–", "mm"))}
@@ -483,7 +479,7 @@ export class CadderChanges extends LitElement {
     return html`
       <div><strong>${assembly.name}</strong> ${changeBadge(assembly.status)} <span class="muted">${summary || assembly.note}</span></div>
       ${changed.length
-        ? html`<table class="instances">
+        ? html`<table class="instances ui-table">
               <tr><th>Status</th><th>Instance</th><th>Change</th></tr>
               ${changed.map(
                 ({ instance, id }) => html`<tr class=${this.focused === id ? "sel" : ""} @click=${() => this.setFocus(id)}>

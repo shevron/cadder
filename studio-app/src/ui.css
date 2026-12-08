@@ -74,12 +74,12 @@
 .ui-segmented {
   display: inline-flex;
   gap: var(--space-half);
-  padding: 3px;
+  padding: var(--seg-track-pad);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
 .ui-segment {
-  padding: 5px var(--space-4);
+  padding: var(--seg-pad-y) var(--space-4);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -102,7 +102,7 @@
 /* --- StatusBadge ----------------------------------------------------------------------------- */
 .ui-badge {
   display: inline-block;
-  padding: var(--space-half) 9px;
+  padding: var(--badge-pad-y) var(--badge-pad-x);
   border-radius: var(--radius-pill);
   font-size: var(--text-caption);
   line-height: 1rem;
@@ -139,11 +139,12 @@
 }
 .ui-sign {
   display: inline-block;
-  width: 20px;
-  height: 20px;
+  width: var(--sign-badge);
+  height: var(--sign-badge);
   border-radius: var(--radius-sm);
-  line-height: 20px;
+  line-height: var(--sign-badge);
   text-align: center;
+  font-size: var(--text-eyebrow);
   font-weight: 700;
   color: var(--on-diff);
   background: var(--diff-before);
@@ -185,15 +186,27 @@
 }
 .ui-message-icon {
   flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: var(--radius-pill);
-  box-sizing: border-box;
-  border: 1.5px solid currentColor;
-  text-align: center;
-  font-size: var(--text-eyebrow);
-  line-height: 13px;
-  font-weight: 700;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-top: 1px; /* top-aligned with the first line */
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+.ui-message.success .ui-message-icon {
+  --icon: url("../design/icons/circle-check.svg");
+  color: var(--success);
+}
+.ui-message.info .ui-message-icon {
+  --icon: url("../design/icons/circle-info.svg");
+  color: var(--accent);
+}
+.ui-message.warning .ui-message-icon {
+  --icon: url("../design/icons/triangle-alert.svg");
+  color: var(--warning);
+}
+.ui-message.danger .ui-message-icon {
+  --icon: url("../design/icons/circle-alert.svg");
+  color: var(--danger);
 }
 .ui-message-body {
   min-width: 0;
@@ -222,4 +235,146 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* --- Select: a native select, the chevron drawn over it ------------------------------------------ */
+.ui-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.ui-select select {
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 var(--space-6) 0 var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.ui-select.small select {
+  height: var(--control-h-sm);
+  min-width: 5.5rem;
+}
+.ui-select select:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.ui-select select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ui-select::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-top: calc(var(--icon-sm) / -2);
+  background: var(--ink-muted);
+  mask: url("../design/icons/chevron-down.svg") center / contain no-repeat;
+  pointer-events: none;
+}
+
+/* --- Checkbox -------------------------------------------------------------------------------- */
+.ui-checkbox {
+  min-height: var(--control-h-sm);
+  font-size: var(--text-body);
+}
+.ui-checkbox::part(control) {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-control);
+  background: var(--surface);
+}
+.ui-checkbox:hover::part(control) {
+  border-color: var(--ink-muted);
+}
+.ui-checkbox[checked]::part(control),
+.ui-checkbox[indeterminate]::part(control) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.ui-checkbox[disabled] {
+  opacity: 0.45;
+}
+
+/* --- TextField ------------------------------------------------------------------------------- */
+.ui-field {
+  --wa-form-control-height: var(--control-h);
+  --wa-form-control-border-radius: var(--radius-md);
+  --wa-form-control-padding-inline: var(--space-3);
+  font-size: var(--text-body);
+}
+.ui-field::part(form-control-label) {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--ink);
+}
+.ui-field::part(hint) {
+  font-size: var(--text-caption);
+  color: var(--ink-muted);
+}
+.ui-field.number {
+  width: var(--field-w-num);
+  font-variant-numeric: tabular-nums;
+}
+.ui-field:hover::part(input-wrapper) {
+  border-color: var(--ink-muted);
+}
+.ui-unit {
+  color: var(--ink-muted);
+  font-size: var(--text-caption);
+}
+
+/* --- Table ----------------------------------------------------------------------------------- */
+.ui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body);
+}
+.ui-table th {
+  text-align: left;
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.ui-table td {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.ui-table th.num,
+.ui-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-table tr.clickable {
+  cursor: pointer;
+}
+.ui-table tr.clickable:hover,
+.ui-table tr.clickable:focus-visible {
+  background: var(--surface-hover);
+}
+.ui-table tr.sel {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.ui-table .mono {
+  font: var(--text-caption) var(--font-mono);
 }
