@@ -107,7 +107,7 @@ def test_quick_takes_no_options_that_contradict_it():
     runner_, app = CliRunner(), make_app(PROJECT)
     for flag in (["--viz"], ["--refine", "always"], ["--no-record"], ["--bypass-quick-run"]):
         result = runner_.invoke(app, ["fem", "anything", "--quick", *flag])
-        assert result.exit_code != 0 and "--quick" in result.output
+        assert result.exit_code == 2  # a usage error (the message is boxed and colored on CI, so not matched)
 
 
 @needs_solvers
