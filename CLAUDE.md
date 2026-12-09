@@ -20,6 +20,16 @@ duplicate their content here.
 - A change that a project needs is made generic here first. If you develop with a project
   checked out beside cadder (it installs cadder editable), run its `make check test` too.
 
+## Solver and modeling changes
+
+A change to the FEM solver or model (supports, contacts, materials, meshing) starts from a
+written problem statement and a failing or missing test, not from a project session's context.
+If a project session hands you one, work from the statement in a fresh session, commit it, and
+leave the project's design work to the project. Don't start with another session's uncommitted
+edits in the tree. Run long jobs (a full `make test`, a FEM run) in the background and wait for
+the notification instead of polling. The reasoning and the planned tools are in
+[`docs/rfc/token-efficiency.md`](docs/rfc/token-efficiency.md).
+
 ## The Claude Code plugin
 
 `claude/` is cadder's Claude Code plugin (listed by `.claude-plugin/marketplace.json`): the

@@ -66,6 +66,56 @@ Several parts: one sub-agent per part, started together, so the checks run in pa
 its own `cadder fem NAME`; `cadder fem A B C` would run them one after another). Report each verdict. Never change loads, limits or safety factors to make a part pass without the
 owner's agreement.
 
+### Designing a part that must pass FEM, without trial and error
+
+Each turn of a long session re-reads the whole conversation, so rounds are what cost; fewer,
+better-chosen rounds matter more than faster ones.
+
+1. **Hand-check the load path first.** Write the governing equation and numbers (beam bending,
+   plate twist, bolt bearing, buckling, tension across layers) in the part's FEM notes. If the
+   estimate says it cannot pass, change the design before running anything.
+2. **Change what the governing criterion names.** The report names it and its picture; a change
+   that doesn't touch it (a fillet when the failure is twist) will not move the verdict.
+3. **Sweep, don't walk.** To choose a dimension (wall, rib, fillet, gusset), define 3-5 variants
+   as parameters and run them in one script, writing one table: variant, utilization per
+   criterion, mass. Use coarse diagnostic runs for the variants (`--size`, `--refine never`,
+   `--no-record`, outputs in the scratchpad; the planned `--quick` mode once it exists), pick
+   from the table, then make one official check. Keep the sweep script out of the project.
+4. **Group related edits** (a rib, a bigger fillet, a wider foot) into one candidate and drop what
+   the table shows is not needed, instead of one edit per round.
+5. **Stop rules.** After two official rounds with the same governing criterion and no
+   improvement, stop and report the options (design, orientation, profile, assumption) to the
+   owner. When a failure hinges on an assumed value (preload, friction, strength), ask whether it
+   is measured before redesigning.
+6. **Edit with the edit tool**, read only the lines you change, and read results through the
+   report's summary, not whole modules or reports.
+7. **One part per session.** Finish it (checked, recorded, committed), then start a new session
+   for the next with a short handoff: part, last verdict, open question.
+
+### When the model is the problem, not the design
+
+If a result is wrong or too crude because of how cadder models something (a support, a contact,
+a material, a mesh), do not build the fix in the design session:
+
+1. Write down what the model gets wrong: the part, the result, the physical behavior that is
+   missing, and the check that would show it is fixed.
+2. Fix the design with what cadder can do now, or record the part as "blocked on model limit"
+   in the project's status notes. Never tune loads, limits or factors to pass.
+3. Start a separate session in the cadder repository for the solver change (own tests, own
+   commit), and come back to the project with that commit.
+
+A design session ends when its parts are checked; a solver session ends when its tests pass and
+it is committed. Do not start a project session with uncommitted cadder edits in the tree.
+
+### Long jobs: don't poll
+
+- Run anything over a minute in the background (`run_in_background`), then end the turn or do
+  independent work. The completion notification wakes you. Do not loop with `sleep`, poll the
+  output, or write "still running" turns: each one re-reads the whole context.
+- Several parts: dispatch them together and wait once, not by checking each. If nothing else is
+  independent, wait with a single call.
+- A job silent for 10+ minutes is a tool problem: read its log once, then decide.
+
 ## Starting a new project
 
 `cadder init PATH --name PACKAGE` writes a complete small project (package, tests, Makefile,

@@ -63,6 +63,18 @@ Structural printed parts are checked by FEM against their planned loads and allo
 - **Several parts:** check them in parallel, one process per part (one sub-agent per part, or
   several `cadder fem NAME` at once), not one `cadder fem A B C` that runs them in turn: the runs
   stay independent and each records its verdict safely (`docs/fem.md`, Running a check).
+- **Design for the check, don't iterate on it.** Hand-check the load path first; change what the
+  governing criterion names; compare 3-5 variants of a dimension in one coarse sweep and make
+  one official check; after two official rounds with the same governing criterion and no
+  improvement, report the options to the owner instead of a third round; finish one part per
+  session. The `cadder-project` skill has the detail ("Designing a part that must pass FEM").
+- **A modeling limit is not a design task.** When cadder's model is too crude for a part (a
+  support, a contact, a material, a mesh), write the problem down, work around it in the design
+  or mark the part blocked, and do the solver change in its own session in this repository,
+  with its own tests and commit. Never mix it into a design session, and never start one with
+  uncommitted cadder edits.
+- **Long jobs run in the background and are waited for, not polled** (no `sleep` loops, no
+  "still running" turns); several parts are dispatched together and waited for once.
 - **After the check:** record the verdict with the task; `fem/verdicts.toml` is updated by the
   tool and committed. A FAIL is reported with the sub-agent's interpretation and the options
   (design change, different orientation or profile, changed assumption); it is not silently
