@@ -692,7 +692,7 @@ wa-tooltip {
 .dock-menu {
   position: absolute;
   right: 0;
-  bottom: calc(100% + var(--space-3));
+  bottom: calc(100% + var(--popover-gap));
   display: flex;
   flex-direction: column;
   min-width: var(--menu-min-w);
@@ -778,4 +778,18 @@ wa-tooltip {
 }
 .over.mode-bar .legend {
   flex: 0 1 auto;
+}
+.menu-slider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  font-size: var(--text-body);
+}
+.menu-slider wa-slider {
+  width: 100%;
+}
+.menu-item:focus-visible,
+.menu-select select:focus-visible {
+  outline-offset: -2px;
 }

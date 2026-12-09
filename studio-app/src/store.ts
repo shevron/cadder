@@ -50,6 +50,7 @@ export class Store extends EventTarget {
   sourcesChanged = false;
   reloading = false; // a reload is running
   reloadFailed = false; // the last reload failed
+  lastChecked: Date | null = null; // when the server last answered the sources check
   statusUnknown = false; // the server does not answer: whether sources changed is not known
   generation = 0;
   settings: Settings = loadSettings();
@@ -289,6 +290,7 @@ export class Store extends EventTarget {
   private async poll(): Promise<void> {
     try {
       const status = await api.status();
+      this.lastChecked = new Date();
       if (this.statusUnknown) {
         this.statusUnknown = false;
         this.changed();

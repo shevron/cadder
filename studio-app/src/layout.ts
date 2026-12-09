@@ -146,8 +146,8 @@ export class ShellLayout {
     // the parameters panel: above the dock in the column layouts, the full free width when that is under 360px
     const free = box.width - left - right;
     shell?.style.setProperty("--params-w", free < tokenNumber("--param-full-w") ? `${free}px` : "var(--tree-w)");
-    const dock = host.querySelector<HTMLElement>(".dock");
-    shell?.style.setProperty("--dock-h", `${dock ? dock.offsetHeight : 0}px`);
+    const zone = host.querySelector<HTMLElement>(".dock-zone"); // the dock and, above it, the section pill
+    shell?.style.setProperty("--dock-h", `${zone ? zone.offsetHeight : 0}px`);
     this.fitDock(host, box.width - dockLeft - right);
     // the top band over the view (the Changes mode bar and its legend) counts as covered
     const band = host.querySelector<HTMLElement>(".shell .over.mode-bar");

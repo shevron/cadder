@@ -90,19 +90,28 @@ class CadderStudio extends LitElement {
   private renderSync(): TemplateResult {
     const store = this.store;
     const words = (text: string) => (this.layout.overlay ? nothing : text);
-    if (store.reloading) return html`<span class="sync" role="status"><wa-spinner></wa-spinner>Reloading…</span>`;
+    const tip = (text: string) => html`<wa-tooltip for="sync-state" placement="bottom">${text}</wa-tooltip>`;
+    if (store.reloading) {
+      return html`<span id="sync-state" class="sync" role="status"><wa-spinner></wa-spinner>Reloading…</span>${tip("Reloading the project from its sources.")}`;
+    }
     if (store.reloadFailed) {
-      return html`<span class="sync failed" role="status"><span class="ui-icon circle-alert" aria-hidden="true"></span>Could not reload${button("Retry", { kind: "ghost", small: true, onClick: () => void store.reload() })}</span>`;
+      return html`<span id="sync-state" class="sync failed" role="status"><span class="ui-icon circle-alert" aria-hidden="true"></span>Could not reload${button("Retry", { kind: "ghost", small: true, onClick: () => void store.reload() })}</span>${tip("The project could not be reloaded from its sources. Retry, or check the output of the studio.")}`;
     }
     if (store.sourcesChanged) {
-      return html`<span class="sync warning" role="status"><span class="dot"></span>Sources changed${button("Reload", { small: true, onClick: () => void store.reload() })}</span>`;
+      return html`<span id="sync-state" class="sync warning" role="status"><span class="dot"></span>Sources changed${button("Reload", { small: true, onClick: () => void store.reload() })}</span>${tip("The project's sources changed since they were loaded. Reload to see the new design.")}`;
     }
     if (store.statusUnknown) {
-      return html`<span id="sync-state" class="sync unknown" role="status" aria-label="Status unknown"><span class="dot"></span>${words("Status unknown")}</span>
-        <wa-tooltip for="sync-state" placement="bottom">The studio cannot tell whether the sources changed.</wa-tooltip>`;
+      return html`<span id="sync-state" class="sync unknown" role="status" aria-label="Status unknown"><span class="dot"></span>${words("Status unknown")}</span>${tip("The studio cannot tell whether the sources changed: the server does not answer.")}`;
     }
-    return html`<span id="sync-state" class="sync" role="status" aria-label="Up to date"><span class="dot"></span>${words("Up to date")}</span>
-      <wa-tooltip for="sync-state" placement="bottom">The sources are as they were when the project was loaded.</wa-tooltip>`;
+    const when = store.lastChecked ? ` Last checked at ${store.lastChecked.toLocaleTimeString()}.` : "";
+    return html`<span id="sync-state" class="sync" role="status" aria-label="Up to date"><span class="dot"></span>${words("Up to date")}</span>${tip(`The sources are as they were when the project was loaded.${when}`)}`;
+  }
+
+  /** The settings popover sits popover-gap below the top bar: from the cog's bottom edge that is
+   * the bar's remaining height plus the gap. */
+  private popoverDistance(): number {
+    const px = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+    return (px("--topbar-h") - px("--control-h-sm")) / 2 + px("--popover-gap");
   }
 
   private toggleSettings(): void {
@@ -449,7 +458,7 @@ class CadderStudio extends LitElement {
         class="settings-popover"
         for="settings-cog"
         placement="bottom-end"
-        distance="16"
+        distance=${this.popoverDistance()}
         ?open=${this.settingsOpen}
         @wa-after-show=${() => this.querySelector<HTMLElement>("#settings-popover [aria-checked='true'], #settings-popover input")?.focus()}
         @wa-hide=${(e: Event) => {

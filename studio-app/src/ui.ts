@@ -374,24 +374,45 @@ export interface MenuItem {
   text: string;
   icon?: IconName;
   axis?: string;
-  pressed?: boolean;
+  pressed?: boolean; // a toggle: it keeps the menu open when chosen
   onClick?: () => void;
   select?: { options: { value: string; text: string }[]; onChange: (value: string) => void }; // a Look from row
+  slider?: { min: number; max: number; step: number; value: number; onInput: (value: number) => void }; // an Opacity row
 }
+
+const focusables = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>(".menu-item, select, wa-slider")];
 
 /** The More button of the phone-width dock and its menu: the tools that no longer fit. */
 export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boolean) => void): TemplateResult {
+  const close = (root: HTMLElement) => {
+    setOpen(false);
+    root.querySelector<HTMLElement>("#d-more")?.focus();
+  };
   return html`<span class="dock-more"
     @focusout=${(e: FocusEvent) => {
       if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setOpen(false);
     }}
     @keydown=${(e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        (e.currentTarget as HTMLElement).querySelector<HTMLElement>(".dock-button")?.focus();
-      }
+      const root = e.currentTarget as HTMLElement;
+      if (e.key === "Escape") return close(root);
+      const menu = root.querySelector<HTMLElement>(".dock-menu");
+      if (!menu) return;
+      const list = focusables(menu);
+      const at = list.indexOf((document.activeElement as HTMLElement)?.closest<HTMLElement>(".menu-item, select, wa-slider") as HTMLElement);
+      const move: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 };
+      if (!(e.key in move) || (document.activeElement as HTMLElement)?.tagName === "WA-SLIDER" && (e.key === "Home" || e.key === "End")) return;
+      e.preventDefault();
+      list[(move[e.key] + list.length) % list.length]?.focus();
     }}>
-    <button id="d-more" type="button" class="dock-button" aria-label="More tools" aria-haspopup="menu" aria-expanded=${String(open)} @click=${() => setOpen(!open)}>${icon("more", "md")}</button>
+    <button id="d-more" type="button" class="dock-button" aria-label="More tools" aria-haspopup="menu" aria-expanded=${String(open)}
+      @click=${() => setOpen(!open)}
+      @keydown=${(e: KeyboardEvent) => {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          setOpen(true);
+          requestAnimationFrame(() => requestAnimationFrame(() => (e.target as HTMLElement).closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu .menu-item, .dock-menu select, .dock-menu wa-slider")?.focus()));
+        }
+      }}>${icon("more", "md")}</button>
     <wa-tooltip for="d-more" placement="top">More tools</wa-tooltip>
     ${open
       ? html`<div class="dock-menu" role="menu" aria-label="More tools">
@@ -403,8 +424,14 @@ export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boole
                   el.value = "";
                   setOpen(false);
                 }}><option value="" disabled selected>Choose…</option>${item.select.options.map((o) => html`<option value=${o.value}>${o.text}</option>`)}</select></label>`
-              : html`<button type="button" role="menuitemcheckbox" class="menu-item" aria-checked=${String(!!item.pressed)} @click=${() => { item.onClick?.(); setOpen(false); }}>
-                  ${item.icon ? icon(item.icon) : nothing}<span>${item.text}${item.axis ? ` ${item.axis}` : ""}</span>
+              : item.slider
+                ? html`<label class="menu-slider">${item.text}<wa-slider class="ui-slider" aria-label=${item.text} min=${item.slider.min} max=${item.slider.max} step=${item.slider.step} .value=${item.slider.value}
+                    @input=${(e: Event) => item.slider!.onInput(Number((e.target as HTMLInputElement).value))}></wa-slider></label>`
+                : html`<button type="button" role="menuitemcheckbox" class="menu-item" aria-checked=${String(!!item.pressed)} @click=${() => {
+                    item.onClick?.();
+                    if (item.pressed === undefined) setOpen(false); // a one-shot item closes the menu, a toggle keeps it open
+                  }}>
+                  ${item.icon ? icon(item.icon, "md") : nothing}<span>${item.text}${item.axis ? ` ${item.axis}` : ""}</span>
                 </button>`,
           )}
         </div>`

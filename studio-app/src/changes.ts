@@ -413,15 +413,21 @@ export class CadderChanges extends LitElement {
         </div>`
       : undefined;
     if (this.layout.overlay) {
-      // phone width: Fit and a menu for the rest
+      // phone width: Fit, Zoom to change and a menu for the rest (the opacity slider lives only there)
+      const opacity = this.mode === "overlay" || (this.mode === "changes" && assembly);
       const items: MenuItem[] = [
-        { text: zoom.text, icon: zoom.icon, onClick: zoom.onClick },
         { text: "Look from", select: { options: views, onChange: look } },
         ...(hardware ? [{ text: hardware.text, icon: hardware.icon, pressed: hardware.pressed, onClick: hardware.onClick }] : []),
+        ...(opacity
+          ? [{
+              text: this.mode === "overlay" ? "Opacity" : "Context opacity",
+              slider: { min: 0.1, max: 1, step: 0.05, value: this.opacity, onInput: (value: number) => { this.opacity = value; this.applyOptions(); } },
+            }]
+          : []),
         ...sections.map((b) => ({ text: b.text, axis: b.axis, icon: b.icon, pressed: b.pressed, onClick: b.onClick })),
       ];
       return dock(
-        [dockGroup([dockButton(fit)]), dockMore(items, this.moreOpen, (open) => {
+        [dockGroup([fit, zoom].map(dockButton)), dockMore(items, this.moreOpen, (open) => {
           this.moreOpen = open;
           this.requestUpdate();
         })],
