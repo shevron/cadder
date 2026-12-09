@@ -71,9 +71,10 @@ the part's JSON (relative to the repository root), which describe its modeling c
    `timeout` set to 600000. It takes 10-60 s. Do not run it in the background and do not poll.
    It writes `fem/results/NAME/` and updates the project's verdicts file; its verdict is the one
    you report. Exit code 1 means FAIL or INCONCLUSIVE, not a tool error.
-3. **Read `fem/results/NAME/report.md`.** It names the governing criterion and its overview
-   picture, and compares with the previous run. Open `result.json` only for a number the report
-   lacks.
+3. **Read the summary `cadder fem` ended with** (or `uv run cadder fem-summary NAME`): verdict,
+   governing criterion, change since the previous run, failed checks. Open
+   `fem/results/NAME/report.md` only for a criterion it names (its detail line), and
+   `result.json` only for a number the report lacks. The solver log is `run.log` beside them.
 4. **Look at the pictures:** first `viz/<governing case>_sheet.png` (front utilization,
    hot-spot close-ups from the front and the rear, displacement). Open a single picture
    (`_utilization.png`, `_utilization_rear.png`, `_hotspot.png`, `_hotspot_rear.png`,

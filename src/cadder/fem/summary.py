@@ -1,0 +1,182 @@
+"""The short form of a FEM result: verdict, governing criterion, what changed, what to doubt.
+
+:func:`summary_of` condenses a result's data (``result.json``) into a flat dictionary; the runner
+stores it as the result's ``summary`` key and the report starts with it, so nobody parses
+Markdown to find the verdict. :func:`line` is its one-line text (a passing part costs about
+25 tokens) and :func:`block` the ten lines ``cadder fem`` ends with.
+"""
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+#: The mesher that needs no mention.
+DEFAULT_MESHER = "gmsh"
+#: Criteria shown in a block: those used at least this much (at most :data:`BLOCK_CRITERIA`).
+SHOWN_FROM, BLOCK_CRITERIA = 0.6, 5
+
+Data = Mapping[str, object]
+
+
+def _key(name: object, case: object) -> str:
+    """How a criterion is matched between runs: ``"<criterion> (<case>)"``."""
+    return f"{name} ({case})"
+
+
+def _criteria(data: Data) -> list[Data]:
+    rows = data.get("criteria") or []
+    assert isinstance(rows, list)
+    return rows
+
+
+def _change(data: Data, criteria: Sequence[Data]) -> dict[str, object] | None:
+    """The utilization that moved most since the baseline run: ``source``, ``criterion``,
+    ``before``, ``now`` and ``delta``; ``None`` if there is no baseline or nothing moved."""
+    baseline = data.get("baseline")
+    if not isinstance(baseline, Mapping) or not baseline:
+        return None
+    before = baseline["utilization"]
+    assert isinstance(before, Mapping)
+    moved = [
+        (float(c["utilization"]) - float(before[k]), k, float(before[k]), float(c["utilization"]))  # type: ignore[arg-type]
+        for c in criteria
+        if (k := _key(c["name"], c["case"])) in before
+    ]
+    moved = [m for m in moved if round(m[0], 2) != 0]
+    if not moved:
+        return None
+    delta, key, was, now = max(moved, key=lambda m: abs(m[0]))
+    return {
+        "source": baseline.get("source", ""),
+        "criterion": key,
+        "before": round(was, 3),
+        "now": round(now, 3),
+        "delta": round(delta, 3),
+    }
+
+
+def _mesh_change(criteria: Sequence[Data]) -> dict[str, object] | None:
+    """The largest change of a strength criterion from the first to the second mesh."""
+    changes = [(float(c["mesh_change"]), c) for c in criteria if c.get("mesh_change") is not None]  # type: ignore[arg-type]
+    if not changes:
+        return None
+    change, row = max(changes, key=lambda m: abs(m[0]))
+    return {"criterion": _key(row["name"], row["case"]), "change": round(change, 3)}
+
+
+def _convergence(checks: Sequence[Data]) -> float | None:
+    """The largest compliance change between the two meshes (``None``: a single mesh)."""
+    changes = [float(c["change"]) for c in checks if c.get("change") is not None]  # type: ignore[arg-type]
+    return round(max(changes), 4) if changes else None
+
+
+def summary_of(data: Data) -> dict[str, object]:
+    """The summary of one result's data (:meth:`cadder.fem.runner.FemResult.to_dict`, or its
+    ``result.json``). Keys: ``part``, ``verdict``, ``governing`` (its criterion row, or ``None``),
+    ``passing`` and ``criteria`` (counts), ``change`` (what moved most since the baseline run),
+    ``mesh_change`` (the same between the two meshes), ``convergence`` (the compliance change
+    between them), ``failed_checks`` (names), ``mesher``, ``sheet`` (the governing case's overview
+    picture, relative to the result's folder; ``None`` if not drawn)."""
+    criteria = _criteria(data)
+    checks = data.get("checks") or []
+    assert isinstance(checks, list)
+    top = max(criteria, key=lambda c: float(c["utilization"]), default=None)  # type: ignore[arg-type]
+    pictures = data.get("pictures") or []
+    sheet = f"viz/{top['case']}_sheet.png" if top and f"viz/{top['case']}_sheet.png" in pictures else None  # type: ignore[operator]
+    mesh = data.get("mesh") or {}
+    assert isinstance(mesh, Mapping)
+    return {
+        "part": data.get("part", ""),
+        "verdict": data.get("status", ""),
+        "governing": {k: top[k] for k in ("name", "case", "value", "limit", "unit", "utilization")} if top else None,
+        "passing": sum(c["status"] == "PASS" for c in criteria),
+        "criteria": len(criteria),
+        "change": _change(data, criteria),
+        "mesh_change": _mesh_change(criteria),
+        "convergence": _convergence(checks),
+        "failed_checks": [c["name"] for c in checks if not c["ok"]],
+        "mesher": mesh.get("mesher", ""),
+        "sheet": sheet,
+    }
+
+
+def stored(data: Data) -> dict[str, object]:
+    """The summary in a result's data, or computed for a result written before there was one."""
+    summary = data.get("summary")
+    return dict(summary) if isinstance(summary, Mapping) else summary_of(data)
+
+
+def _percent(value: float) -> str:
+    return f"{value:+.0%}".replace("-0%", "+0%")
+
+
+def _state(info: Data) -> str:
+    stale = info.get("stale")
+    return f"STALE({'+'.join(stale)})" if stale else "fresh"  # type: ignore[arg-type]
+
+
+def line(info: Data) -> str:
+    """One line for a result: ``info`` is its :func:`stored` summary plus ``name`` and ``stale``
+    (the inputs that changed since: a list), and ``official`` (False: a diagnostic run's result).
+    Quiet things are left out: a mesh change under 25 %, a clean convergence, gmsh, the picture of a
+    passing part."""
+    verdict = info["verdict"]
+    if info.get("no_result"):
+        return f"{info['name']}  no result yet"
+    parts = [f"{info['name']}  {verdict}  {_state(info)}"]
+    top = info["governing"]
+    if isinstance(top, Mapping):
+        parts.append(f"{top['name']} ({top['case']}) {float(top['utilization']):.0%}")
+    parts.append(f"{info['passing']}/{info['criteria']} pass")
+    change = info.get("change")
+    if isinstance(change, Mapping):
+        parts.append(f"{_percent(float(change['delta']))} {change['criterion']} since {change['source']}")
+    mesh = info.get("mesh_change")
+    if isinstance(mesh, Mapping) and abs(float(mesh["change"])) > 0.1:
+        parts.append(f"peak {_percent(float(mesh['change']))} between meshes ({mesh['criterion']})")
+    convergence = info.get("convergence")
+    if convergence is not None and float(convergence) > 0.02:  # type: ignore[arg-type]
+        parts.append(f"convergence {float(convergence):.1%}")  # type: ignore[arg-type]
+    failed = info.get("failed_checks")
+    if failed:
+        parts.append(f"FAILED checks: {', '.join(failed)}")  # type: ignore[arg-type]
+    if info.get("mesher") not in ("", DEFAULT_MESHER):
+        parts.append(f"mesher {info['mesher']}")
+    if not info.get("official", True):
+        parts.append("diagnostic, not official")
+    if verdict != "PASS" and info.get("sheet"):
+        parts.append(f"picture {info['sheet']}")
+    return "  |  ".join(parts)
+
+
+def block(info: Data, rows: Sequence[Data], folder: Path) -> str:
+    """The summary ``cadder fem`` ends a part with: its :func:`line`, the criteria that matter
+    (``rows``: the result's criteria rows; used from :data:`SHOWN_FROM`, at most
+    :data:`BLOCK_CRITERIA`, the highest first), the failed checks, and where to read more."""
+    out = [line(info)]
+    shown = sorted(rows, key=lambda c: -float(c["utilization"]))  # type: ignore[arg-type]
+    for c in [c for c in shown if float(c["utilization"]) >= SHOWN_FROM][:BLOCK_CRITERIA]:  # type: ignore[arg-type]
+        out.append(f"  {c['name']} ({c['case']}): {float(c['utilization']):.0%} {c['status']}")  # type: ignore[arg-type]
+    out.append(f"  report: {folder / 'report.md'}; log: {folder / 'run.log'}")
+    return "\n".join(out)
+
+
+def markdown(summary: Data) -> list[str]:
+    """The lines a report starts with: the summary as a short list (the same keys as
+    ``result.json``'s ``summary``)."""
+    lines = [f"- verdict: {summary['verdict']}; {summary['passing']} of {summary['criteria']} criteria pass"]
+    top = summary["governing"]
+    if isinstance(top, Mapping):
+        lines.append(f"- governing: {top['name']} ({top['case']}), {float(top['utilization']):.0%} of its limit")
+    change = summary["change"]
+    if isinstance(change, Mapping):
+        lines.append(
+            f"- largest change since {change['source']}: {change['criterion']} {_percent(float(change['delta']))}"
+        )
+    mesh = summary["mesh_change"]
+    if isinstance(mesh, Mapping):
+        lines.append(f"- peak stress between the meshes: {_percent(float(mesh['change']))} ({mesh['criterion']})")
+    if summary["convergence"] is not None:
+        lines.append(f"- convergence (compliance, between the meshes): {float(summary['convergence']):.1%}")  # type: ignore[arg-type]
+    if summary["failed_checks"]:
+        lines.append(f"- failed sanity checks: {', '.join(summary['failed_checks'])}")  # type: ignore[arg-type]
+    return lines

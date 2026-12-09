@@ -59,6 +59,7 @@ from cadder.fem.mesh import (
 )
 from cadder.fem.solve import Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl
+from cadder.fem.summary import block, summary_of
 from cadder.fem.viz import node_utilization, render, write_case_data
 from cadder.part import FemSpec, MaterialPart
 from cadder.regions import Cylinder, Region
@@ -82,6 +83,8 @@ GRADING, MAX_FAR_SIZE = 2.5, 6.0
 REFINE_BAND = (0.6, 1.6)
 #: The result of the run before, kept next to the new one for the comparison in the report.
 PREVIOUS_RESULT = "previous_result.json"
+#: The log of the run, next to its result.
+RUN_LOG = "run.log"
 
 
 @dataclass
@@ -96,6 +99,8 @@ class Criterion:
     utilization: float
     status: Status
     detail: str = ""
+    #: relative change of the peak stress from the first to the second mesh (``None``: one mesh)
+    mesh_change: float | None = None
 
 
 @dataclass
@@ -105,6 +110,7 @@ class Check:
     name: str
     ok: bool
     detail: str
+    change: float | None = None  #: the measured change, for a check that compares two meshes
 
 
 @dataclass
@@ -132,7 +138,7 @@ class FemResult:
         data["status"] = self.status.value
         for row in data["criteria"]:
             row["status"] = row["status"].value
-        return data
+        return {**data, "summary": summary_of(data)}
 
 
 def export_part_stl(name: str, dest: Path, project: str) -> None:
@@ -593,7 +599,7 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
             stresses = stress_result(view, _piece_stress(solved, index, case.name), piece.axis, allow, excluded)
             util = stresses.robust * safety_factor
             status = status_for(util)
-            note = ""
+            note, mesh_change = "", None
             if stresses.peak * safety_factor > 1 and status is not Status.FAIL:
                 status = worst([status, Status.MARGINAL])
                 note = (
@@ -608,6 +614,7 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
                     _excluded_nodes(spec, reference, case.name, reference.views[index].size),
                 )
                 drift = (stresses.robust - ref.robust) / max(ref.robust, 1e-12)
+                mesh_change = round(drift, 3)
                 note += f"; peak stress changed {drift:+.0%} from the first mesh"
                 if abs(drift) > 0.25:
                     note += " (sharp-corner singularity likely: judge with care)"
@@ -629,6 +636,7 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
                     + f"{stresses.robust_mode} governs at {where}, failure index "
                     f"{stresses.robust:.3f} × SF {safety_factor:g}; "
                     f"there: {components}; {distance:.1f} mm from the edge of {patch}{note}",
+                    mesh_change,
                 )
             )
         limits = spec.displacement_limits
@@ -727,6 +735,7 @@ def _convergence(spec: FemSpec, first: Solved, second: Solved) -> list[Check]:
                 change <= CONVERGENCE_TOL,
                 f"{metric} ({change:.1%} change); largest displacement {max_a:.4f} → "
                 f"{max_b:.4f} mm ({abs(max_b - max_a) / max(max_b, 1e-12):.1%})",
+                round(change, 4),
             )
         )
     return checks
@@ -1074,9 +1083,12 @@ def run_checks(
     log: Callable[[str], None] = print,
     record: bool = True,
     bonded: Mapping[str, BondedCheck] | None = None,
+    verbose: bool = True,
 ) -> list[FemResult]:
     """Check the named parts (of ``parts``, the project's parts with a material) and bonded checks
-    (of ``bonded``), write reports and the verdicts file, print a summary."""
+    (of ``bonded``), write reports, ``run.log`` and the verdicts file, and end each with its
+    summary. With ``verbose`` the solver log goes to ``log`` as well as to ``run.log``; without it
+    ``log`` gets only the summary."""
     from cadder.fem.report import geometry_hash, markdown, update_verdicts
 
     bonded = bonded or {}
@@ -1093,20 +1105,38 @@ def run_checks(
             targets.append(base or name)
     results = []
     for name in targets:
-        log(f"{name}:")
+        lines: list[str] = []
+
+        def note(text: str, lines: list[str] = lines) -> None:
+            lines.append(text)
+            if verbose:
+                log(text)
+
+        folder = out_dir / name
+        note(f"{name}:")
         target: MaterialPart | BondedCheck = bonded[name] if name in bonded else parts[name]
         try:
-            result = analyze(target, out_dir, options, log)
+            result = analyze(target, out_dir, options, note)
         except (RuntimeError, applied.SpecError) as exc:
-            log(f"  check could not be run: {exc}")
+            note(f"  check could not be run: {exc}")
             result = FemResult(name, Status.INCONCLUSIVE, notes=[f"the check could not be run: {exc}"])
-            (out_dir / name).mkdir(parents=True, exist_ok=True)
-            (out_dir / name / "report.md").write_text(markdown(result))
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "report.md").write_text(markdown(result))
+            (folder / RUN_LOG).write_text("\n".join(lines) + "\n")
             results.append(result)
+            log(_ended(result, folder, options))
             continue
-        (out_dir / name / "report.md").write_text(markdown(result))
+        (folder / "report.md").write_text(markdown(result))
         if verdicts is not None and record:
-            update_verdicts(verdicts, target, result, geometry_hash(out_dir / name, target))
+            update_verdicts(verdicts, target, result, geometry_hash(folder, target))
         results.append(result)
-        log(f"  → {result.status.value}; report: {out_dir / name / 'report.md'}")
+        (folder / RUN_LOG).write_text("\n".join(lines) + "\n")
+        log(_ended(result, folder, options))
     return results
+
+
+def _ended(result: FemResult, folder: Path, options: RunOptions) -> str:
+    """What a check ends with: its summary, a few lines."""
+    data = result.to_dict()
+    info = {"name": result.part, "stale": [], "official": options.reference is None, **data["summary"]}  # type: ignore[dict-item]
+    return block(info, data["criteria"], folder)  # type: ignore[arg-type]

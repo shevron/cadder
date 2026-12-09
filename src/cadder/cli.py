@@ -11,6 +11,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder part --list           # parts with profile, material and FEM state
     cadder part NAME [--json]    # a part's print/FEM properties (--json: for an FEM reviewer)
     cadder fem-status            # FEM state of every part, stale verdicts flagged
+    cadder fem-summary [NAMES]   # one line per check from its recorded result (--stale, --json)
     cadder fem NAME...           # FEM check of parts → fem/results/, fem/verdicts.toml
     cadder fem-setup             # install CalculiX for the FEM checks, show the tools in use (needs no project)
     cadder diff [A [B]]          # parts changed between git revisions
@@ -27,6 +28,7 @@ A project adds its own commands (``Project.commands``). The CLI is a Typer app.
 
 import contextlib
 import functools
+import json
 import signal
 import sys
 import threading
@@ -111,6 +113,7 @@ def run_fem(
     out: Path,
     options: object,
     record: bool,
+    verbose: bool = True,
 ) -> bool:
     """Run the FEM checks of parts and assembly checks; True if every one passes (or is
     marginal)."""
@@ -123,7 +126,9 @@ def run_fem(
     parts = project.material_parts()
     part_names = [n for n in names if n not in checks]
     with stopped_by_signals():
-        results = run_checks(parts, part_names, out, project.verdicts, options, record=record, bonded=bonded)
+        results = run_checks(
+            parts, part_names, out, project.verdicts, options, record=record, bonded=bonded, verbose=verbose
+        )
     statuses = [r.status.value for r in results]
     # an assembly is judged from its members' results, so after them
     wanted = [n for n in names if n in checks]
@@ -315,9 +320,13 @@ def _fem_command(
             help="Diagnostic run: leave the verdicts file alone (use --out to keep results apart).",
         ),
     ] = False,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", help="Also print the solver log (it is always in <result>/run.log).")
+    ] = False,
     out: OutDir = None,
 ) -> None:
-    """FEM check of parts (needs the fem extra and `fem-setup`); exit code 1 unless all pass."""
+    """FEM check of parts (needs the fem extra and `fem-setup`); exit code 1 unless all pass.
+    Ends each part with its summary; the solver log goes to run.log in its results folder."""
     project: Project = ctx.obj
     from cadder.fem.runner import RunOptions
 
@@ -327,7 +336,7 @@ def _fem_command(
     options = RunOptions(
         size, refine.value, not uniform, solver, viz, project.spec, reference, ccx_timeout=ccx_timeout
     )
-    if not run_fem(project, names, folder, options, record=not no_record):
+    if not run_fem(project, names, folder, options, record=not no_record, verbose=verbose):
         raise typer.Exit(1)
 
 
@@ -340,6 +349,46 @@ def _fem_status_command(
     """Show the FEM state of every part; stale verdicts are flagged."""
     project: Project = ctx.obj
     typer.echo("\n".join(fem_status(project, not no_geometry)))
+
+
+def fem_summaries(
+    project: Project, names: list[str], stale: bool, folder: Path, check_geometry: bool
+) -> list[dict[str, object]]:
+    """The summaries of the named checks (all the checkable parts and bonded checks if none is
+    named); with ``stale``, only those with no result or one that is out of date."""
+    from cadder.fem.report import summaries
+
+    parts = project.material_parts()
+    bonded = project.bonded_checks()
+    known = {*parts, *bonded}
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise typer.BadParameter(f"No material or FEM data: {', '.join(unknown)}. Defined: {', '.join(sorted(known))}")
+    wanted = names or [n for n, p in parts.items() if p.unchecked_state() is None] + list(bonded)
+    official = folder.resolve() == project.path("fem").resolve()
+    return summaries(wanted, parts, bonded, folder, project.spec, check_geometry, official, stale)
+
+
+def _fem_summary_command(
+    ctx: typer.Context,
+    names: Annotated[list[str] | None, typer.Argument(help="Part or bonded check names (default: all).")] = None,
+    stale: Annotated[bool, typer.Option("--stale", help="Only checks with no result or an out-of-date one.")] = False,
+    all_: Annotated[bool, typer.Option("--all", help="Every checkable part and bonded check (the default).")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="JSON: one object per check.")] = False,
+    no_geometry: Annotated[
+        bool, typer.Option("--no-geometry", help="Skip the geometry hash (spec changes only).")
+    ] = False,
+    out: OutDir = None,
+) -> None:
+    """One line per check from its recorded result: verdict, fresh or stale, governing criterion,
+    what changed since the previous run, what to doubt. Runs nothing."""
+    from cadder.fem.summary import line
+
+    project: Project = ctx.obj
+    if names and (stale or all_):
+        raise typer.BadParameter("name the checks, or use --stale or --all, not both")
+    rows = fem_summaries(project, names or [], stale, out or project.path("fem"), not no_geometry)
+    typer.echo(json.dumps(rows, indent=2) if as_json else "\n".join(line(r) for r in rows))
 
 
 def _fem_setup_command(
@@ -573,6 +622,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("part", _part_command),
     ("fem", _fem_command),
     ("fem-status", _fem_status_command),
+    ("fem-summary", _fem_summary_command),
     ("fem-setup", _fem_setup_command),
     ("diff", _diff_command),
     ("plates", _plates_command),

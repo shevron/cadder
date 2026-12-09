@@ -30,6 +30,7 @@ parts, loads, layout) → the project. cadder never imports a project.
 | `cadder stl [NAMES]` | Export the parts' STLs |
 | `cadder render [NAMES] --inspect` | Every view of what you changed (needs the PythonSCAD app); look at the PNGs |
 | `cadder part [--list] [NAME] [--json]` | A part's print profile, material and FEM spec |
+| `cadder fem-summary [--stale]` | One line per check: verdict, fresh/stale, governing criterion, what changed (read this, not `report.md`) |
 | `cadder fem-status` | Which FEM verdicts are missing or stale |
 | `cadder diff [A [B]]` | What changed between revisions |
 | `cadder plates ASSEMBLY` | Printed parts laid out on print beds |
