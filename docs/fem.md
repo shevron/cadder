@@ -223,14 +223,20 @@ The pool trusts the estimate and doesn't watch the machine's real free memory, s
 using a lot of memory are not accounted for: lower the budget for them. When a lease is released the
 log shows the largest CalculiX run's peak memory next to the estimate (to refit `SOLVE_MEMORY`).
 
-**Several parts: one process per part, in parallel.** `cadder fem A B C` checks the parts one
-after another. With several cores free, run one `cadder fem NAME` per part at the same time
-instead, for example `printf '%s\n' A B C | xargs -P 4 -I{} cadder fem {} --viz`. That is the
-recommended way: each run stays independent (one failure doesn't stop the others; a long one can
-be rerun alone), and recording is safe, because each run locks `fem/verdicts.toml` while it
-updates its own entry. The memory pool keeps them within the budget whatever their sizes, so there
-is nothing to divide by hand. Leave a core or two per run, since CalculiX solves the load cases of
-one part in parallel too.
+**Several parts: `cadder fem --stale`.** `cadder fem A B C` checks the parts one after another.
+`cadder fem --stale` instead checks every part and bonded check whose verdict is stale or missing (the
+ones `cadder fem-summary --stale` lists): one `cadder fem NAME` process each, **all started at once**,
+and the memory pool (above) holds back the ones that don't fit, so large and small parts mix without
+dividing the budget by hand. `--changed-since REV` does the same for the parts whose geometry changed
+since git revision REV (and the bonded checks with such a member); with both, the union. Other options
+(`--viz`, `--refine`, `--size`, ...) go to every run. Each run stays independent (one failure doesn't
+stop the others; a long one can be rerun alone) and records its verdict safely, because it locks
+`fem/verdicts.toml` while it updates its own entry. The command prints one summary line per check at
+the end (the solver output of each is in a temporary folder it names, and in each `run.log`), exits 1
+unless all pass or are marginal, and takes no names, `--out` or `--no-record`; assembly checks whose
+members were all checked are judged afterwards. Leave a core or two per run: CalculiX solves the load
+cases of one part in parallel too. To run named parts in parallel, start one `cadder fem NAME` each
+(for example with `xargs -P`); the pool keeps them within the budget too.
 
 **Official and diagnostic runs.** A plain run is the official check: it writes
 `fem/results/NAME/` (git-ignored: `report.md`, `result.json`, `part.json`, `final.msh`,

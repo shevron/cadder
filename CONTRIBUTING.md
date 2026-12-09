@@ -60,9 +60,10 @@ Structural printed parts are checked by FEM against their planned loads and allo
   suggested changes. It never edits CAD or specs, and the answer is never adjusted to make a part
   pass: loads, limits and safety factors change only with the owner's agreement. Start a fresh
   sub-agent for each design iteration; the report already compares with the previous run.
-- **Several parts:** check them in parallel, one process per part (one sub-agent per part, or
-  several `cadder fem NAME` at once), not one `cadder fem A B C` that runs them in turn: the runs
-  stay independent and each records its verdict safely (`docs/fem.md`, Running a check).
+- **Several parts:** `cadder fem --stale` (or `--changed-since REV`) checks every part that needs it in
+  parallel, one process each, gated by the machine-wide memory pool; not one `cadder fem A B C` that
+  runs them in turn. The runs stay independent and each records its verdict safely (`docs/fem.md`,
+  Several parts).
 - **Design for the check, don't iterate on it.** Hand-check the load path first; change what the
   governing criterion names; compare 3-5 variants of a dimension in one coarse sweep and make
   one official check; after two official rounds with the same governing criterion and no
