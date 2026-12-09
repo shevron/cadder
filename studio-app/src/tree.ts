@@ -4,6 +4,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import type { AssemblyTreeData, NodeData } from "./api";
 import { type Store } from "./store";
+import { changeBadge } from "./ui";
 
 /** Statuses to mark items with (the Changes tab's diff); null: unmarked. */
 export interface Badges {
@@ -15,8 +16,7 @@ export interface Badges {
 function badge(status: string | null): TemplateResult | typeof nothing {
   if (!status) return nothing;
   if (status === "inside") return html`<span class="badge-dot" title="changes inside"></span>`;
-  const kind = status === "moved" || status === "modified" ? "changed" : status;
-  return html`<span class="badge ${kind}">${status}</span>`;
+  return html` ${changeBadge(status)}`;
 }
 
 export interface TreeState {

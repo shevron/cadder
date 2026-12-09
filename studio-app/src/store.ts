@@ -3,6 +3,8 @@
 // (#/assembly/machine/frame/end_left?slide_position=0.3, #/part/bracket); the settings in
 // localStorage.
 
+import { storedLayout, type LayoutState } from "./layout";
+import { applyTheme, storedTheme, type Theme } from "./theme";
 import {
   api,
   ApiError,
@@ -16,6 +18,8 @@ import {
   type SceneData,
 } from "./api";
 
+export { type Theme } from "./theme";
+
 export type View = { type: "assembly"; name: string } | { type: "part"; id: string } | { type: "none" };
 
 export interface Settings {
@@ -26,10 +30,12 @@ export interface Settings {
   showConnections: boolean;
   edges: boolean;
   ghost: boolean; // the rest of the scene faded while something is selected
+  theme: Theme; // the color theme (theme.ts)
+  ui: LayoutState; // the shell's layout (layout.ts)
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false };
+const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false, theme: "system", ui: storedLayout() };
 
 export class Store extends EventTarget {
   project: ProjectData | null = null;
@@ -42,6 +48,10 @@ export class Store extends EventTarget {
   error: string | null = null;
   loading = false;
   sourcesChanged = false;
+  reloading = false; // a reload is running
+  reloadFailed = false; // the last reload failed
+  lastChecked: Date | null = null; // when the server last answered the sources check
+  statusUnknown = false; // the server does not answer: whether sources changed is not known
   generation = 0;
   settings: Settings = loadSettings();
   /** The print plates of the shown assembly (laid out on request), for the query they were made with. */
@@ -113,8 +123,15 @@ export class Store extends EventTarget {
   }
 
   updateSettings(changes: Partial<Settings>): void {
-    this.settings = { ...this.settings, ...changes };
+    this.settings = { ...this.settings, ...changes, theme: storedTheme(), ui: storedLayout() }; // the theme and the layout are set by their own modules
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    this.changed();
+  }
+
+  /** Set the color theme: "light", "dark" or "system" (the operating system's). Kept in the settings. */
+  setTheme(theme: Theme): void {
+    applyTheme(theme);
+    this.settings = { ...this.settings, theme };
     this.changed();
   }
 
@@ -240,12 +257,19 @@ export class Store extends EventTarget {
   }
 
   async reload(): Promise<void> {
+    this.reloading = true;
+    this.reloadFailed = false;
+    this.changed();
     try {
       this.generation = (await api.reload()).generation;
       this.sourcesChanged = false;
       await this.refresh();
     } catch (error) {
+      this.reloadFailed = true;
       this.fail(error);
+    } finally {
+      this.reloading = false;
+      this.changed();
     }
   }
 
@@ -266,6 +290,11 @@ export class Store extends EventTarget {
   private async poll(): Promise<void> {
     try {
       const status = await api.status();
+      this.lastChecked = new Date();
+      if (this.statusUnknown) {
+        this.statusUnknown = false;
+        this.changed();
+      }
       if (status.generation !== this.generation) {
         this.generation = status.generation;
         await this.refresh();
@@ -276,7 +305,11 @@ export class Store extends EventTarget {
         this.changed();
       }
     } catch {
-      // the server is gone or busy: try again later
+      // the server is gone or busy: try again later; the status is not known meanwhile
+      if (!this.statusUnknown) {
+        this.statusUnknown = true;
+        this.changed();
+      }
     }
   }
 
@@ -393,7 +426,7 @@ export function parentPath(path: string): string {
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"), theme: storedTheme(), ui: storedLayout() };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

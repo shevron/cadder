@@ -1,0 +1,518 @@
+/* The shared UI primitives (ui.ts; the spec is design/components.md). Tokens only. */
+
+/* --- Button: wa-button, three weights ------------------------------------------------------- */
+.ui-button {
+  --wa-form-control-height: var(--control-h);
+  --wa-form-control-padding-inline: var(--space-4);
+  --wa-form-control-border-radius: var(--radius-md);
+  --wa-form-control-border-width: 1px;
+  font-size: var(--text-body);
+}
+.ui-button[size="small"] {
+  --wa-form-control-height: var(--control-h-sm);
+  --wa-form-control-padding-inline: var(--space-3);
+}
+.ui-button::part(base) {
+  font-weight: 500;
+  font-size: var(--text-body);
+}
+.ui-button.primary::part(base) {
+  font-weight: 600;
+}
+.ui-button.secondary {
+  --wa-color-neutral-border-normal: var(--line-control);
+  --wa-color-neutral-fill-quiet: var(--surface-hover);
+  --wa-color-neutral-on-normal: var(--ink);
+}
+.ui-button.secondary::part(base) {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line-control);
+}
+.ui-button.secondary:not([disabled])::part(base):hover {
+  background: var(--surface-hover);
+}
+.ui-button.ghost::part(base) {
+  background: transparent;
+  color: var(--ink);
+}
+.ui-button.ghost:not([disabled])::part(base):hover {
+  background: var(--surface-hover);
+}
+.ui-button[disabled] {
+  opacity: 0.45;
+}
+
+/* --- Toggle: on or off, the panel variant ---------------------------------------------------- */
+.ui-toggle {
+  box-sizing: border-box;
+  height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body);
+  font-weight: 500;
+  cursor: pointer;
+}
+.ui-toggle:hover {
+  background: var(--surface-hover);
+}
+.ui-toggle[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--on-accent-soft);
+}
+.ui-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* --- SegmentedControl ------------------------------------------------------------------------ */
+.ui-segmented {
+  display: inline-flex;
+  gap: var(--space-half);
+  padding: var(--seg-track-pad);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.ui-segment {
+  padding: var(--seg-pad-y) var(--space-4);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+.ui-segment:hover {
+  color: var(--ink);
+}
+.ui-segment[aria-current="page"],
+.ui-segment[aria-pressed="true"],
+.ui-segment[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-segment);
+}
+
+/* --- StatusBadge ----------------------------------------------------------------------------- */
+.ui-badge {
+  display: inline-block;
+  padding: var(--badge-pad-y) var(--badge-pad-x);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  line-height: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-sunken);
+  color: var(--ink-muted);
+}
+.ui-badge.accent {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.ui-badge.printed {
+  background: var(--printed-soft);
+  color: var(--on-printed-soft);
+}
+.ui-badge.success {
+  background: var(--success-soft);
+  color: var(--on-success-soft);
+}
+.ui-badge.warning {
+  background: var(--warning-soft);
+  color: var(--on-warning-soft);
+}
+.ui-badge.danger {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+.ui-change {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ui-sign {
+  display: inline-block;
+  width: var(--sign-badge);
+  height: var(--sign-badge);
+  border-radius: var(--radius-sm);
+  line-height: var(--sign-badge);
+  text-align: center;
+  font-size: var(--text-eyebrow);
+  font-weight: 700;
+  color: var(--on-diff);
+  background: var(--diff-before);
+}
+.ui-sign.added {
+  background: var(--diff-added);
+}
+.ui-sign.removed {
+  background: var(--diff-removed);
+}
+.ui-sign.modified {
+  background: var(--diff-modified);
+}
+
+/* --- Message --------------------------------------------------------------------------------- */
+.ui-message {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--text-body);
+}
+.ui-message.danger {
+  background: var(--danger-soft);
+  color: var(--on-danger-soft);
+}
+.ui-message.warning {
+  background: var(--warning-soft);
+  color: var(--on-warning-soft);
+}
+.ui-message.success {
+  background: var(--success-soft);
+  color: var(--on-success-soft);
+}
+.ui-message.info {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.ui-message-icon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-top: 1px; /* top-aligned with the first line */
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+.ui-message.success .ui-message-icon {
+  --icon: url("../design/icons/circle-check.svg");
+  color: var(--success);
+}
+.ui-message.info .ui-message-icon {
+  --icon: url("../design/icons/circle-info.svg");
+  color: var(--accent);
+}
+.ui-message.warning .ui-message-icon {
+  --icon: url("../design/icons/triangle-alert.svg");
+  color: var(--warning);
+}
+.ui-message.danger .ui-message-icon {
+  --icon: url("../design/icons/circle-alert.svg");
+  color: var(--danger);
+}
+.ui-message-body {
+  min-width: 0;
+  flex: 1;
+}
+.ui-message pre {
+  margin: var(--space-1) 0 0;
+  font: var(--text-caption) var(--font-mono);
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+}
+.ui-message summary {
+  cursor: pointer;
+}
+
+/* --- Slider ---------------------------------------------------------------------------------- */
+.ui-slider {
+  min-width: 60px;
+}
+/* the label names the slider for assistive technology only */
+.ui-slider::part(label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- Select: a native select, the chevron drawn over it ------------------------------------------ */
+.ui-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.ui-select select {
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 var(--space-6) 0 var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-body);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.ui-select.small select {
+  height: var(--control-h-sm);
+  min-width: 5.5rem;
+}
+.ui-select select:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.ui-select select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ui-select::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin-top: calc(var(--icon-sm) / -2);
+  background: var(--ink-muted);
+  mask: url("../design/icons/chevron-down.svg") center / contain no-repeat;
+  pointer-events: none;
+}
+
+/* --- Checkbox -------------------------------------------------------------------------------- */
+.ui-checkbox {
+  min-height: var(--control-h-sm);
+  font-size: var(--text-body);
+}
+.ui-checkbox::part(control) {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-control);
+  background: var(--surface);
+}
+.ui-checkbox:hover::part(control) {
+  border-color: var(--ink-muted);
+}
+.ui-checkbox[checked]::part(control),
+.ui-checkbox[indeterminate]::part(control) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.ui-checkbox[disabled] {
+  opacity: 0.45;
+}
+
+/* --- TextField ------------------------------------------------------------------------------- */
+.ui-field {
+  --wa-form-control-height: var(--control-h);
+  --wa-form-control-border-radius: var(--radius-md);
+  --wa-form-control-padding-inline: var(--space-3);
+  font-size: var(--text-body);
+}
+.ui-field::part(form-control-label) {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--ink);
+}
+.ui-field.hide-label::part(form-control-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ui-field::part(hint) {
+  font-size: var(--text-caption);
+  color: var(--ink-muted);
+}
+.ui-field.number {
+  width: var(--field-w-num);
+  font-variant-numeric: tabular-nums;
+}
+.ui-field:hover::part(input-wrapper) {
+  border-color: var(--ink-muted);
+}
+.ui-field[data-invalid]::part(input-wrapper) {
+  border-color: var(--danger);
+}
+.ui-unit {
+  color: var(--ink-muted);
+  font-size: var(--text-caption);
+}
+
+/* --- Table ----------------------------------------------------------------------------------- */
+.ui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body);
+}
+.ui-table th {
+  text-align: left;
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.ui-table td {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.ui-table th.num,
+.ui-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-table tr.clickable {
+  cursor: pointer;
+}
+.ui-table tr.clickable:hover,
+.ui-table tr.clickable:focus-visible {
+  background: var(--surface-hover);
+}
+.ui-table tr.sel {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.ui-table .mono {
+  font: var(--text-caption) var(--font-mono);
+}
+
+/* --- Icons: the design's icon files, drawn in the text color ----------------------------------- */
+.ui-icon {
+  display: inline-block;
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+.ui-icon.md {
+  width: var(--icon-md);
+  height: var(--icon-md);
+}
+.ui-icon.cadder-mark {
+  --icon: url("../design/icons/cadder-mark.svg");
+}
+.ui-icon.chevron-down {
+  --icon: url("../design/icons/chevron-down.svg");
+}
+.ui-icon.close {
+  --icon: url("../design/icons/close.svg");
+}
+.ui-icon.connections {
+  --icon: url("../design/icons/connections.svg");
+}
+.ui-icon.edges {
+  --icon: url("../design/icons/edges.svg");
+}
+.ui-icon.fit {
+  --icon: url("../design/icons/fit.svg");
+}
+.ui-icon.ghost {
+  --icon: url("../design/icons/ghost.svg");
+}
+.ui-icon.handles {
+  --icon: url("../design/icons/handles.svg");
+}
+.ui-icon.isolate {
+  --icon: url("../design/icons/isolate.svg");
+}
+.ui-icon.circle-alert {
+  --icon: url("../design/icons/circle-alert.svg");
+}
+.ui-icon.search {
+  --icon: url("../design/icons/search.svg");
+}
+.ui-icon.section-plane {
+  --icon: url("../design/icons/section-plane.svg");
+}
+.ui-icon.settings {
+  --icon: url("../design/icons/settings.svg");
+}
+.ui-icon.zoom-to-change {
+  --icon: url("../design/icons/zoom-to-change.svg");
+}
+.ui-icon.hardware {
+  --icon: url("../design/icons/hardware.svg");
+}
+.ui-icon.flip {
+  --icon: url("../design/icons/flip.svg");
+}
+.ui-icon.look-from {
+  --icon: url("../design/icons/look-from.svg");
+}
+.ui-icon.more {
+  --icon: url("../design/icons/more.svg");
+}
+.ui-icon.reset {
+  --icon: url("../design/icons/reset.svg");
+}
+.ui-icon.search {
+  color: var(--ink-muted);
+}
+
+/* a ghost icon button: the cog, the collapse chevrons */
+.ui-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ui-icon-button:hover,
+.ui-icon-button[aria-expanded="true"]:hover {
+  background: var(--surface-hover);
+}
+.ui-icon-button[aria-expanded="true"].settings-cog {
+  background: var(--accent-soft);
+  color: var(--on-accent-soft);
+}
+.ui-icon-button.collapse .ui-icon {
+  transition: transform var(--motion-fast);
+}
+.ui-icon-button.collapse.up.open .ui-icon {
+  transform: rotate(180deg);
+}
+.ui-icon-button.collapse.left.open .ui-icon {
+  transform: rotate(90deg);
+}
+.ui-icon-button.collapse.left.closed .ui-icon {
+  transform: rotate(-90deg);
+}
+.ui-icon-button.collapse.right.open .ui-icon {
+  transform: rotate(-90deg);
+}
+.ui-icon-button.collapse.right.closed .ui-icon {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-icon-button.collapse .ui-icon {
+    transition: none;
+  }
+}
+.ui-icon-button.collapse-column .ui-icon {
+  transform: rotate(-90deg);
+}
+.column-open .ui-icon-button.collapse-column .ui-icon {
+  transform: rotate(90deg);
+}

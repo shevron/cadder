@@ -13,6 +13,9 @@ import {
   type PartDiff,
   revisionName,
 } from "./diff";
+import { ShellLayout } from "./layout";
+import { columnToggles, divider, viewModeBar } from "./shell";
+import { changeBadge, button, checkbox, collapseButton, dock, dockButton, type DockButton, dockGroup, dockMore, dockSelect, type MenuItem, message, select, slider } from "./ui";
 import { type Axis, type DiffItem, type DiffMode, DiffViewer, type View } from "./diffviewer";
 
 type Selected = { kind: "part" | "assembly"; name: string } | null;
@@ -20,8 +23,8 @@ type Selected = { kind: "part" | "assembly"; name: string } | null;
 const ORDER: Record<string, number> = { changed: 0, added: 1, removed: 2, error: 3, unchanged: 4 };
 const INSTANCE_ORDER: Record<string, number> = { modified: 0, moved: 1, added: 2, removed: 3, unchanged: 4 };
 const MODES: [DiffMode, string, string][] = [
-  ["changes", "Changes", "Added material green, removed red; the rest faint"],
-  ["overlay", "Overlay", "Before red and after blue, see-through"],
+  ["changes", "Changes", "Added and removed material; the rest faint"],
+  ["overlay", "Overlay", "What exists only before (removed) and only after (added), see-through"],
   ["swipe", "Swipe", "Before left of the line, after right; drag the line"],
   ["before", "Before", "Only the first revision"],
   ["after", "After", "Only the second revision"],
@@ -31,11 +34,6 @@ const VIEWS: View[] = ["iso", "front", "back", "left", "right", "top", "bottom"]
 const fmt = (x: number | null | undefined, digits = 2) => (x === null || x === undefined ? "–" : x.toFixed(digits));
 const signed = (x: number | null | undefined, digits = 2) =>
   x === null || x === undefined ? "–" : (x >= 0 ? "+" : "") + x.toFixed(digits);
-
-/** The badge class of a status (moved and modified instances are changes). */
-export function badgeClass(status: string): string {
-  return status === "moved" || status === "modified" ? "changed" : status;
-}
 
 export class CadderChanges extends LitElement {
   private _store!: DiffStore;
@@ -47,12 +45,23 @@ export class CadderChanges extends LitElement {
   private loading = false;
   private mode: DiffMode = "changes";
   private userMode = false;
-  private opacity = 0.6;
+  private opacity = 0.45;
   private split = 0.5;
   private focused: number | null = null;
   private hardware = false;
   private showUnchanged = false;
+  private moreOpen = false; // the dock's More menu (phone width)
+  private editing = false; // the pickers are unfolded again (after a comparison they fold into one row)
   private section: { axis: Axis; position: number; flip: boolean; range: [number, number] } | null = null;
+  private layout = new ShellLayout(
+    () => this,
+    () => this.requestUpdate(),
+    (f) => {
+      this.viewer?.setInsets(f.left, f.right, f.top);
+      this.viewer?.setAxis(f.axis.x, f.axis.y, f.axis.size, f.axis.visible);
+    },
+    "--split-list-max", // the list of changes needs more of the column than the tree does
+  );
 
   createRenderRoot(): HTMLElement {
     return this;
@@ -76,6 +85,11 @@ export class CadderChanges extends LitElement {
       this.setFocus(item && item.status !== "unchanged" ? id : null);
     };
     this.storeChanged();
+    new ResizeObserver(() => this.layout.measure()).observe(this);
+  }
+
+  updated(): void {
+    this.layout.measure();
   }
 
   private get data(): DiffData | null {
@@ -197,22 +211,46 @@ export class CadderChanges extends LitElement {
   // ---- rendering
 
   render(): TemplateResult {
+    const layout = this.layout;
+    const narrow = layout.narrow;
+    const listFolded = layout.state.treeCollapsed && !narrow;
+    const detailsFolded = layout.state.infoCollapsed && !narrow;
+    const toggles = columnToggles(layout);
+    const details = this.renderDetails();
     return html`
-      <div class="changes">
-        <aside class="changes-list">
-          ${this.store.embedded ? nothing : this.renderPicker()} ${this.renderSummary()} ${this.renderList()}
-        </aside>
-        <section class="changes-main">
-          ${this.renderToolbar()}
-          <div class="stage">
-            <div class="view diff-view"></div>
-            ${this.mode === "swipe" && this.selected
-              ? html`<div class="divider" style="left:${this.split * 100}%" @pointerdown=${(e: PointerEvent) => this.dragSplit(e)}></div>`
-              : nothing}
-            ${this.selected ? this.renderLegend() : nothing} ${this.renderEmpty()}
+      <div class="view diff-view"></div>
+      ${this.mode === "swipe" && this.selected
+        ? html`<div class="swipe-line" style="left:${this.split * 100}%" @pointerdown=${(e: PointerEvent) => this.dragSplit(e)}></div>`
+        : nothing}
+      <div class="shell ${layout.columnOpen ? "" : "column-hidden"}">
+        ${toggles.bar}${toggles.open}
+        <aside class="panel tree changes-list ${listFolded ? "collapsed" : ""}" aria-label="Changes">
+          <div class="panel-head">
+            <span class="panel-title">Changes</span>
+            ${collapseButton("Changes", listFolded, () => layout.toggleTree(), "left")}
           </div>
-          <div class="changes-details">${this.renderDetails()}</div>
-        </section>
+          <div class="panel-body">
+            ${this.store.embedded ? nothing : this.renderPicker()} ${this.renderSummary()} ${this.renderList()}
+          </div>
+        </aside>
+        ${divider(layout)}
+        <aside class="panel info changes-detail ${detailsFolded ? "collapsed" : ""}" aria-label="Details">
+          <div class="panel-head">
+            <span class="panel-title">Details</span>
+            ${collapseButton("Details", detailsFolded, () => layout.toggleInfo(), "right")}
+          </div>
+          <div class="panel-body changes-details">
+            ${details === nothing ? html`<p class="muted pad">Select a change to see its details.</p>` : details}
+          </div>
+        </aside>
+        ${this.renderDock()}
+        ${viewModeBar(
+          MODES.map(([value, label, title]) => ({ value, label, title })),
+          this.mode,
+          (mode) => this.setMode(mode),
+          this.selected ? this.renderLegend() : nothing,
+        )}
+        ${this.renderEmpty()}
       </div>
     `;
   }
@@ -221,30 +259,33 @@ export class CadderChanges extends LitElement {
     const store = this.store;
     const status = store.status;
     const running = status.state === "running";
-    const pick = (which: "a" | "b") => html`
-      <select
-        .value=${store[which]}
-        ?disabled=${running}
-        @change=${(e: Event) => {
-          store[which] = (e.target as HTMLSelectElement).value;
-        }}
-      >
-        ${store.revisions.map((r) => html`<option value=${r.name} ?selected=${r.name === store[which]}>${r.label}</option>`)}
-      </select>
-    `;
+    const pick = (which: "a" | "b", label: string) =>
+      select({
+        label,
+        value: store[which],
+        disabled: running,
+        options: store.revisions.map((r) => ({ value: r.name, text: r.label })),
+        onChange: (value) => (store[which] = value),
+      });
+    if (this.data && !this.editing) {
+      const name = (r: { label: string; commit: string }) =>
+        r.label === "WORKTREE" ? "working tree" : r.commit === r.label ? r.label : `${r.label} ${r.commit.slice(0, 7)}`;
+      return html`<div class="picker folded">
+        <span class="summary-row" title=${`${revisionName(this.data.a)} to ${revisionName(this.data.b)}`}>${name(this.data.a)} to ${name(this.data.b)}</span>
+        ${running ? html`<wa-spinner></wa-spinner>` : nothing}
+        ${button("Edit", { kind: "ghost", small: true, onClick: () => { this.editing = true; this.requestUpdate(); } })}
+      </div>`;
+    }
     return html`
       <div class="picker">
-        <label>From ${pick("a")}</label>
-        <label>To ${pick("b")}</label>
+        <label>From ${pick("a", "From revision")}</label>
+        <label>To ${pick("b", "To revision")}</label>
         <div class="row">
-          <button class="primary" ?disabled=${running || !store.revisions.length} @click=${() => void store.compare()}>Compare</button>
+          ${button("Compare", { kind: "primary", disabled: running || !store.revisions.length, onClick: () => { this.editing = false; void store.compare(); } })}
           ${running ? html`<wa-spinner></wa-spinner><span class="muted">${status.step}…</span>` : nothing}
         </div>
         ${status.state === "error" || store.error
-          ? html`<details class="diff-error" open>
-              <summary>The diff failed</summary>
-              <pre>${store.error || status.error}</pre>
-            </details>`
+          ? message("danger", html`<strong>The diff failed</strong>`, html`<pre>${store.error || status.error}</pre>`)
           : nothing}
       </div>
     `;
@@ -258,12 +299,12 @@ export class CadderChanges extends LitElement {
       for (const item of items) counts[item.status] = (counts[item.status] ?? 0) + 1;
       return Object.entries(counts)
         .filter(([status]) => status !== "unchanged")
-        .map(([status, n]) => html`<span class="badge ${status}">${n} ${what} ${status}</span> `);
+        .map(([status, n]) => html`${changeBadge(status, `${n} ${what} ${status}`)} `);
     };
     const source = data.source;
     return html`
       <div class="diff-summary">
-        <div class="revs"><code>${revisionName(data.a)}</code> → <code>${revisionName(data.b)}</code></div>
+        ${this.store.embedded ? html`<div class="revs"><code>${revisionName(data.a)}</code> → <code>${revisionName(data.b)}</code></div>` : nothing}
         <div>${count(data.parts, "part")}${count(data.assemblies, "assembly")}</div>
         <details>
           <summary>Commits and source changes (${source.log.length} commits, ${source.files.length} files)</summary>
@@ -275,12 +316,10 @@ export class CadderChanges extends LitElement {
           ${source.params ? renderDiffText("params", source.params) : nothing}
           ${!source.log.length && !source.files.length && !source.params ? html`<div class="muted">No source changes.</div>` : nothing}
         </details>
-        <label class="check">
-          <input type="checkbox" .checked=${this.showUnchanged} @change=${() => {
-            this.showUnchanged = !this.showUnchanged;
-            this.requestUpdate();
-          }} /> show unchanged
-        </label>
+        ${checkbox("Show unchanged", this.showUnchanged, (checked) => {
+          this.showUnchanged = checked;
+          this.requestUpdate();
+        })}
       </div>
     `;
   }
@@ -290,7 +329,7 @@ export class CadderChanges extends LitElement {
     if (!data) return nothing;
     const row = (kind: "part" | "assembly", item: { name: string; status: string }) => {
       const on = this.selected?.kind === kind && this.selected.name === item.name;
-      return html`<li class=${on ? "sel" : ""} tabindex="0"
+      return html`<li class=${on ? "sel" : ""} aria-current=${on ? "true" : nothing} tabindex="0"
         @click=${() => void this.select({ kind, name: item.name })}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -298,7 +337,7 @@ export class CadderChanges extends LitElement {
             void this.select({ kind, name: item.name });
           }
         }}>
-        <span class="name">${item.name}</span><span class="badge ${item.status}">${item.status}</span>
+        <span class="name">${item.name}</span>${changeBadge(item.status)}
       </li>`;
     };
     const shown = <T extends { name: string; status: string }>(items: T[]) =>
@@ -315,79 +354,141 @@ export class CadderChanges extends LitElement {
     `;
   }
 
-  private renderToolbar(): TemplateResult {
+  /** The view modes and tools: the dock at the bottom center. */
+  private renderDock(): TemplateResult {
     const assembly = this.selected?.kind === "assembly";
-    return html`
-      <div class="toolbar">
-        ${MODES.map(
-          ([mode, label, title]) =>
-            html`<button class=${this.mode === mode ? "on" : ""} title=${title} @click=${() => this.setMode(mode)}>${label}</button>`,
-        )}
-        <span class="sep"></span>
-        <select title="Look from" @change=${(e: Event) => {
-          this.viewer?.view((e.target as HTMLSelectElement).value as View);
-          (e.target as HTMLSelectElement).value = "";
-        }}>
-          <option value="">View…</option>
-          ${VIEWS.map((v) => html`<option value=${v}>${v}</option>`)}
-        </select>
-        <button title="Fit everything in view" @click=${() => this.viewer?.fit()}>Fit</button>
-        <button title="Frame the added and removed material" @click=${() => this.viewer?.fit(true)}>Zoom to change</button>
-        ${this.mode === "overlay" || (this.mode === "changes" && assembly)
-          ? html`<label class="range" title=${this.mode === "overlay" ? "Opacity" : "The context's opacity"}>
-              opacity
-              <input type="range" min="0.1" max="1" step="0.05" .value=${String(this.opacity)} @input=${(e: Event) => {
-                this.opacity = Number((e.target as HTMLInputElement).value);
-                this.applyOptions();
-              }} />
-            </label>`
-          : nothing}
-        ${assembly && this.mode === "changes"
-          ? html`<button class=${this.hardware ? "on" : ""} title="Draw the unchanged hardware too" @click=${() => {
+    const section = this.section;
+    const fit: DockButton = { id: "c-fit", icon: "fit", text: "Fit", tip: "Fit everything in view", onClick: () => this.viewer?.fit() };
+    const zoom: DockButton = { id: "c-zoom", icon: "zoom-to-change", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) };
+    const hardware: DockButton | null =
+      assembly && this.mode === "changes"
+        ? {
+            id: "c-hardware",
+            icon: "hardware",
+            text: "Hardware",
+            tip: "Draw the unchanged hardware too",
+            pressed: this.hardware,
+            onClick: () => {
               this.hardware = !this.hardware;
               this.applyOptions();
               this.requestUpdate();
-            }}>Hardware</button>`
-          : nothing}
-        <span class="sep"></span>
-        ${(["x", "y", "z"] as const).map(
-          (axis) =>
-            html`<button class=${this.section?.axis === axis ? "on" : ""} title="Cut along ${axis}" @click=${() => this.setSection(axis)}>Section ${axis.toUpperCase()}</button>`,
-        )}
-        ${this.section
-          ? html`<input class="section" type="range"
-                .min=${String(this.section.range[0])}
-                .max=${String(this.section.range[1])}
-                .step=${String((this.section.range[1] - this.section.range[0]) / 400)}
-                .value=${String(this.section.position)}
-                @input=${(e: Event) => {
-                  this.section!.position = Number((e.target as HTMLInputElement).value);
+            },
+          }
+        : null;
+    const sections: DockButton[] = (["x", "y", "z"] as const).map((axis) => ({
+      id: `c-section-${axis}`,
+      icon: "section-plane",
+      text: "Section",
+      axis: axis.toUpperCase(),
+      tip: `Cut along ${axis}`,
+      pressed: section?.axis === axis,
+      onClick: () => this.setSection(axis),
+    }));
+    const views = VIEWS.map((v) => ({ value: v, text: v }));
+    const look = (value: string) => this.viewer?.view(value as View);
+    const pill = section
+      ? html`<div class="section-pill">
+          <span>Section ${section.axis.toUpperCase()}</span>
+          ${slider({
+            label: "Section position",
+            class: "section",
+            min: section.range[0],
+            max: section.range[1],
+            step: (section.range[1] - section.range[0]) / 400,
+            value: section.position,
+            onInput: (value) => {
+              section.position = value;
+              this.applyOptions();
+            },
+          })}
+          ${button(html`<span class="ui-icon flip" aria-hidden="true"></span>Flip`, {
+            kind: "ghost",
+            small: true,
+            title: "Cut away the other side",
+            onClick: () => {
+              section.flip = !section.flip;
+              this.applyOptions();
+            },
+          })}
+        </div>`
+      : undefined;
+    if (this.layout.overlay) {
+      // phone width: Fit, Zoom to change and a menu for the rest (the opacity slider lives only there)
+      const opacity = this.mode === "overlay" || (this.mode === "changes" && assembly);
+      const items: MenuItem[] = [
+        { text: "Look from", select: { options: views, onChange: look } },
+        ...(hardware ? [{ text: hardware.text, icon: hardware.icon, pressed: hardware.pressed, onClick: hardware.onClick }] : []),
+        ...(opacity
+          ? [{
+              text: this.mode === "overlay" ? "Opacity" : "Context opacity",
+              slider: { min: 0.1, max: 1, step: 0.05, value: this.opacity, onInput: (value: number) => { this.opacity = value; this.applyOptions(); } },
+            }]
+          : []),
+        ...sections.map((b) => ({ text: b.text, axis: b.axis, icon: b.icon, pressed: b.pressed, onClick: b.onClick })),
+      ];
+      return dock(
+        [dockGroup([fit, zoom].map(dockButton)), dockMore(items, this.moreOpen, (open) => {
+          this.moreOpen = open;
+          this.requestUpdate();
+        }, "c-more")],
+        "Diff view tools",
+        pill,
+      );
+    }
+    return dock(
+      [
+        dockGroup([fit, zoom].map(dockButton)),
+        dockGroup([dockSelect({ label: "Look from", icon: "look-from", placeholder: "Look from", options: views, onChange: look })]),
+        this.mode === "overlay" || (this.mode === "changes" && assembly)
+          ? html`<span class="range">
+              <span class="label">${this.mode === "overlay" ? "Opacity" : "Context"}</span>
+              ${slider({
+                label: this.mode === "overlay" ? "Opacity" : "The context's opacity",
+                class: "opacity",
+                min: 0.1,
+                max: 1,
+                step: 0.05,
+                value: this.opacity,
+                onInput: (value) => {
+                  this.opacity = value;
                   this.applyOptions();
-                }} />
-              <button title="Cut away the other side" @click=${() => {
-                this.section!.flip = !this.section!.flip;
-                this.applyOptions();
-              }}>Flip</button>`
-          : nothing}
-      </div>
-    `;
+                },
+              })}
+            </span>`
+          : nothing,
+        hardware ? dockGroup([dockButton(hardware)]) : nothing,
+        dockGroup(sections.map(dockButton)),
+      ],
+      "Diff view tools",
+      pill,
+    );
   }
 
   private renderLegend(): TemplateResult {
     const data = this.data!;
-    const swatch = (color: string, text: string) => html`<span><i style="background:${color}"></i>${text}</span>`;
+    let n = 0;
+    // a chip: one or two words, the swatch, the longer meaning in a tooltip
+    const chip = (kind: string, text: string, tip: string) => {
+      const id = `legend-${++n}`;
+      return html`<span id=${id} class="chip"><i class="sw-${kind}"></i>${text}</span><wa-tooltip for=${id} placement="bottom">${tip}</wa-tooltip>`;
+    };
+    const rev = (r: { label: string; commit: string }) =>
+      r.label === "WORKTREE" ? "working tree" : r.commit === r.label ? r.label : `${r.label} ${r.commit.slice(0, 7)}`;
     const part = this.selectedPart();
-    const volume = (x: number | null | undefined) => (x === null || x === undefined ? "" : ` ${fmt(x, 1)} mm³`);
+    const volume = (x: number | null | undefined) => (x === null || x === undefined ? "" : ` (${fmt(x, 1)} mm³)`);
     let items: TemplateResult[];
     if (this.mode === "overlay")
-      items = [swatch("#d9483b", `before (${revisionName(data.a)})`), swatch("#2f6fe0", `after (${revisionName(data.b)})`)];
+      items = [
+        chip("removed", `before · ${rev(data.a)}`, `What exists only in ${revisionName(data.a)}, drawn see-through`),
+        chip("added", `after · ${rev(data.b)}`, `What exists only in ${revisionName(data.b)}, drawn see-through`),
+      ];
     else if (this.mode === "changes")
       items = [
-        swatch("#1b9a55", `added${volume(part?.addedVolume)}`),
-        swatch("#d9483b", `removed${volume(part?.removedVolume)}${part ? "" : " / old position"}`),
-        ...(part ? [] : [swatch("#2f6fe0", "moved / modified"), swatch("#9aa3b2", "unchanged")]),
+        chip("added", "added", `Material that is new${volume(part?.addedVolume)}`),
+        chip("removed", "removed", `Material that is gone${volume(part?.removedVolume)}${part ? "" : ", or the old position of a part that moved"}`),
+        ...(part ? [] : [chip("modified", "modified", "A part that moved or changed shape"), chip("unchanged", "unchanged", "Parts that did not change, drawn faint")]),
       ];
-    else items = [html`<span>${this.mode === "swipe" ? "before | after" : this.mode}</span>`];
+    else items = [html`<span class="chip">${this.mode === "swipe" ? "before | after" : this.mode}</span>`];
     return html`<div class="legend">${items}</div>`;
   }
 
@@ -437,8 +538,8 @@ export class CadderChanges extends LitElement {
     const size = (s: typeof a, k: number) => (s ? fmt(s.bbox_max[k] - s.bbox_min[k]) : "–");
     const source = this.data!.source.parts[p.name];
     return html`
-      <div><strong>${p.name}</strong> <span class="badge ${p.status}">${p.status}</span> ${p.note ? html`<span class="muted">${p.note}</span>` : nothing}</div>
-      <table>
+      <div><strong>${p.name}</strong> ${changeBadge(p.status)} ${p.note ? html`<span class="muted">${p.note}</span>` : nothing}</div>
+      <table class="ui-table">
         <tr><th></th><th class="num">before</th><th class="num">after</th><th class="num">Δ</th><th></th></tr>
         ${row("Volume", a ? fmt(a.volume, 1) : "–", b ? fmt(b.volume, 1) : "–", signed(p.volume_delta, 1), "mm³")}
         ${[0, 1, 2].map((k) => row(`Size ${"XYZ"[k]}`, size(a, k), size(b, k), p.size_delta ? signed(p.size_delta[k]) : "–", "mm"))}
@@ -472,13 +573,13 @@ export class CadderChanges extends LitElement {
       return parts.join("; ");
     };
     return html`
-      <div><strong>${assembly.name}</strong> <span class="badge ${assembly.status}">${assembly.status}</span> <span class="muted">${summary || assembly.note}</span></div>
+      <div><strong>${assembly.name}</strong> ${changeBadge(assembly.status)} <span class="muted">${summary || assembly.note}</span></div>
       ${changed.length
-        ? html`<table class="instances">
+        ? html`<table class="instances ui-table">
               <tr><th>Status</th><th>Instance</th><th>Change</th></tr>
               ${changed.map(
                 ({ instance, id }) => html`<tr class=${this.focused === id ? "sel" : ""} @click=${() => this.setFocus(id)}>
-                  <td><span class="badge ${badgeClass(instance.status)}">${instance.status}</span></td>
+                  <td>${changeBadge(instance.status)}</td>
                   <td>${instance.label}${instance.printed ? "" : html` <span class="muted">(hardware)</span>`}</td>
                   <td>${what(instance)}</td>
                 </tr>`,

@@ -15,17 +15,95 @@ import {
   type PartKind,
   type SceneData,
 } from "./api";
+import { onThemeChange, token } from "./theme";
 
-/** Colors for parts that nobody colored, by kind (cadder.part.PartKind). */
-const DEFAULT_COLORS: Record<PartKind, string> = {
-  printed: "#e8902a",
-  cut: "#c8a878",
-  sheet: "#b8a070",
-  purchased: "#a8acb2",
-  reference: "#d4d4cc",
-};
-const JOINT_COLORS: Record<string, number> = { Fixed: 0x7a7a7a, Revolute: 0x2a9d8f, Slider: 0xd1495b };
-const SELECTED_EMISSIVE = new THREE.Color(0x2266ff).multiplyScalar(0.45);
+/** The scene's colors, read from the design tokens (--model-*, --joint-*, --viewport): they
+ * follow the theme, so the viewer reads them again when it changes (themeChanged). */
+interface Palette {
+  viewport: string;
+  selection: string; // the tint mixed into a selected part
+  outline: string; // the selection's silhouette
+  edges: string;
+  lights: { sky: string; ground: string; key: string };
+  check: string;
+  kinds: Record<PartKind, string>; // for parts that nobody colored (cadder.part.PartKind)
+  joints: Record<string, string>;
+}
+
+function readPalette(): Palette {
+  return {
+    viewport: token("--viewport"),
+    selection: token("--model-selection"),
+    outline: token("--model-selection-edge"),
+    lights: { sky: token("--scene-light-sky"), ground: token("--scene-light-ground"), key: token("--scene-light-key") },
+    edges: token("--ink"),
+    check: token("--accent"), // a connection that is only checked, not made
+    kinds: {
+      printed: token("--model-printed"),
+      cut: token("--model-cut"),
+      sheet: token("--model-sheet"),
+      purchased: token("--model-purchased"),
+      reference: token("--model-reference"),
+    },
+    joints: { Fixed: token("--joint-fixed"), Revolute: token("--joint-revolute"), Slider: token("--joint-slider") },
+  };
+}
+
+let palette = readPalette();
+
+/** How much of the selection color is mixed into a selected part's own color (DESIGN.md). */
+const SELECTION_TINT = 0.15;
+/** The selection outline's width on screen, in CSS pixels (DESIGN.md: 3px). */
+const OUTLINE_PX = 3;
+
+/** The selected parts' look: the part's color with a light tint of the selection color. */
+function tintedMaterial(material: THREE.MeshStandardMaterial, tint: { value: THREE.Color }): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTint = tint;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nuniform vec3 uTint;`)
+      .replace("#include <color_fragment>", `#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uTint, ${SELECTION_TINT.toFixed(2)});`);
+  };
+  material.customProgramCacheKey = () => "cadder-selected";
+}
+
+/** The selection's silhouette: the part's back faces pushed OUTLINE_PX outwards on the screen along
+ * their smoothed normals (an inverted hull), so the outline is the same width at any zoom. */
+function outlineMaterial(color: string, px: { value: THREE.Vector2 }): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uPx = px;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\nattribute vec3 smoothNormal;\nuniform vec2 uPx;`)
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+  vec2 outDir = (projectionMatrix * vec4(normalize(normalMatrix * smoothNormal), 0.0)).xy;
+  if (length(outDir) > 0.0) gl_Position.xy += normalize(outDir) * uPx * gl_Position.w;`,
+      );
+  };
+  material.customProgramCacheKey = () => "cadder-outline";
+  return material;
+}
+
+/** A copy of a geometry's positions with vertex normals averaged over the faces that share a vertex
+ * (the part's own normals are flat, which would tear the hull open at every edge). */
+function outlineGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+  const sums = new Map<string, THREE.Vector3>();
+  const key = (i: number) => `${Math.round(position.getX(i) * 1000)},${Math.round(position.getY(i) * 1000)},${Math.round(position.getZ(i) * 1000)}`;
+  for (let i = 0; i < position.count; i++) {
+    const sum = sums.get(key(i)) ?? new THREE.Vector3();
+    sums.set(key(i), sum.add(new THREE.Vector3(normal.getX(i), normal.getY(i), normal.getZ(i))));
+  }
+  const smooth = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) sums.get(key(i))!.normalize().toArray(smooth, i * 3);
+  const hull = new THREE.BufferGeometry();
+  hull.setAttribute("position", position);
+  hull.setAttribute("smoothNormal", new THREE.BufferAttribute(smooth, 3));
+  return hull;
+}
 
 export type Axis = "x" | "y" | "z";
 
@@ -66,13 +144,21 @@ export class Viewer {
   private readonly overlay = new THREE.Group(); // handles, connections
   private readonly clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private readonly materials: Record<"normal" | "selected" | "ghost", THREE.MeshStandardMaterial>;
-  private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.45 });
+  private readonly tint = { value: new THREE.Color(palette.selection) };
+  private readonly outlinePx = { value: new THREE.Vector2(1, 1) };
+  private readonly outlineMaterial = outlineMaterial(palette.outline, this.outlinePx);
+  private readonly sky = new THREE.HemisphereLight(palette.lights.sky, palette.lights.ground, 1.6);
+  private readonly sun = new THREE.DirectionalLight(palette.lights.key, 1.6);
+  private readonly outlineGeometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
+  private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: palette.edges, transparent: true, opacity: 0.45 });
   private readonly meshData = new Map<string, Promise<MeshData>>();
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
   private readonly edgeGeometries = new Map<THREE.BufferGeometry, THREE.EdgesGeometry>();
   private meshes = new Map<string, THREE.Mesh>(); // by node path
   private data: SceneData | null = null;
   private fitted = false;
+  private insets: [number, number, number] = [0, 0, 0]; // covered at the left, right and top
+  private axis = { x: 0, y: 0, size: 64, visible: true };
   private untouched = false; // fitted and not moved since: a resize fits again
   private selection = "";
   private highlight: Set<string> = new Set();
@@ -94,7 +180,9 @@ export class Viewer {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.localClippingEnabled = true;
     this.renderer.autoClear = false;
-    this.renderer.setClearColor(0xeef0f3);
+    this.renderer.setClearColor(palette.viewport);
+    this.renderer.domElement.setAttribute("role", "img");
+    this.renderer.domElement.setAttribute("aria-label", "3D view of the model. Click a part to select it.");
     host.appendChild(this.renderer.domElement);
     this.labels.domElement.className = "labels";
     host.appendChild(this.labels.domElement);
@@ -107,8 +195,8 @@ export class Viewer {
     this.helper = new ViewHelper(this.camera, this.renderer.domElement);
     this.helper.center = this.controls.target;
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f98, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    this.scene.add(this.sky);
+    const sun = this.sun;
     sun.position.set(0.4, -0.6, 1);
     this.camera.add(sun);
     this.scene.add(this.camera, this.model, this.overlay);
@@ -116,15 +204,32 @@ export class Viewer {
     const base = { vertexColors: true, metalness: 0.05, roughness: 0.75, side: THREE.DoubleSide };
     this.materials = {
       normal: new THREE.MeshStandardMaterial(base),
-      selected: new THREE.MeshStandardMaterial({ ...base, emissive: SELECTED_EMISSIVE }),
+      selected: new THREE.MeshStandardMaterial(base),
       ghost: new THREE.MeshStandardMaterial({ ...base, transparent: true, opacity: 0.12, depthWrite: false }),
     };
 
+    tintedMaterial(this.materials.selected, this.tint);
     this.renderer.domElement.addEventListener("pointerdown", (e) => this.pointerDown(e));
     this.renderer.domElement.addEventListener("pointerup", (e) => this.pointerUp(e));
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     this.renderer.setAnimationLoop(() => this.render());
+    onThemeChange(() => this.themeChanged());
+  }
+
+  /** Read the scene's colors again (the theme changed). */
+  private themeChanged(): void {
+    const kinds = JSON.stringify(palette.kinds);
+    palette = readPalette();
+    this.renderer.setClearColor(palette.viewport);
+    this.tint.value.set(palette.selection);
+    this.outlineMaterial.color.set(palette.outline);
+    this.sky.color.set(palette.lights.sky);
+    this.sky.groundColor.set(palette.lights.ground);
+    this.sun.color.set(palette.lights.key);
+    this.edgeMaterial.color.set(palette.edges);
+    if (JSON.stringify(palette.kinds) !== kinds) this.setScene(this.data); // the parts' own colors
+    else this.updateOverlay();
   }
 
   /** Where the part handles for the overlay come from (the store's part information). */
@@ -156,7 +261,7 @@ export class Viewer {
       const kind = data.parts[node.part!]?.kind ?? "purchased";
       const base = node.color ?? null;
       pending.push(
-        this.geometry(node.part!, base, DEFAULT_COLORS[kind]).then((geometry) => {
+        this.geometry(node.part!, base, palette.kinds[kind]).then((geometry) => {
           mesh.geometry = geometry;
           this.applyEdges(mesh);
           this.onProgress(++loaded, parts.length);
@@ -199,6 +304,39 @@ export class Viewer {
     return new THREE.Box3().setFromObject(this.model);
   }
 
+  /** The free area of the view: pixels at its left and right edges covered by floating panels.
+   * The camera frames and centers the model in the rest. */
+  setInsets(left: number, right: number, top = 0): void {
+    this.insets = [left, right, top];
+    this.applyView();
+    if (this.untouched) this.fit();
+  }
+
+  /** Where the axis helper is drawn (its top left corner, in CSS pixels) and how big; hidden on a phone. */
+  setAxis(x: number, y: number, size: number, visible: boolean): void {
+    const dim = 128; // the helper's own viewport (three.js ViewHelper)
+    this.axis = { x, y, size, visible };
+    this.helper.scale.setScalar(size / dim);
+    this.helper.location.left = x - (dim - size) / 2;
+    this.helper.location.top = y - (dim - size) / 2;
+  }
+
+  /** The view offset that centers the scene in the free area. */
+  private applyView(): void {
+    const [left, right, top] = this.insets;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    if (!width || !height || (!left && !right && !top)) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** The aspect of the free area (what fit() frames the model in). */
+  private freeAspect(): number {
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const free = Math.max(1, width - this.insets[0] - this.insets[1]);
+    return free / Math.max(1, height - this.insets[2]);
+  }
+
   /** Point the camera at the selection (or everything). */
   fit(): void {
     const box = new THREE.Box3();
@@ -209,7 +347,7 @@ export class Viewer {
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     if (direction.lengthSq() === 0) direction.set(0.5, -0.7, 0.5).normalize();
     // the narrower of the vertical and horizontal fields of view (a tall view is narrow)
-    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.camera.aspect));
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()));
     const distance = (sphere.radius / Math.sin(halfFov)) * 1.1;
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
@@ -244,19 +382,34 @@ export class Viewer {
     for (const geometry of this.geometries.values()) geometry.dispose();
     this.geometries.clear();
     this.edgeGeometries.clear();
+    for (const hull of this.outlineGeometries.values()) hull.dispose();
+    this.outlineGeometries.clear();
   }
 
+  /** A mesh's children: its edge lines when "Edges" is on, and the selected parts' outline. */
   private applyEdges(mesh: THREE.Mesh): void {
     mesh.clear();
-    if (!this.options.edges || !mesh.geometry.getAttribute("position")) return;
-    let edges = this.edgeGeometries.get(mesh.geometry);
-    if (!edges) {
-      edges = new THREE.EdgesGeometry(mesh.geometry, 30);
-      this.edgeGeometries.set(mesh.geometry, edges);
+    if (!mesh.geometry.getAttribute("position")) return;
+    if (this.options.edges) {
+      let edges = this.edgeGeometries.get(mesh.geometry);
+      if (!edges) {
+        edges = new THREE.EdgesGeometry(mesh.geometry, 30);
+        this.edgeGeometries.set(mesh.geometry, edges);
+      }
+      const lines = new THREE.LineSegments(edges, this.edgeMaterial);
+      lines.raycast = () => {};
+      mesh.add(lines);
     }
-    const lines = new THREE.LineSegments(edges, this.edgeMaterial);
-    lines.raycast = () => {};
-    mesh.add(lines);
+    if (this.isSelected(mesh.userData.path)) {
+      let hull = this.outlineGeometries.get(mesh.geometry);
+      if (!hull) {
+        hull = outlineGeometry(mesh.geometry);
+        this.outlineGeometries.set(mesh.geometry, hull);
+      }
+      const outline = new THREE.Mesh(hull, this.outlineMaterial);
+      outline.raycast = () => {};
+      mesh.add(outline);
+    }
   }
 
   private selectedMeshes(): THREE.Mesh[] {
@@ -276,6 +429,7 @@ export class Viewer {
     for (const [path, mesh] of this.meshes) {
       const selected = this.isSelected(path);
       mesh.visible = !(this.options.isolate && anySelected && !selected);
+      this.applyEdges(mesh);
       mesh.material = selected
         ? this.materials.selected
         : this.options.ghost && anySelected
@@ -292,7 +446,7 @@ export class Viewer {
       this.clip.normal.set(-normal[0], -normal[1], -normal[2]);
       this.clip.constant = section.position;
     }
-    for (const material of [...Object.values(this.materials), this.edgeMaterial]) {
+    for (const material of [...Object.values(this.materials), this.edgeMaterial, this.outlineMaterial]) {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
@@ -301,7 +455,7 @@ export class Viewer {
   // --- handles and connections ----------------------------------------------------------------
 
   private updateOverlay(): void {
-    const token = ++this.overlayToken;
+    const current = ++this.overlayToken;
     for (const child of [...this.overlay.children]) removeLabels(child);
     this.overlay.clear();
     const data = this.data;
@@ -316,7 +470,7 @@ export class Viewer {
     if (this.options.showHandles && node?.kind === "part" && node.part) {
       const placement = matrix4(node.placement);
       void this.handlesFor(node.part).then((handles) => {
-        if (token !== this.overlayToken) return;
+        if (current !== this.overlayToken) return;
         for (const found of handles) this.overlay.add(handleMarker(found, placement, size));
       });
     }
@@ -345,7 +499,7 @@ export class Viewer {
     this.down = null;
     if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4 || event.button !== 0) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (this.helper.handleClick(event)) return;
+    if (this.axis.visible && this.helper.handleClick(event)) return;
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
@@ -367,8 +521,9 @@ export class Viewer {
     const height = Math.max(1, this.host.clientHeight);
     this.renderer.setSize(width, height);
     this.labels.setSize(width, height);
+    this.outlinePx.value.set((2 * OUTLINE_PX) / width, (2 * OUTLINE_PX) / height);
     this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.applyView();
     if (this.untouched) this.fit();
   }
 
@@ -378,7 +533,7 @@ export class Viewer {
     this.controls.update();
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    this.helper.render(this.renderer);
+    if (this.axis.visible) this.helper.render(this.renderer);
     this.labels.render(this.scene, this.camera);
   }
 }
@@ -461,7 +616,7 @@ function handleMarker(found: HandleData, placement: THREE.Matrix4, size: number)
 /** A connection: its target handle's frame, a line to the own handle when they are apart, and
  * the joint's free motion (an arrow along a slider, a ring round a revolute's axis). */
 function connectionMarker(connection: ConnectionData, size: number): THREE.Object3D {
-  const color = connection.check ? 0x6c63ff : (JOINT_COLORS[connection.joint.type] ?? 0x7a7a7a);
+  const color = connection.check ? palette.check : (palette.joints[connection.joint.type] ?? palette.joints.Fixed);
   const group = new THREE.Group();
   const target = matrix4(connection.target_frame);
   const own = matrix4(connection.own_frame);

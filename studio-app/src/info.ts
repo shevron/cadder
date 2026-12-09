@@ -4,7 +4,9 @@ import { html, nothing, type TemplateResult } from "lit";
 import { bomCsvUrl, stlUrl, type ConnectionData, type NodeData, type PartInfo, type SceneData } from "./api";
 import { renderFem } from "./fem";
 import { renderPlates } from "./plates";
+import { label } from "./labels";
 import { walk, type Store } from "./store";
+import { badge, button, download, message } from "./ui";
 
 const mm = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(1) : value.toFixed(2)).replace(/\.?0+$/, "");
 
@@ -13,75 +15,87 @@ const SHOWN = new Set(["material", "profile", "build_direction"]);
 
 function row(name: string, value: unknown): TemplateResult | typeof nothing {
   if (value === undefined || value === null || value === "") return nothing;
-  return html`<tr><th>${name}</th><td>${value}</td></tr>`;
+  return html`<tr><th>${label(name)}</th><td>${value}</td></tr>`;
+}
+
+export interface Info {
+  body: TemplateResult; // scrolls
+  actions: TemplateResult | typeof nothing; // pinned under it: at most two buttons
 }
 
 /** The information about the selected node (or the part shown). */
-export function renderInfo(store: Store, part: PartInfo | null): TemplateResult {
+export function renderInfo(store: Store, part: PartInfo | null): Info {
   const scene = store.scene;
-  if (!scene) return html`<p class="muted">Nothing shown.</p>`;
+  if (!scene) return { body: html`<p class="muted pad">Nothing shown.</p>`, actions: nothing };
   const node = store.selectedNode();
-  if (!node) return html`<p class="muted">${store.selection} isn't in this assembly.</p>`;
+  if (!node) return { body: html`<p class="muted pad">${store.selection} isn't in this assembly.</p>`, actions: nothing };
   if (node.kind === "assembly") return renderAssembly(store, scene, node);
   return renderPart(store, scene, node, part);
 }
 
-function renderAssembly(store: Store, scene: SceneData, node: NodeData): TemplateResult {
+function renderAssembly(store: Store, scene: SceneData, node: NodeData): Info {
   const parts = [...walk(node)].filter((n) => n.kind === "part");
   const bom = scene.boms[node.path];
   const problems = node.path === "" ? scene.problems : scene.problems.filter((p) => p.startsWith(node.path + "/"));
-  return html`
+  const body = html`
     <h2>${node.path === "" ? scene.name : node.name}</h2>
-    <p class="class">${node.class}${node.path ? html` · ${node.component}` : nothing}</p>
+    <p class="class">${badge("Assembly", "accent", node.class)}${parentCaption(scene, node)}</p>
     <p>${node.path === "" ? scene.description : node.description}</p>
     <table class="props">${row("path", node.path || "(root)")}${row("parts", parts.length)}</table>
     ${problems.length
-      ? html`<wa-callout variant="danger"><strong>Problems</strong>
-          <ul>${problems.map((p) => html`<li>${p}</li>`)}</ul></wa-callout>`
-      : html`<p class="ok">Checks pass.</p>`}
+      ? message("danger", html`<strong>Problems</strong>`, html`<ul>${problems.map((p) => html`<li>${p}</li>`)}</ul>`)
+      : message("success", "Checks pass.")}
     <h3>Bill of materials</h3>
-    <table class="bom">
-      <tr><th>Qty</th><th>Part</th></tr>
+    <table class="bom ui-table">
+      <tr><th scope="col" class="num">Qty</th><th scope="col">Part</th></tr>
       ${bom.lines.map(
         (line) => html`<tr
           class="clickable ${line.kind}"
+          tabindex="0"
           @mouseenter=${() => store.highlightPart(line.id)}
           @mouseleave=${() => store.highlightPart(null)}
+          @focus=${() => store.highlightPart(line.id)}
+          @blur=${() => store.highlightPart(null)}
           @click=${() => store.show({ type: "part", id: line.id })}
-          title="Show this part on its own"
+          @keydown=${(e: KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") store.show({ type: "part", id: line.id });
+          }}
+          title="Show this part on its own (Enter)"
         >
-          <td>${line.qty}</td><td title=${line.description}>${line.name} <span class="muted">${line.ipn}</span></td>
+          <td class="num">${line.qty}</td><td title=${line.description}>${line.name} <span class="muted">${line.ipn}</span></td>
         </tr>`,
       )}
-      <tr><td>${bom.total}</td><td class="muted">in all, sub-assemblies included</td></tr>
+      <tr class="total"><td class="num">${bom.total}</td><td class="muted">in all, sub-assemblies included</td></tr>
     </table>
-    ${store.view.type === "assembly"
-      ? html`<p><a href=${bomCsvUrl(store.view.name, store.values, node.path)} download>Download BOM (CSV)</a></p>`
-      : nothing}
     ${node.path === "" && store.view.type === "assembly" ? renderPlates(store) : nothing}
   `;
+  const actions =
+    store.view.type === "assembly"
+      ? download("Download BOM (CSV)", bomCsvUrl(store.view.name, store.values, node.path), { small: true })
+      : nothing;
+  return { body, actions };
 }
 
-function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartInfo | null): TemplateResult {
+function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartInfo | null): Info {
   const quantity = [...walk(scene.root)].filter((n) => n.part === node.part).length;
   const connections = scene.connections.filter((c) => c.own.path === node.path || c.target.path === node.path);
-  const label = scene.parts[node.part!];
+  const info = scene.parts[node.part!];
   const size = part ? part.bbox[1].map((high, i) => high - part.bbox[0][i]) : null;
-  return html`
+  const body = html`
     <h2>${node.name}</h2>
-    <p class="class">${label?.class ?? node.class}${node.name !== node.component ? html` · ${node.component}` : nothing}</p>
-    <p>${label?.description}</p>
+    <p class="class">${badge(kindLabel(info?.kind), info?.kind === "printed" ? "printed" : "neutral", info?.class ?? node.class)}${parentCaption(scene, node)}</p>
+    <p>${info?.description}</p>
     <table class="props">
-      ${row("path", node.path || nothing)}
-      ${quantity > 1 ? row("in this assembly", `${quantity} ×`) : nothing}
+      ${row("path", node.path || undefined)}
+      ${quantity > 1 ? row("quantity", `${quantity} ×`) : nothing}
       ${part
         ? html`
             ${row("size", size && `${size.map(mm).join(" × ")} mm`)}
             ${row("volume", `${mm(part.volume_mm3 / 1000)} cm³`)}
             ${row("material", part.material)}
             ${row("mass", part.mass_g !== undefined ? `${part.mass_g} g (solid)` : undefined)}
-            ${row("print profile", part.profile)}
-            ${row("build direction", part.build_direction?.join(", "))}
+            ${row("profile", part.profile)}
+            ${row("build_direction", part.build_direction?.join(", "))}
             ${Object.entries(part.fields).filter(([k]) => !SHOWN.has(k)).map(([k, v]) => row(k, Array.isArray(v) ? v.join(" × ") : String(v)))}
             ${row(
               "source",
@@ -90,18 +104,12 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
           `
         : html`<tr><td colspan="2"><wa-spinner></wa-spinner></td></tr>`}
     </table>
-    <p class="actions">
-      ${store.view.type === "assembly"
-        ? html`<wa-button size="s" @click=${() => store.show({ type: "part", id: node.part! })}>Show on its own</wa-button>`
-        : nothing}
-      <a href=${stlUrl(node.part!)} download title="Its geometry as printed (print pose)">Download STL</a>
-    </p>
     ${part?.material !== undefined ? renderFem(store, node.part!) : nothing}
     ${connections.length ? renderConnections(node, connections) : nothing}
     ${part && part.handles.length
       ? html`<h3>Handles</h3>
-          <table class="handles">
-            <tr><th>Name</th><th>Kind</th><th>Size</th><th>At</th></tr>
+          <table class="handles ui-table">
+            <tr><th>Name</th><th>Kind</th><th>Size</th><th>At (mm)</th></tr>
             ${part.handles.map(
               (h) => html`<tr>
                 <td>${h.name}</td><td>${h.kind}</td><td>${h.size ?? ""}</td>
@@ -111,12 +119,17 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
           </table>`
       : nothing}
   `;
+  const actions = html`${store.view.type === "assembly"
+      ? button("Show on its own", { small: true, onClick: () => store.show({ type: "part", id: node.part! }) })
+      : nothing}
+    ${download("Download STL", stlUrl(node.part!), { small: true, title: "Its geometry as printed (print pose)" })}`;
+  return { body, actions };
 }
 
 function renderConnections(node: NodeData, connections: ConnectionData[]): TemplateResult {
   return html`
     <h3>Connections</h3>
-    <table class="connections">
+    <table class="connections ui-table">
       ${connections.map((c) => {
         const own = c.own.path === node.path;
         const mine = own ? c.own : c.target;
@@ -133,4 +146,16 @@ function renderConnections(node: NodeData, connections: ConnectionData[]): Templ
       })}
     </table>
   `;
+}
+
+/** "in slide": the assembly the node sits in (the kind is the badge before it, never repeated here). */
+function parentCaption(scene: SceneData, node: NodeData): TemplateResult | typeof nothing {
+  if (node.path === "") return nothing;
+  const segments = node.path.split("/");
+  const parent = segments.length > 1 ? segments[segments.length - 2] : scene.name;
+  return html` <span class="caption muted">in ${parent}</span>`;
+}
+
+function kindLabel(kind: string | undefined): string {
+  return { printed: "Printed part", cut: "Cut part", sheet: "Sheet part", purchased: "Purchased part", reference: "Reference" }[kind ?? ""] ?? "Part";
 }
