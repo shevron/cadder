@@ -85,6 +85,8 @@ REFINE_BAND = (0.6, 1.6)
 PREVIOUS_RESULT = "previous_result.json"
 #: The log of the run, next to its result.
 RUN_LOG = "run.log"
+#: A quick run's mesh: its element sizes are this many times the official ones (unless ``--size``).
+QUICK_COARSENING = 1.75
 
 
 @dataclass
@@ -128,6 +130,10 @@ class FemResult:
     pictures: list[str] = field(default_factory=list)
     seconds: float = 0.0
     finished: str = ""  #: local date and time the run ended (ISO)
+    #: ``False`` for a quick run (``--quick``): a coarse look at the design, never a verdict
+    official: bool = True
+    #: why the check could not be run (a solver or spec error); empty if it ran
+    error: str = ""
     #: the result this one is compared with: ``source``, ``finished``, ``status`` and the
     #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
     baseline: dict[str, object] = field(default_factory=dict)
@@ -548,6 +554,10 @@ class RunOptions:
     #: CPU seconds one CalculiX run may take (0: no limit; ``None``: from the mesh size, and on the
     #: fine mesh from how long the coarse mesh's runs took)
     ccx_timeout: float | None = None
+    #: a quick run (``--quick``): a coarse mesh, never refined, results under ``_quick``, not a verdict
+    quick: bool = False
+    #: run an official check although the stored quick run for the same inputs failed
+    bypass_quick_run: bool = False
 
 
 def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: RunOptions) -> SizeField:
@@ -555,7 +565,7 @@ def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: R
     is a bonded member's own size near loads (``None``: the spec's)."""
     spec_size = own_size or spec.mesh_size_mm
     default = SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE
-    near = options.size or spec_size or default
+    near = options.size or (spec_size or default) * (QUICK_COARSENING if options.quick else 1)
     if not options.graded:
         return SizeField(near, near)
     far = GRADING * near if spec_size else min(GRADING * near, MAX_FAR_SIZE)
@@ -909,7 +919,7 @@ def analyze(
     for old in work.glob("*"):
         if old.is_file() and old.name != PREVIOUS_RESULT:
             old.unlink()
-    result = FemResult(subject.name, Status.PASS)
+    result = FemResult(subject.name, Status.PASS, official=not options.quick)
     if options.reference is not None:
         result.baseline = _baseline(options.reference / subject.name / "result.json", "the official result")
     else:
@@ -926,7 +936,7 @@ def analyze(
     first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough)
     criteria = _judge(subject, first, None)
     near_limit = any(REFINE_BAND[0] <= c.utilization <= REFINE_BAND[1] for c in criteria)
-    refine = options.refine == "always" or (options.refine == "auto" and near_limit)
+    refine = not options.quick and (options.refine == "always" or (options.refine == "auto" and near_limit))
     final, tag = first, "coarse"
     if refine:
         log(f"  a criterion is within {REFINE_BAND} of its limit: refining the mesh")
@@ -1089,6 +1099,7 @@ def run_checks(
     (of ``bonded``), write reports, ``run.log`` and the verdicts file, and end each with its
     summary. With ``verbose`` the solver log goes to ``log`` as well as to ``run.log``; without it
     ``log`` gets only the summary."""
+    from cadder.fem.quick import quick_refusal
     from cadder.fem.report import geometry_hash, markdown, update_verdicts
 
     bonded = bonded or {}
@@ -1103,6 +1114,12 @@ def run_checks(
             log(f"{name}: exact mirror image of {base}; its check applies")
         if (base or name) not in targets:
             targets.append(base or name)
+    if not options.quick and not options.bypass_quick_run and options.reference is None and record:
+        refused = [
+            m for n in targets if (m := quick_refusal(out_dir, bonded[n] if n in bonded else parts[n], options))
+        ]
+        if refused:
+            raise SystemExit("\n".join(refused))
     results = []
     for name in targets:
         lines: list[str] = []
@@ -1119,9 +1136,18 @@ def run_checks(
             result = analyze(target, out_dir, options, note)
         except (RuntimeError, applied.SpecError) as exc:
             note(f"  check could not be run: {exc}")
-            result = FemResult(name, Status.INCONCLUSIVE, notes=[f"the check could not be run: {exc}"])
+            result = FemResult(
+                name,
+                Status.INCONCLUSIVE,
+                notes=[f"the check could not be run: {exc}"],
+                official=not options.quick,
+                error=str(exc),
+            )
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "report.md").write_text(markdown(result))
+            if options.quick:  # what the official run's refusal reads
+                (folder / "result.json").write_text(json.dumps(result.to_dict(), indent=2))
+                (folder / "part.json").write_text(json.dumps(target.to_dict(), indent=2))
             (folder / RUN_LOG).write_text("\n".join(lines) + "\n")
             results.append(result)
             log(_ended(result, folder, options))
@@ -1138,5 +1164,11 @@ def run_checks(
 def _ended(result: FemResult, folder: Path, options: RunOptions) -> str:
     """What a check ends with: its summary, a few lines."""
     data = result.to_dict()
-    info = {"name": result.part, "stale": [], "official": options.reference is None, **data["summary"]}  # type: ignore[dict-item]
+    info = {
+        "name": result.part,
+        "stale": [],
+        "official": options.reference is None and result.official,
+        "quick": options.quick,
+        **data["summary"],  # type: ignore[dict-item]
+    }
     return block(info, data["criteria"], folder)  # type: ignore[arg-type]

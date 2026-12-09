@@ -8,7 +8,7 @@ Status: **accepted, partially implemented** (2026-12-09; §3 implemented 2026-12
 | 6 | Don't poll long jobs | implemented (instructions, PR #21) |
 | 7 | Design for the FEM check, don't iterate on it | implemented (instructions, PR #21) |
 | 3 | `cadder fem-summary` and a short run output | implemented ([#23](https://github.com/shevron/cadder/issues/23)) |
-| 2 | `cadder fem --quick` | accepted, [#24](https://github.com/shevron/cadder/issues/24) |
+| 2 | `cadder fem --quick` | implemented, [#24](https://github.com/shevron/cadder/issues/24) |
 | 1 | Memory pool, `cadder fem --stale`, multi-part analyst | accepted, [#25](https://github.com/shevron/cadder/issues/25) |
 | 4 | Converge in the same run (automatic third mesh) | deferred, no work planned |
 
@@ -192,9 +192,8 @@ These need no code and are in the repository since PR #21:
 | 6 | Run jobs over a minute in the background and end the turn or do independent work; never loop with `sleep` or write "still running" turns; dispatch several parts together and wait once | skill ("Long jobs: don't poll"), `CONTRIBUTING.md` §3, template |
 | 7 | Hand-check the load path first; change what the governing criterion names; compare 3-5 variants of a dimension in one coarse sweep, then one official check; group related edits; after two official rounds with the same governing criterion and no improvement, report the options to the owner; edit with the edit tool; one part per session with a short handoff | skill ("Designing a part that must pass FEM, without trial and error"), `CONTRIBUTING.md` §3, template |
 
-The skill and template text names `--quick` as planned until §2 lands (`fem-summary` is in since
-§3; the text currently describes the existing `--size`, `--refine never`, `--no-record`); update it then, and
-make §6's "several parts" rule use `cadder fem --stale` once §1 lands. Existing projects keep their
+The skill text names `--quick` (§2 is in, as is `fem-summary` of §3; the `cadder init` template's
+text may still describe `--size`, `--refine never`, `--no-record`); make §6's "several parts" rule use `cadder fem --stale` once §1 lands. Existing projects keep their
 old `CLAUDE.md` until it is edited by hand; the plugin text reaches them with
 `claude plugin marketplace update cadder` and a new session.
 

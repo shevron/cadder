@@ -12,7 +12,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder part NAME [--json]    # a part's print/FEM properties (--json: for an FEM reviewer)
     cadder fem-status            # FEM state of every part, stale verdicts flagged
     cadder fem-summary [NAMES]   # one line per check from its recorded result (--stale, --json)
-    cadder fem NAME...           # FEM check of parts → fem/results/, fem/verdicts.toml
+    cadder fem NAME...           # FEM check of parts → fem/results/, fem/verdicts.toml (--quick: no verdict)
     cadder fem-setup             # install CalculiX for the FEM checks, show the tools in use (needs no project)
     cadder diff [A [B]]          # parts changed between git revisions
     cadder plates ASSEMBLY       # an assembly's printed parts laid out on print beds → plates/
@@ -135,6 +135,8 @@ def run_fem(
     wanted += [
         a.name for a in checks.values() if a.name not in wanted and part_names and set(a.members) <= set(part_names)
     ]
+    if options.quick:  # an assembly is judged from official results
+        wanted = []
     statuses += [r.status.value for r in run_assemblies(checks, wanted, parts, out, project.verdicts, record=record)]
     return all(s in ("PASS", "MARGINAL") for s in statuses)
 
@@ -323,20 +325,55 @@ def _fem_command(
     verbose: Annotated[
         bool, typer.Option("--verbose", help="Also print the solver log (it is always in <result>/run.log).")
     ] = False,
+    quick: Annotated[
+        bool,
+        typer.Option(
+            "--quick",
+            help="Not a verdict: a coarse single mesh (sizes x1.75 unless --size), no pictures, nothing "
+            "recorded, results in <results>/_quick. For iterating on a design.",
+        ),
+    ] = False,
+    bypass_quick_run: Annotated[
+        bool,
+        typer.Option(
+            "--bypass-quick-run",
+            help="Run the official check although the stored quick run of the same inputs failed "
+            "(a failed sanity check or a solver error), which otherwise refuses it.",
+        ),
+    ] = False,
     out: OutDir = None,
 ) -> None:
     """FEM check of parts (needs the fem extra and `fem-setup`); exit code 1 unless all pass.
     Ends each part with its summary; the solver log goes to run.log in its results folder."""
     project: Project = ctx.obj
+    from cadder.fem.quick import QUICK_DIR
     from cadder.fem.runner import RunOptions
 
+    if quick and (viz or refine is not Refine.AUTO or bypass_quick_run or no_record):
+        raise typer.BadParameter(
+            "--quick is a coarse single mesh, recorded nowhere: it takes no --viz, --refine, "
+            "--no-record or --bypass-quick-run"
+        )
+    if quick and (assemblies := [n for n in names if n in project.assembly_checks()]):
+        raise typer.BadParameter(
+            f"--quick checks parts, not assembly checks (judged from recorded results): {assemblies}"
+        )
     official = project.path("fem")
-    folder = out or official
+    folder = out or (official / QUICK_DIR if quick else official)
     reference = official if folder.resolve() != official.resolve() else None
     options = RunOptions(
-        size, refine.value, not uniform, solver, viz, project.spec, reference, ccx_timeout=ccx_timeout
+        size,
+        "never" if quick else refine.value,
+        not uniform,
+        solver,
+        viz,
+        project.spec,
+        reference,
+        ccx_timeout=ccx_timeout,
+        quick=quick,
+        bypass_quick_run=bypass_quick_run,
     )
-    if not run_fem(project, names, folder, options, record=not no_record, verbose=verbose):
+    if not run_fem(project, names, folder, options, record=not (no_record or quick), verbose=verbose):
         raise typer.Exit(1)
 
 

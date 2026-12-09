@@ -145,6 +145,7 @@ measured.
 ```
 cadder fem NAME... [--viz] [--refine auto|always|never] [--size MM] [--uniform]
                    [--ccx-timeout CPU_S] [--no-record] [--out DIR]
+                   [--quick | --bypass-quick-run]
 ```
 
 It needs cadder's `fem` extra (the gmsh, pytetwild, manifold3d and VTK Python packages, and
@@ -224,6 +225,18 @@ verdict, date, a hash of the cleaned STL and a hash of the part properties; if e
 changes the verdict is stale and the check must be repeated). **Diagnostic runs** (a finer mesh,
 a different size) use `--no-record --out DIR` so they overwrite neither the official result nor
 the verdict. The official verdict is always the one from the default settings.
+
+**Quick runs.** `cadder fem NAME --quick` is for iterating on a design, not a verdict: one
+coarse mesh (element sizes 1.75 times the official ones, or `--size`), never refined, no
+pictures, nothing recorded; the results go to `fem/results/_quick/NAME/` and never touch
+`verdicts.toml` or the official result. The summary says `QUICK RUN, NOT A VERDICT` and
+`result.json` has `"official": false`. It takes seconds instead of a minute, so use it to find out
+whether a spec runs at all and which criterion governs before spending an official run. It checks
+parts and bonded checks, not assembly checks. An official `cadder fem NAME` is **refused** when
+the stored quick run made from the part's current spec and geometry has a failed sanity check or
+a solver error (the message says why): fix that, or run the official check anyway with
+`--bypass-quick-run`. With no stored quick run, one made from other inputs, or one that passed,
+the official run is not affected.
 
 **Comparison.** Each run keeps the result before it (`previous_result.json`), and the report
 gives the change of every criterion's utilization since then; a diagnostic run (`--out`
