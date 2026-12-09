@@ -49,7 +49,10 @@ class CadderStudio extends LitElement {
   private layout = new ShellLayout(
     () => this.querySelector<HTMLElement>(".workspace.browse"),
     () => this.requestUpdate(),
-    (left, right) => this.viewer?.setInsets(left, right),
+    (f) => {
+      this.viewer?.setInsets(f.left, f.right, f.top);
+      this.viewer?.setAxis(f.axis.x, f.axis.y, f.axis.size, f.axis.visible);
+    },
   );
 
   // light DOM: the page's styles (Web Awesome's theme, style.css) apply

@@ -50,6 +50,8 @@ function readColors() {
     after: token("--model-diff-added"), // and only after
     modified: token("--model-diff-modified"), // 3D meshes: the model-diff tokens (the --diff-* ones are for chips and text)
     added: token("--model-diff-added"),
+    beforeEdge: token("--diff-removed"), // overlay: the edge lines of each state, in the chip colors
+    afterEdge: token("--diff-added"),
     removed: token("--diff-removed"),
   };
 }
@@ -78,7 +80,8 @@ export class DiffViewer {
   private readonly content = new THREE.Group();
   private readonly clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private readonly geometries = new WeakMap<Float32Array, THREE.BufferGeometry>();
-  private insets: [number, number] = [0, 0];
+  private insets: [number, number, number] = [0, 0, 0]; // covered at the left, right and top
+  private axis = { x: 0, y: 0, size: 64, visible: true };
   private materials: THREE.Material[] = [];
   private edgeGeometries: THREE.BufferGeometry[] = [];
   private passes: Pass[] = [];
@@ -162,17 +165,26 @@ export class DiffViewer {
   /** Frame everything, or (``change``) the changed material and items. */
   /** The free area of the view: pixels at its left and right edges covered by floating panels.
    * The camera frames and centers the model in the rest. */
-  setInsets(left: number, right: number): void {
-    this.insets = [left, right];
+  setInsets(left: number, right: number, top = 0): void {
+    this.insets = [left, right, top];
     this.applyView();
+  }
+
+  /** Where the axis helper is drawn (its top left corner, in CSS pixels) and how big; hidden on a phone. */
+  setAxis(x: number, y: number, size: number, visible: boolean): void {
+    const dim = 128; // the helper's own viewport (three.js ViewHelper)
+    this.axis = { x, y, size, visible };
+    this.helper.scale.setScalar(size / dim);
+    this.helper.location.left = x - (dim - size) / 2;
+    this.helper.location.top = y - (dim - size) / 2;
   }
 
   /** The view offset that centers the scene in the free area. */
   private applyView(): void {
-    const [left, right] = this.insets;
+    const [left, right, top] = this.insets;
     const { clientWidth: width, clientHeight: height } = this.host;
-    if (!width || !height || (!left && !right)) this.camera.clearViewOffset();
-    else this.camera.setViewOffset(width, height, (right - left) / 2, 0, width, height);
+    if (!width || !height || (!left && !right && !top)) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
     this.camera.updateProjectionMatrix();
   }
 
@@ -180,7 +192,7 @@ export class DiffViewer {
   private freeAspect(): number {
     const { clientWidth: width, clientHeight: height } = this.host;
     const free = Math.max(1, width - this.insets[0] - this.insets[1]);
-    return free / Math.max(1, height);
+    return free / Math.max(1, height - this.insets[2]);
   }
 
   fit(change = false): void {
@@ -240,8 +252,8 @@ export class DiffViewer {
         // only before: removed; only after: added; identical in both: neutral, drawn once
         if (item.status === "unchanged") this.add(after(item), 1, COLORS.ghost, opacity, item.id);
         else {
-          this.add(before(item), 1, COLORS.before, opacity, item.id, false, true);
-          this.add(after(item), 2, COLORS.after, opacity, item.id, false, true);
+          this.add(before(item), 1, COLORS.before, opacity, item.id, false, COLORS.beforeEdge);
+          this.add(after(item), 2, COLORS.after, opacity, item.id, false, COLORS.afterEdge);
         }
       }
       this.passes = [1, 2];
@@ -278,7 +290,7 @@ export class DiffViewer {
     }
   }
 
-  private add(tris: Float32Array | null, pass: Pass, color: string, opacity: number, id: number, onTop = false, edges = false): void {
+  private add(tris: Float32Array | null, pass: Pass, color: string, opacity: number, id: number, onTop = false, edgeColor: string | null = null): void {
     if (!tris || tris.length === 0) return;
     const geometry = this.geometry(tris);
     const translucent = opacity < 1;
@@ -308,9 +320,9 @@ export class DiffViewer {
     mesh.layers.set(pass);
     mesh.userData.item = id;
     this.content.add(mesh);
-    if (edges) {
+    if (edgeColor) {
       // overlay: full-color edge lines keep each state identifiable where they overlap
-      const lines = new THREE.LineSegments(this.edges(geometry), new THREE.LineBasicMaterial({ color }));
+      const lines = new THREE.LineSegments(this.edges(geometry), new THREE.LineBasicMaterial({ color: edgeColor }));
       this.materials.push(lines.material);
       lines.layers.set(pass);
       lines.raycast = () => {};
@@ -394,14 +406,14 @@ export class DiffViewer {
     });
     renderer.setScissorTest(false);
     this.camera.layers.set(0);
-    this.helper.render(renderer);
+    if (this.axis.visible) this.helper.render(renderer);
   }
 
   private pointerUp(event: PointerEvent): void {
     const down = this.down;
     this.down = null;
     if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
-    if (this.helper.handleClick(event)) return;
+    if (this.axis.visible && this.helper.handleClick(event)) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,

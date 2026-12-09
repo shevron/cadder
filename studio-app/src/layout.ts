@@ -7,6 +7,15 @@ import { normalizeDock } from "./ui";
 
 const SETTINGS_KEY = "cadder-studio-settings";
 
+/** What the viewers need to know of the shell: the covered strips of the view (px from its edges,
+ * without the inset) and where the axis helper goes. */
+export interface Framing {
+  left: number;
+  right: number;
+  top: number;
+  axis: { x: number; y: number; size: number; visible: boolean };
+}
+
 export interface LayoutState {
   treeCollapsed: boolean;
   infoCollapsed: boolean;
@@ -52,13 +61,13 @@ function saveLayout(state: LayoutState): void {
 export class ShellLayout {
   state = storedLayout();
   overlayOpen = false; // below OVERLAY the column is an overlay, closed until asked
-  private insets: [number, number] = [-1, -1];
+  private insets: unknown[] = [];
   private readonly queries = [COLUMN, COMPACT, OVERLAY].map((q) => matchMedia(q));
 
   constructor(
     private readonly host: () => HTMLElement | null,
     private readonly changed: () => void,
-    private readonly frame: (left: number, right: number) => void,
+    private readonly frame: (framing: Framing) => void,
     private readonly shareToken = "--split-tree-max", // the most of the column the upper panel takes by itself
   ) {
     for (const query of this.queries) query.addEventListener("change", () => this.changed());
@@ -140,9 +149,21 @@ export class ShellLayout {
     const dock = host.querySelector<HTMLElement>(".dock");
     shell?.style.setProperty("--dock-h", `${dock ? dock.offsetHeight : 0}px`);
     this.fitDock(host, box.width - dockLeft - right);
-    if (left !== this.insets[0] || right !== this.insets[1]) {
-      this.insets = [left, right];
-      this.frame(this.overlay ? 0 : left - inset, this.overlay ? 0 : right - inset);
+    // the top band over the view (the Changes mode bar and its legend) counts as covered
+    const band = host.querySelector<HTMLElement>(".shell .over.mode-bar");
+    const top = band && !this.overlay ? Math.max(0, Math.round(band.getBoundingClientRect().bottom - box.top)) : 0;
+    const axisSize = tokenNumber("--axis-size");
+    const axisX = left;
+    const axisY = (top ? top : 0) + inset;
+    const key = [left, right, top, this.overlay].join();
+    if (key !== this.insets.join()) {
+      this.insets = [left, right, top, this.overlay] as never;
+      this.frame({
+        left: this.overlay ? 0 : left - inset,
+        right: this.overlay ? 0 : right - inset,
+        top,
+        axis: { x: axisX, y: axisY, size: axisSize, visible: !this.overlay },
+      });
     }
   }
 

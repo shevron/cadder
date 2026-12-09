@@ -56,7 +56,10 @@ export class CadderChanges extends LitElement {
   private layout = new ShellLayout(
     () => this,
     () => this.requestUpdate(),
-    (left, right) => this.viewer?.setInsets(left, right),
+    (f) => {
+      this.viewer?.setInsets(f.left, f.right, f.top);
+      this.viewer?.setAxis(f.axis.x, f.axis.y, f.axis.size, f.axis.visible);
+    },
     "--split-list-max", // the list of changes needs more of the column than the tree does
   );
 
@@ -457,17 +460,27 @@ export class CadderChanges extends LitElement {
 
   private renderLegend(): TemplateResult {
     const data = this.data!;
-    const swatch = (kind: string, text: string) => html`<span class="chip"><i class="sw-${kind}"></i>${text}</span>`;
+    let n = 0;
+    // a chip: one or two words, the swatch, the longer meaning in a tooltip
+    const chip = (kind: string, text: string, tip: string) => {
+      const id = `legend-${++n}`;
+      return html`<span id=${id} class="chip"><i class="sw-${kind}"></i>${text}</span><wa-tooltip for=${id} placement="bottom">${tip}</wa-tooltip>`;
+    };
+    const rev = (r: { label: string; commit: string }) =>
+      r.label === "WORKTREE" ? "working tree" : r.commit === r.label ? r.label : `${r.label} ${r.commit.slice(0, 7)}`;
     const part = this.selectedPart();
-    const volume = (x: number | null | undefined) => (x === null || x === undefined ? "" : ` ${fmt(x, 1)} mm³`);
+    const volume = (x: number | null | undefined) => (x === null || x === undefined ? "" : ` (${fmt(x, 1)} mm³)`);
     let items: TemplateResult[];
     if (this.mode === "overlay")
-      items = [swatch("removed", `before (${revisionName(data.a)})`), swatch("added", `after (${revisionName(data.b)})`)];
+      items = [
+        chip("removed", `before · ${rev(data.a)}`, `What exists only in ${revisionName(data.a)}, drawn see-through`),
+        chip("added", `after · ${rev(data.b)}`, `What exists only in ${revisionName(data.b)}, drawn see-through`),
+      ];
     else if (this.mode === "changes")
       items = [
-        swatch("added", `added${volume(part?.addedVolume)}`),
-        swatch("removed", `removed${volume(part?.removedVolume)}${part ? "" : " / old position"}`),
-        ...(part ? [] : [swatch("modified", "moved / modified"), swatch("unchanged", "unchanged")]),
+        chip("added", "added", `Material that is new${volume(part?.addedVolume)}`),
+        chip("removed", "removed", `Material that is gone${volume(part?.removedVolume)}${part ? "" : ", or the old position of a part that moved"}`),
+        ...(part ? [] : [chip("modified", "modified", "A part that moved or changed shape"), chip("unchanged", "unchanged", "Parts that did not change, drawn faint")]),
       ];
     else items = [html`<span class="chip">${this.mode === "swipe" ? "before | after" : this.mode}</span>`];
     return html`<div class="legend">${items}</div>`;

@@ -157,7 +157,8 @@ export class Viewer {
   private meshes = new Map<string, THREE.Mesh>(); // by node path
   private data: SceneData | null = null;
   private fitted = false;
-  private insets: [number, number] = [0, 0];
+  private insets: [number, number, number] = [0, 0, 0]; // covered at the left, right and top
+  private axis = { x: 0, y: 0, size: 64, visible: true };
   private untouched = false; // fitted and not moved since: a resize fits again
   private selection = "";
   private highlight: Set<string> = new Set();
@@ -305,18 +306,27 @@ export class Viewer {
 
   /** The free area of the view: pixels at its left and right edges covered by floating panels.
    * The camera frames and centers the model in the rest. */
-  setInsets(left: number, right: number): void {
-    this.insets = [left, right];
+  setInsets(left: number, right: number, top = 0): void {
+    this.insets = [left, right, top];
     this.applyView();
     if (this.untouched) this.fit();
   }
 
+  /** Where the axis helper is drawn (its top left corner, in CSS pixels) and how big; hidden on a phone. */
+  setAxis(x: number, y: number, size: number, visible: boolean): void {
+    const dim = 128; // the helper's own viewport (three.js ViewHelper)
+    this.axis = { x, y, size, visible };
+    this.helper.scale.setScalar(size / dim);
+    this.helper.location.left = x - (dim - size) / 2;
+    this.helper.location.top = y - (dim - size) / 2;
+  }
+
   /** The view offset that centers the scene in the free area. */
   private applyView(): void {
-    const [left, right] = this.insets;
+    const [left, right, top] = this.insets;
     const { clientWidth: width, clientHeight: height } = this.host;
-    if (!width || !height || (!left && !right)) this.camera.clearViewOffset();
-    else this.camera.setViewOffset(width, height, (right - left) / 2, 0, width, height);
+    if (!width || !height || (!left && !right && !top)) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
     this.camera.updateProjectionMatrix();
   }
 
@@ -324,7 +334,7 @@ export class Viewer {
   private freeAspect(): number {
     const { clientWidth: width, clientHeight: height } = this.host;
     const free = Math.max(1, width - this.insets[0] - this.insets[1]);
-    return free / Math.max(1, height);
+    return free / Math.max(1, height - this.insets[2]);
   }
 
   /** Point the camera at the selection (or everything). */
@@ -489,7 +499,7 @@ export class Viewer {
     this.down = null;
     if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4 || event.button !== 0) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (this.helper.handleClick(event)) return;
+    if (this.axis.visible && this.helper.handleClick(event)) return;
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
@@ -523,7 +533,7 @@ export class Viewer {
     this.controls.update();
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    this.helper.render(this.renderer);
+    if (this.axis.visible) this.helper.render(this.renderer);
     this.labels.render(this.scene, this.camera);
   }
 }
