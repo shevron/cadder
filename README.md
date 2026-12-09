@@ -113,6 +113,7 @@ complete small example.
 | `csg NAME [--out FILE]` | A part or assembly as OpenSCAD CSG, for showing it in the PythonSCAD app (a project's preview script) |
 | `part [--list] [NAME] [--json] [--stl PATH]` | A part's (or bonded check's) material, profile and FEM specification |
 | `fem NAMES... [--viz]` | FEM check of parts, bonded checks and assembly checks; results in `fem/results/`, verdicts in `fem/verdicts.toml` |
+| `fem-summary` | One line per check from its recorded result: verdict, fresh or stale, governing criterion, change since the previous run (`--stale`, `--all`, `--json`) |
 | `fem-status` | FEM state of every part and bonded check; stale verdicts flagged |
 | `plates ASSEMBLY [--bed 220x220] [--height 200] [--gap 5] [--out DIR]` | Lay out an assembly's printed parts on print beds, a plate per material and print profile: `plates/<assembly>/plate_N.stl` and `parts.txt` (defaults: `Project.print_bed_mm`, `print_height_mm`); exit code 1 if a part doesn't fit the printer |
 | `ipn [--sync]` | The project's IPN ledger (needs `ipn_ledger`): printed with the problems it has, or with `--sync` updated: new parts numbered, parts no longer registered retired |

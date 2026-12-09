@@ -13,6 +13,8 @@ from cadder.assembly.bonded import BondedCheck, covering_checks
 from cadder.fem import verdicts as verdict_file
 from cadder.fem.runner import FemResult, criterion_key, export_part_stl
 from cadder.fem.stl import clean_stl
+from cadder.fem.summary import markdown as summary_markdown
+from cadder.fem.summary import stored
 from cadder.part import MaterialPart, Part
 
 
@@ -31,14 +33,12 @@ def file_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
-def _governing_line(result: FemResult) -> list[str]:
-    """The criterion with the highest utilization, and the picture to look at first."""
-    if not result.criteria:
-        return []
-    top = max(result.criteria, key=lambda c: c.utilization)
-    sheet = f"viz/{top.case}_sheet.png"
-    picture = f"; overview picture: [{sheet}]({sheet})" if sheet in result.pictures else ""
-    return [f"Governing: {top.name} ({top.case}) at {top.utilization:.0%}, {top.status.value}{picture}", ""]
+def _summary_lines(result: FemResult) -> list[str]:
+    """The summary the report starts with (the ``summary`` of ``result.json``), and the picture to
+    look at first."""
+    sheet = result.to_dict()["summary"]["sheet"]  # type: ignore[index]
+    picture = [f"- overview picture: [{sheet}]({sheet})"] if sheet else []
+    return [*summary_markdown(result.to_dict()["summary"]), *picture, ""]  # type: ignore[arg-type]
 
 
 def _comparison(result: FemResult) -> list[str]:
@@ -72,7 +72,7 @@ def markdown(result: FemResult) -> str:
         "",
         f"**Verdict: {result.status.value}** ({result.seconds:g} s, {result.finished or 'not run'})",
         "",
-        *_governing_line(result),
+        *_summary_lines(result),
         "| Criterion | Load case | Value | Limit | Used | Status |",
         "|---|---|---|---|---|---|",
     ]
@@ -252,3 +252,63 @@ def mark_geometry(state: dict[str, object], current: str) -> dict[str, object]:
             entry["stale"].append("geometry")
     state["geometry_checked"] = True
     return state
+
+
+def summaries(
+    names: list[str],
+    parts: Mapping[str, MaterialPart],
+    bonded: Mapping[str, BondedCheck],
+    folder: Path,
+    project: str,
+    check_geometry: bool = True,
+    official: bool = True,
+    stale_only: bool = False,
+) -> list[dict[str, object]]:
+    """The summary (:mod:`cadder.fem.summary`) of the result in ``folder`` of each named part or
+    bonded check, with its ``name``, the inputs that changed since (``stale``: ``"spec"``,
+    ``"geometry"``) and whether it is ``official``; a name with no result has ``no_result`` (and is
+    stale). A mirror image gives its original's. ``stale_only`` keeps those with a ``stale`` list
+    or no result. Checking the geometry exports each part from ``project`` (its spec)."""
+    geometry = functools.cache(partial(current_geometry_hash, project=project))
+    rows: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for name in names:
+        base = (parts[name].mirror_of if name in parts else None) or name
+        if base in seen:
+            continue
+        seen.add(base)
+        target: MaterialPart | BondedCheck = bonded[base] if base in bonded else parts[base]
+        path = folder / base / "result.json"
+        if not path.is_file():
+            rows.append({"name": base, "no_result": True, "verdict": "", "stale": ["no result"], "official": official})
+            continue
+        stale = _result_stale(
+            folder / base,
+            target,
+            (
+                partial(_bonded_geometry, target, geometry)
+                if isinstance(target, BondedCheck)
+                else partial(geometry, base)
+            )
+            if check_geometry
+            else None,
+        )
+        rows.append({"name": base, **stored(json.loads(path.read_text())), "stale": stale, "official": official})
+    return [r for r in rows if r["stale"]] if stale_only else rows
+
+
+def _result_stale(folder: Path, target: MaterialPart | BondedCheck, geometry: Callable[[], str] | None) -> list[str]:
+    """What changed since the result in ``folder`` was made: its ``"spec"`` and, if ``geometry``
+    (the current geometry hash) is given, the ``"geometry"``."""
+    spec_file = folder / "part.json"
+    stale = []
+    if not spec_file.is_file() or _data_hash(json.loads(spec_file.read_text())) != spec_hash(target):
+        stale.append("spec")
+    if geometry is not None:
+        try:
+            made = geometry_hash(folder, target)
+        except OSError:
+            made = ""
+        if made != geometry():
+            stale.append("geometry")
+    return stale

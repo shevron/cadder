@@ -243,6 +243,16 @@ after editing them, Reload.
 
 ## Reading a result
 
+- **Summary first.** `cadder fem NAME` ends each part with a short summary instead of the solver
+  log (the log is in `NAME/run.log`; `--verbose` prints it too), and `cadder fem-summary
+  [NAMES|--stale|--all] [--json]` prints one line per check from its recorded result without
+  running anything: verdict, fresh or `STALE(spec+geometry)`, the governing criterion with its
+  utilization, how many criteria pass, the largest change since the previous (or official) run,
+  the peak-stress change between the two meshes and the convergence delta when they are not
+  small, failed sanity checks, the mesher when it is not gmsh, and `not official` for a
+  diagnostic (`--out`) result. The same data is the `summary` key of `result.json`, and the
+  report starts with it; open the rest of `report.md` only for a criterion the summary names.
+
 - **Criteria.** Strength: **utilization** = failure index × safety factor, 1.0 at the allowable.
   The failure index is the larger of a `transverse` mode (principal stresses across the
   material axis: tension over the transverse strength, compression over the transverse compression

@@ -1,13 +1,13 @@
 # RFC: fewer tokens per FEM design iteration
 
-Status: **accepted, partially implemented** (2026-12-09).
+Status: **accepted, partially implemented** (2026-12-09; §3 implemented 2026-12-09).
 
 | § | Change | Status |
 |---|---|---|
 | 5 | Keep solver work out of design sessions | implemented (instructions, PR #21) |
 | 6 | Don't poll long jobs | implemented (instructions, PR #21) |
 | 7 | Design for the FEM check, don't iterate on it | implemented (instructions, PR #21) |
-| 3 | `cadder fem-summary` and a short run output | accepted, [#23](https://github.com/shevron/cadder/issues/23) |
+| 3 | `cadder fem-summary` and a short run output | implemented ([#23](https://github.com/shevron/cadder/issues/23)) |
 | 2 | `cadder fem --quick` | accepted, [#24](https://github.com/shevron/cadder/issues/24) |
 | 1 | Memory pool, `cadder fem --stale`, multi-part analyst | accepted, [#25](https://github.com/shevron/cadder/issues/25) |
 | 4 | Converge in the same run (automatic third mesh) | deferred, no work planned |
@@ -156,6 +156,15 @@ sheets, to find the verdict, the governing criterion and what changed; shell exp
 **Tests.** Summary of a canned `result.json` (golden text); passing parts collapse to one line;
 `--json` round-trips.
 
+**Implemented** ([#23](https://github.com/shevron/cadder/issues/23)) as designed, with these
+details: the summary is the `summary` key of `result.json` (computed from the result's data, so
+results written earlier get one on the fly) and the report starts with it; quiet items are left
+out of the line (a peak-stress change under 10 %, a convergence delta under 2 %, gmsh, the sheet
+path of a passing part; `--json` has everything); `fem-summary` without names covers every
+checkable part and bonded check, and `--stale` includes checks with no result. Assembly checks are
+not covered yet (`fem-status` shows them). The analyst's step 3, `docs/fem.md` and the
+`cadder-project` skill are updated; the skill's text on `--quick` stays planned until §2.
+
 ---
 
 ## 4. Converge in the same run (deferred)
@@ -183,8 +192,8 @@ These need no code and are in the repository since PR #21:
 | 6 | Run jobs over a minute in the background and end the turn or do independent work; never loop with `sleep` or write "still running" turns; dispatch several parts together and wait once | skill ("Long jobs: don't poll"), `CONTRIBUTING.md` §3, template |
 | 7 | Hand-check the load path first; change what the governing criterion names; compare 3-5 variants of a dimension in one coarse sweep, then one official check; group related edits; after two official rounds with the same governing criterion and no improvement, report the options to the owner; edit with the edit tool; one part per session with a short handoff | skill ("Designing a part that must pass FEM, without trial and error"), `CONTRIBUTING.md` §3, template |
 
-The skill and template text names `--quick` and `fem-summary` as planned until §2 and §3 land (it
-currently describes the existing `--size`, `--refine never`, `--no-record`); update it then, and
+The skill and template text names `--quick` as planned until §2 lands (`fem-summary` is in since
+§3; the text currently describes the existing `--size`, `--refine never`, `--no-record`); update it then, and
 make §6's "several parts" rule use `cadder fem --stale` once §1 lands. Existing projects keep their
 old `CLAUDE.md` until it is edited by hand; the plugin text reaches them with
 `claude plugin marketplace update cadder` and a new session.
@@ -205,7 +214,7 @@ of a session (waiting was 2.4 % of turns overall, 7.7 % in the cadder sessions).
 ## Rollout and measuring
 
 1. §5-§7: done.
-2. §3 ([#23](https://github.com/shevron/cadder/issues/23)) and §2
+2. §3 ([#23](https://github.com/shevron/cadder/issues/23), done) and §2
    ([#24](https://github.com/shevron/cadder/issues/24)): small and independent; they make §6-§7
    practical.
 3. §1 ([#25](https://github.com/shevron/cadder/issues/25)): the pool first (useful alone: it also
