@@ -80,8 +80,10 @@ better-chosen rounds matter more than faster ones.
 3. **Sweep, don't walk.** To choose a dimension (wall, rib, fillet, gusset), define 3-5 variants
    as parameters and run them in one script, writing one table: variant, utilization per
    criterion, mass. Use coarse diagnostic runs for the variants (`--size`, `--refine never`,
-   `--no-record`, outputs in the scratchpad; the planned `--quick` mode once it exists), pick
-   from the table, then make one official check. Keep the sweep script out of the project.
+   `--no-record`, outputs in the scratchpad; or simply `cadder fem NAME --quick`, a coarse
+   single mesh that records nothing and is not a verdict), pick from the table, then make one
+   official check. An official run is refused after a `--quick` run of the same part and inputs
+   failed a sanity check or the solver; fix that, don't use `--bypass-quick-run`. Keep the sweep script out of the project.
 4. **Group related edits** (a rib, a bigger fillet, a wider foot) into one candidate and drop what
    the table shows is not needed, instead of one edit per round.
 5. **Stop rules.** After two official rounds with the same governing criterion and no

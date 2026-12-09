@@ -28,6 +28,12 @@ def _data_hash(data: object) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def stored_spec_hash(folder: Path) -> str | None:
+    """Hash of the spec a result in ``folder`` was computed from (its ``part.json``), or ``None``."""
+    path = folder / "part.json"
+    return _data_hash(json.loads(path.read_text())) if path.is_file() else None
+
+
 def file_hash(path: Path) -> str:
     """Short hash of a file's contents."""
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
@@ -293,7 +299,16 @@ def summaries(
             if check_geometry
             else None,
         )
-        rows.append({"name": base, **stored(json.loads(path.read_text())), "stale": stale, "official": official})
+        data = json.loads(path.read_text())
+        rows.append(
+            {
+                "name": base,
+                **stored(data),
+                "stale": stale,
+                "official": official and data.get("official", True),
+                "quick": not data.get("official", True),
+            }
+        )
     return [r for r in rows if r["stale"]] if stale_only else rows
 
 

@@ -85,6 +85,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
    `uv run cadder fem NAME --no-record --out fem/results/_diag --refine always --size <about 2/3 of the near size>`
    (foreground, timeout 600000). Its report compares with the official result. Don't run
    diagnostics to confirm a result that is already clear.
+   A result in `fem/results/_quick` (from `cadder fem NAME --quick`) is a coarse look with
+   `"official": false`, never a verdict: judge only the official result, and say if the official
+   one is missing or stale.
 6. **Tool errors** (gmsh or CalculiX failure, a region that selects nothing, a mesh that cannot
    be made): report the error text and which step failed. Do at most the one diagnostic rerun
    above. Do not debug the mesher or the solver, write scripts, or edit anything.

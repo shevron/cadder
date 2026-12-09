@@ -141,7 +141,9 @@ def line(info: Data) -> str:
         parts.append(f"FAILED checks: {', '.join(failed)}")  # type: ignore[arg-type]
     if info.get("mesher") not in ("", DEFAULT_MESHER):
         parts.append(f"mesher {info['mesher']}")
-    if not info.get("official", True):
+    if info.get("quick"):
+        parts.append("QUICK RUN, NOT A VERDICT")
+    elif not info.get("official", True):
         parts.append("diagnostic, not official")
     if verdict != "PASS" and info.get("sheet"):
         parts.append(f"picture {info['sheet']}")
