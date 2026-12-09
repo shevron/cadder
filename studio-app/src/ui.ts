@@ -318,6 +318,7 @@ function dockFocus(event: FocusEvent): void {
 
 /** Arrow keys, Home and End move between the dock's buttons. */
 function dockKeys(event: KeyboardEvent): void {
+  if ((event.target as HTMLElement).closest(".dock-menu")) return; // the More menu has its own keys
   const keys: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
   const buttons = dockItems(event.currentTarget as HTMLElement);
   const at = buttons.indexOf(document.activeElement as HTMLElement);
@@ -383,10 +384,10 @@ export interface MenuItem {
 const focusables = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>(".menu-item, select, wa-slider")];
 
 /** The More button of the phone-width dock and its menu: the tools that no longer fit. */
-export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boolean) => void): TemplateResult {
+export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boolean) => void, id = "d-more"): TemplateResult {
   const close = (root: HTMLElement) => {
     setOpen(false);
-    root.querySelector<HTMLElement>("#d-more")?.focus();
+    root.querySelector<HTMLElement>(`#${id}`)?.focus();
   };
   return html`<span class="dock-more"
     @focusout=${(e: FocusEvent) => {
@@ -404,7 +405,7 @@ export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boole
       e.preventDefault();
       list[(move[e.key] + list.length) % list.length]?.focus();
     }}>
-    <button id="d-more" type="button" class="dock-button" aria-label="More tools" aria-haspopup="menu" aria-expanded=${String(open)}
+    <button id=${id} type="button" class="dock-button" aria-label="More tools" aria-haspopup="menu" aria-expanded=${String(open)}
       @click=${() => setOpen(!open)}
       @keydown=${(e: KeyboardEvent) => {
         if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -413,7 +414,7 @@ export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boole
           requestAnimationFrame(() => requestAnimationFrame(() => (e.target as HTMLElement).closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu .menu-item, .dock-menu select, .dock-menu wa-slider")?.focus()));
         }
       }}>${icon("more", "md")}</button>
-    <wa-tooltip for="d-more" placement="top">More tools</wa-tooltip>
+    <wa-tooltip for=${id} placement="top">More tools</wa-tooltip>
     ${open
       ? html`<div class="dock-menu" role="menu" aria-label="More tools">
           ${items.map((item) =>

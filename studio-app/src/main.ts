@@ -38,7 +38,6 @@ class CadderStudio extends LitElement {
   private tab: "browse" | "changes" = "browse";
   private settingsOpen = false;
   private moreOpen = false; // the dock's More menu (phone width)
-  private settingsClosed = 0; // when the popover last closed: a click on the cog that closed it must not reopen it
   private fieldErrors: Record<string, string> = {};
   private partInfo: PartInfo | null = null;
   private progress: [number, number] = [0, 0];
@@ -112,12 +111,6 @@ class CadderStudio extends LitElement {
   private popoverDistance(): number {
     const px = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
     return (px("--topbar-h") - px("--control-h-sm")) / 2 + px("--popover-gap");
-  }
-
-  private toggleSettings(): void {
-    if (!this.settingsOpen && Date.now() - this.settingsClosed < 200) return; // that click closed it
-    this.settingsOpen = !this.settingsOpen;
-    this.requestUpdate();
   }
 
   setTheme(theme: Theme): void {
@@ -238,7 +231,7 @@ class CadderStudio extends LitElement {
         <span class="state">
           ${store.loading ? html`<wa-spinner></wa-spinner> building…` : nothing}
           ${this.renderSync()}
-          ${iconButton("settings", "Settings", () => this.toggleSettings(), { expanded: this.settingsOpen, id: "settings-cog", class: "settings-cog" })}
+          ${iconButton("settings", "Settings", () => {} /* wa-popover opens and closes itself on its anchor (`for`) */, { expanded: this.settingsOpen, id: "settings-cog", class: "settings-cog" })}
         </span>
       </header>
       <main>
@@ -460,11 +453,15 @@ class CadderStudio extends LitElement {
         placement="bottom-end"
         distance=${this.popoverDistance()}
         ?open=${this.settingsOpen}
+        @wa-show=${(e: Event) => {
+          if (e.target !== e.currentTarget) return;
+          this.settingsOpen = true;
+          this.requestUpdate();
+        }}
         @wa-after-show=${() => this.querySelector<HTMLElement>("#settings-popover [aria-checked='true'], #settings-popover input")?.focus()}
         @wa-hide=${(e: Event) => {
           if (e.target !== e.currentTarget) return;
           this.settingsOpen = false;
-          this.settingsClosed = Date.now();
           this.requestUpdate();
         }}
         @wa-after-hide=${(e: Event) => {

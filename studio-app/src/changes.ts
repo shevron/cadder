@@ -358,12 +358,12 @@ export class CadderChanges extends LitElement {
   private renderDock(): TemplateResult {
     const assembly = this.selected?.kind === "assembly";
     const section = this.section;
-    const fit: DockButton = { id: "d-fit", icon: "fit", text: "Fit", tip: "Fit everything in view", onClick: () => this.viewer?.fit() };
-    const zoom: DockButton = { id: "d-zoom", icon: "zoom-to-change", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) };
+    const fit: DockButton = { id: "c-fit", icon: "fit", text: "Fit", tip: "Fit everything in view", onClick: () => this.viewer?.fit() };
+    const zoom: DockButton = { id: "c-zoom", icon: "zoom-to-change", text: "Zoom to change", tip: "Frame the added and removed material", onClick: () => this.viewer?.fit(true) };
     const hardware: DockButton | null =
       assembly && this.mode === "changes"
         ? {
-            id: "d-hardware",
+            id: "c-hardware",
             icon: "hardware",
             text: "Hardware",
             tip: "Draw the unchanged hardware too",
@@ -376,7 +376,7 @@ export class CadderChanges extends LitElement {
           }
         : null;
     const sections: DockButton[] = (["x", "y", "z"] as const).map((axis) => ({
-      id: `d-section-${axis}`,
+      id: `c-section-${axis}`,
       icon: "section-plane",
       text: "Section",
       axis: axis.toUpperCase(),
@@ -430,7 +430,7 @@ export class CadderChanges extends LitElement {
         [dockGroup([fit, zoom].map(dockButton)), dockMore(items, this.moreOpen, (open) => {
           this.moreOpen = open;
           this.requestUpdate();
-        })],
+        }, "c-more")],
         "Diff view tools",
         pill,
       );
