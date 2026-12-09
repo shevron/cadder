@@ -13,3 +13,12 @@ plugin (enabled in `.claude/settings.json`). Generic code goes to cadder, never 
 Before handing over a CAD change, follow cadder's `CONTRIBUTING.md` §2, including the FEM check
 by `cadder:fem-analyst` for structural parts. Never change loads, limits or safety factors to
 make a part pass without the user's agreement.
+
+Keep sessions cheap (the `cadder-project` skill has the detail):
+
+- Design for the FEM check: hand-check the load path, compare variants of a dimension in one
+  sweep, make one official check; after two rounds with the same governing criterion and no
+  improvement, report the options to the user. One part per session.
+- If cadder's model is too crude for a part, don't build the fix here: write the problem down and
+  fix it in a separate session in the cadder repository.
+- Run long jobs in the background and wait for the notification; never poll or loop with `sleep`.
