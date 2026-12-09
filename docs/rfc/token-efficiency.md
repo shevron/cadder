@@ -197,7 +197,13 @@ exploration of results and sources is about 38 % of turn cost.
 
 ---
 
-## 4. Converge in the same run
+## 4. Converge in the same run (deferred)
+
+**Status: deferred, not planned.** Decided 2026-12-09: implement §1-§3 and §5-§7 first and measure.
+The principle behind it: where convergence or meshing is not good enough, expose it (an
+INCONCLUSIVE verdict, a flagged peak) and improve the modeling or the mesher, rather than add a
+mechanism that works around it (a third mesh, a "singularity" status). Revisit only if the other
+changes leave the token cost of these rounds high. The proposal is kept below for reference.
 
 **Evidence.** Several official rounds ended INCONCLUSIVE only because two meshes differed by
 about 6 % (limit 5 %), or a peak stress changed more than 25 % between meshes, which then needed
@@ -351,7 +357,7 @@ results does not bump it).
    the instructions in §6-§7 practical.
 3. §1a (memory pool; useful alone, since it also fixes parallel analysts and the studio's runs),
    then §1 (`--stale`, multi-name analyst) on top of it and §3.
-4. §4 (auto third mesh) last: most work, changes results semantics (decision needed, C-number).
+4. §4 (auto third mesh) is deferred (see its status): no work planned.
 
 Measure again after two weeks with the same method (tokens per session, analyst dispatches per
 part, turns between a FEM verdict and the next design edit).
