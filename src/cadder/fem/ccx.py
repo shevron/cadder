@@ -68,7 +68,7 @@ class SolverTimeoutError(RuntimeError):
 
 class SolverMemoryError(RuntimeError):
     """A CalculiX run would need more memory than the solves may take (see
-    :func:`cadder.fem.solve.memory_budget_gb`): run, it would swap for hours or exhaust the machine."""
+    :func:`cadder.fem.pool.memory_budget_gb`): run, it would swap for hours or exhaust the machine."""
 
     def __init__(self, unknowns: int, need_gb: float, budget_gb: float) -> None:
         """A run of ``unknowns`` unknowns, estimated to need ``need_gb`` GB, over ``budget_gb``."""
@@ -78,8 +78,9 @@ class SolverMemoryError(RuntimeError):
     def __str__(self) -> str:
         """How much it would need, of how much."""
         return (
-            f"a CalculiX run on {self.unknowns / 1e6:.1f} M unknowns would need ~{self.need_gb:.0f} GB, over the "
-            f"{self.budget_gb:.0f} GB the solves may take (set CADDER_FEM_MEMORY_GB to allow more)"
+            f"a CalculiX run{f' on {self.unknowns / 1e6:.1f} M unknowns' if self.unknowns else ''} would need "
+            f"~{self.need_gb:.0f} GB, over the {self.budget_gb:.0f} GB the solves may take "
+            "(set CADDER_FEM_MEMORY_GB to allow more)"
         )
 
 

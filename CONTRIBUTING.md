@@ -55,14 +55,17 @@ Structural printed parts are checked by FEM against their planned loads and allo
   `assumed` and give its `source`. New assumed values and changed limits are decisions: propose
   them to the project's owner (§1).
 - **The author doesn't judge their own design (C6):** ask the **`cadder:fem-analyst`** sub-agent
-  (from cadder's Claude Code plugin, see the README) with the part name and what changed. It runs
-  `cadder fem NAME --viz`, looks at the pictures and returns a verdict, an interpretation and
-  suggested changes. It never edits CAD or specs, and the answer is never adjusted to make a part
+  (from cadder's Claude Code plugin, see the README) with the part names and what changed. It runs
+  `cadder fem NAME --viz` (or `cadder fem --stale` for several), looks at the pictures of the parts
+  that need it and returns a verdict, an interpretation and suggested changes. It never edits CAD or specs, and the answer is never adjusted to make a part
   pass: loads, limits and safety factors change only with the owner's agreement. Start a fresh
   sub-agent for each design iteration; the report already compares with the previous run.
-- **Several parts:** check them in parallel, one process per part (one sub-agent per part, or
-  several `cadder fem NAME` at once), not one `cadder fem A B C` that runs them in turn: the runs
-  stay independent and each records its verdict safely (`docs/fem.md`, Running a check).
+- **Several parts: one analyst per change, not one per part.** Give `cadder:fem-analyst` all the parts
+  the change touched (about 6 at most) in one prompt: it returns one report with a short section per
+  part, instead of N prompts, reports and read-backs. It runs `cadder fem --stale` (or `--changed-since
+  REV`), which checks every part that needs it in parallel, one process each, gated by the
+  machine-wide memory pool; not one `cadder fem A B C` that runs them in turn. The runs stay independent and each records its verdict safely (`docs/fem.md`,
+  Several parts).
 - **Design for the check, don't iterate on it.** Hand-check the load path first; change what the
   governing criterion names; compare 3-5 variants of a dimension in one coarse sweep and make
   one official check; after two official rounds with the same governing criterion and no

@@ -201,22 +201,42 @@ the verdict is recorded.
 
 **Memory.** CalculiX's direct solver (SPOOLES) factors the whole stiffness matrix, and its memory
 grows faster than the mesh: about 5 GB at 1.1 M unknowns (3 per node) and 30 GB at 3.7 M
-(`cadder.fem.solve.SOLVE_MEMORY`, `GB · (unknowns / 1.07 M) ^ 1.43`). Before solving a mesh,
-cadder estimates one run's memory and solves only as many load cases at once as fit in the
-budget, **60 % of the machine's memory** (`CADDER_FEM_MEMORY_GB` sets it in GB), one at a time if
-need be (the log says so). A mesh whose one run won't fit is not solved: on the fine mesh the
-check keeps the coarse mesh's results as above (INCONCLUSIVE, *fine mesh solved* says how much it
-would need); on the first mesh the check can't be run. A run that doesn't fit swaps rather than
-failing, and swapping uses so little CPU that no time limit would stop it for hours.
+(`cadder.fem.solve.SOLVE_MEMORY`, `GB · (unknowns / 1.07 M) ^ 1.43`). The memory of the solves is
+one **machine-wide pool** (C14): the budget, **60 % of the machine's memory** (`CADDER_FEM_MEMORY_GB`
+sets it in GB), is the total that all CalculiX runs of *all* cadder processes may take together.
+Before solving a mesh, a check leases what it needs (one run's estimate per load case that must be
+solved, as many as are free, at least one run) and solves only as many load cases at once as the lease
+allows, one at a time if need be (the log says so); it releases the lease after that mesh, and asks
+again for the next one. If the memory is not free it waits its turn (first come, first served; a
+smaller job that fits goes first when the one ahead can't start, unless that one has been passed for
+ten minutes); the log says who holds the memory and how many are ahead, and the wait counts toward
+neither the CPU limit nor the hung-run detection. A mesh whose one run won't fit even the whole
+budget is not solved: on the fine mesh the check keeps the coarse mesh's results as above
+(INCONCLUSIVE, *fine mesh solved* says how much it would need); on the first mesh the check can't be
+run. A run that doesn't fit swaps rather than failing, and swapping uses so little CPU that no time
+limit would stop it for hours.
 
-**Several parts: one process per part, in parallel.** `cadder fem A B C` checks the parts one
-after another. With several cores free, run one `cadder fem NAME` per part at the same time
-instead, for example `printf '%s\n' A B C | xargs -P 4 -I{} cadder fem {} --viz`. That is the
-recommended way: each run stays independent (one failure doesn't stop the others; a long one can
-be rerun alone), and recording is safe, because each run locks `fem/verdicts.toml` while it
-updates its own entry. Leave a core or two per run, since CalculiX solves the load cases of one
-part in parallel too. The memory budget is each process's own: with large meshes, give each of
-N runs `CADDER_FEM_MEMORY_GB` of about 60 % of the memory divided by N, or run them one by one.
+The pool is a directory (`~/.cache/cadder/pool/`, or `CADDER_POOL_DIR`) of one lease file per holder
+and one ticket per waiter under a lock; there is no daemon. A lease or ticket of a process that died,
+or with no heartbeat for a minute, is reclaimed by the next one; Ctrl-C, SIGTERM and SIGHUP release it.
+The pool trusts the estimate and doesn't watch the machine's real free memory, so other programs
+using a lot of memory are not accounted for: lower the budget for them. When a lease is released the
+log shows the largest CalculiX run's peak memory next to the estimate (to refit `SOLVE_MEMORY`).
+
+**Several parts: `cadder fem --stale`.** `cadder fem A B C` checks the parts one after another.
+`cadder fem --stale` instead checks every part and bonded check whose verdict is stale or missing (the
+ones `cadder fem-summary --stale` lists): one `cadder fem NAME` process each, **all started at once**,
+and the memory pool (above) holds back the ones that don't fit, so large and small parts mix without
+dividing the budget by hand. `--changed-since REV` does the same for the parts whose geometry changed
+since git revision REV (and the bonded checks with such a member); with both, the union. Other options
+(`--viz`, `--refine`, `--size`, ...) go to every run. Each run stays independent (one failure doesn't
+stop the others; a long one can be rerun alone) and records its verdict safely, because it locks
+`fem/verdicts.toml` while it updates its own entry. The command prints one summary line per check at
+the end (the solver output of each is in a temporary folder it names, and in each `run.log`), exits 1
+unless all pass or are marginal, and takes no names, `--out` or `--no-record`; assembly checks whose
+members were all checked are judged afterwards. Leave a core or two per run: CalculiX solves the load
+cases of one part in parallel too. To run named parts in parallel, start one `cadder fem NAME` each
+(for example with `xargs -P`); the pool keeps them within the budget too.
 
 **Official and diagnostic runs.** A plain run is the official check: it writes
 `fem/results/NAME/` (git-ignored: `report.md`, `result.json`, `part.json`, `final.msh`,

@@ -14,14 +14,13 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from cadder.fem import applied
+from cadder.fem import applied, pool
 from cadder.fem.ccx import (
     DEFAULT_SOLVER,
     Body,
     BondTie,
     Results,
     RigidTie,
-    SolverMemoryError,
     SolverTimeoutError,
     Supports,
     run_ccx,
@@ -45,11 +44,6 @@ WAIT_SLICE_S = 0.5
 #: EXPONENT``, fitted to C3D10 meshes of a bonded check (macOS arm64, 2026-12): ~5 GB at 1.07 M
 #: unknowns, ~30 GB at 3.7 M (its factor fills in faster than the mesh grows)
 SOLVE_MEMORY = (5.0, 1.07e6, 1.43)
-#: Share of the machine's memory the solves running together may take, unless
-#: ``CADDER_FEM_MEMORY_GB`` says how many GB
-MEMORY_SHARE = 0.6
-MEMORY_ENV = "CADDER_FEM_MEMORY_GB"
-
 Forces = dict[int, Vec3]
 
 
@@ -64,25 +58,6 @@ def solve_memory_gb(unknowns: int) -> float:
     """Memory (GB) one CalculiX run on ``unknowns`` unknowns is estimated to take (:data:`SOLVE_MEMORY`)."""
     gb, at, exponent = SOLVE_MEMORY
     return float(gb * (unknowns / at) ** exponent)
-
-
-def memory_budget_gb() -> float:
-    """Memory (GB) the solves running together may take: ``CADDER_FEM_MEMORY_GB``, else
-    :data:`MEMORY_SHARE` of the machine's."""
-    override = os.environ.get(MEMORY_ENV)
-    if override:
-        return float(override)
-    return MEMORY_SHARE * os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
-
-
-def parallel_solves(unknowns: int, cases: int) -> int:
-    """How many of ``cases`` load cases may solve at once on a mesh of ``unknowns`` unknowns within
-    :func:`memory_budget_gb`: at least one, unless even one doesn't fit
-    (:class:`~cadder.fem.ccx.SolverMemoryError`)."""
-    need, budget = solve_memory_gb(unknowns), memory_budget_gb()
-    if need > budget:
-        raise SolverMemoryError(unknowns, need, budget)
-    return max(1, min(cases, int(budget // need)))
 
 
 @dataclass
@@ -356,22 +331,14 @@ def solve_cases(
         forces[case.name], accelerations[case.name] = f, acceleration
         body[case.name] = {} if acceleration is None else applied.body_forces(mesh, bodies, acceleration)
 
-    # each run factors its own matrix: as many at once as the memory allows (checked before any run)
+    # each run factors its own matrix: the pool lends the memory for as many at once as it can spare
     unknowns = 3 * len(mesh.nodes)
-    at_once = parallel_solves(unknowns, len(spec.load_cases))
     push_only = any(s.pushes is not None for s in supports)
     # a gap closes under a larger load: the contact of a support with play doesn't scale with it
     scalable = not any(s.clearance for s in supports)
     regions = supports
     seed = seed if push_only else None
     preload = applied.preload_forces(mesh, spec.supports)
-    settle_solves, settle_cpu, start, clamped, notes = 0, 0.0, None, None, []
-    if preload:
-        seeded = None if seed is None or seed.settled is None else _seed(seed, seed.settled, mesh, supports, log)
-        supports, start, clamped, settle_solves, settle_cpu = _settle(
-            supports, preload, mesh, bodies, ties, solver, work / tag, log, bonds, seeded, limit_s
-        )
-        notes += _contact_notes("preload alone", supports, start)
     base_of: dict[str, tuple[str, float]] = {}
     bases: list[str] = []
     for case in spec.load_cases:
@@ -388,74 +355,83 @@ def solve_cases(
         else:
             bases.append(case.name)
 
-    at_once = min(at_once, len(bases))
-    if at_once < len(bases):
-        log(
-            f"    {len(bases)} load cases, {at_once} at a time: one run takes ~{solve_memory_gb(unknowns):.0f} GB "
-            f"of the {memory_budget_gb():.0f} GB the solves may take"
-        )
-    threads = max(1, min(MAX_THREADS, os.cpu_count() or 1) // at_once)
+    need = solve_memory_gb(unknowns)
+    with pool.acquire(need, need * len(bases), f"{tag}", log, unknowns) as lease:
+        settle_solves, settle_cpu, start, clamped, notes = 0, 0.0, None, None, []
+        if preload:
+            seeded = None if seed is None or seed.settled is None else _seed(seed, seed.settled, mesh, supports, log)
+            supports, start, clamped, settle_solves, settle_cpu = _settle(
+                supports, preload, mesh, bodies, ties, solver, work / tag, log, bonds, seeded, limit_s
+            )
+            notes += _contact_notes("preload alone", supports, start)
+        at_once = min(lease.runs, len(bases))
+        if at_once < len(bases):
+            log(
+                f"    {len(bases)} load cases, {at_once} at a time: one run takes ~{need:.0f} GB "
+                f"of the {pool.memory_budget_gb():.0f} GB the solves may take"
+            )
+        threads = max(1, min(MAX_THREADS, os.cpu_count() or 1) // at_once)
 
-    run = partial(
-        _solve_case,
-        mesh=mesh,
-        bodies=bodies,
-        supports=supports,
-        ties=ties,
-        forces=forces,
-        accelerations=accelerations,
-        solver=solver,
-        inp_stem=work / tag,
-        threads=threads,
-        log=log,
-        bonds=bonds,
-        limit_s=limit_s,
-    )
-    # after a preload, a case starts from the contact the preload made on this mesh
-    starts = {
-        case: start if seed is None or preload else _seed(seed, seed.supports[case], mesh, supports, log, case)
-        for case in bases
-    }
-    stop = threading.Event()
-    with ThreadPoolExecutor(max_workers=at_once) as pool:
-        futures = [pool.submit(run, case, start=starts[case], stop=stop) for case in bases]
-        try:
-            failure = _first_failure(futures)
-        except BaseException:  # interrupted (Ctrl-C, SIGTERM): stop the solves instead of waiting for them
-            _stop_all(futures, stop)
-            raise
-        if failure is not None:
-            if len(bases) > 1:
-                log(f"    a load case failed ({str(failure)[:70]}); stopping the others")
-            _stop_all(futures, stop)
-            raise failure
-    solved = dict(zip(bases, (f.result() for f in futures), strict=True))
-    results, active = {}, {}
-    for case in spec.load_cases:
-        base, k = base_of.get(case.name, (case.name, 1.0))
-        if base != case.name:
-            log(f"    {case.name}: {k:g} × {base} (linear, not solved again)")
-        results[case.name] = solved[base][0].scaled(k) if base != case.name else solved[base][0]
-        if clamped is not None:  # the limits judge how the load moves the clamped part
-            results[case.name] = results[case.name].moved_from(clamped)
-        active[case.name] = solved[base][1]
-        notes += _contact_notes(case.name, supports, solved[base][1])
-    solves = settle_solves + sum(n for _, _, n, _ in solved.values())
-    slowest = max([settle_cpu, *(cpu for _, _, _, cpu in solved.values())])
-    return Solved(
-        mesh,
-        results,
-        forces,
-        body,
-        solves,
-        ties,
-        active,
-        notes,
-        [mesh],
-        regions=regions,
-        settled=start,
-        slowest_cpu_s=slowest,
-    )
+        run = partial(
+            _solve_case,
+            mesh=mesh,
+            bodies=bodies,
+            supports=supports,
+            ties=ties,
+            forces=forces,
+            accelerations=accelerations,
+            solver=solver,
+            inp_stem=work / tag,
+            threads=threads,
+            log=log,
+            bonds=bonds,
+            limit_s=limit_s,
+        )
+        # after a preload, a case starts from the contact the preload made on this mesh
+        starts = {
+            case: start if seed is None or preload else _seed(seed, seed.supports[case], mesh, supports, log, case)
+            for case in bases
+        }
+        stop = threading.Event()
+        with ThreadPoolExecutor(max_workers=at_once) as executor:
+            futures = [executor.submit(run, case, start=starts[case], stop=stop) for case in bases]
+            try:
+                failure = _first_failure(futures)
+            except BaseException:  # interrupted (Ctrl-C, SIGTERM): stop the solves instead of waiting for them
+                _stop_all(futures, stop)
+                raise
+            if failure is not None:
+                if len(bases) > 1:
+                    log(f"    a load case failed ({str(failure)[:70]}); stopping the others")
+                _stop_all(futures, stop)
+                raise failure
+        solved = dict(zip(bases, (f.result() for f in futures), strict=True))
+        results, active = {}, {}
+        for case in spec.load_cases:
+            base, k = base_of.get(case.name, (case.name, 1.0))
+            if base != case.name:
+                log(f"    {case.name}: {k:g} × {base} (linear, not solved again)")
+            results[case.name] = solved[base][0].scaled(k) if base != case.name else solved[base][0]
+            if clamped is not None:  # the limits judge how the load moves the clamped part
+                results[case.name] = results[case.name].moved_from(clamped)
+            active[case.name] = solved[base][1]
+            notes += _contact_notes(case.name, supports, solved[base][1])
+        solves = settle_solves + sum(n for _, _, n, _ in solved.values())
+        slowest = max([settle_cpu, *(cpu for _, _, _, cpu in solved.values())])
+        return Solved(
+            mesh,
+            results,
+            forces,
+            body,
+            solves,
+            ties,
+            active,
+            notes,
+            [mesh],
+            regions=regions,
+            settled=start,
+            slowest_cpu_s=slowest,
+        )
 
 
 def _first_failure[T](futures: Sequence[Future[T]]) -> BaseException | None:
