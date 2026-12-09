@@ -150,7 +150,7 @@ default: `/Applications/FreeCAD.app/Contents/Resources/bin`); `PYTHONSCAD` to th
 
 This repository is a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with one
 plugin, `cadder` (`claude/`): the **`cadder:fem-analyst`** sub-agent, an independent FEM check
-of a part (C6), and the **`cadder-project`** skill, a guide for agents working in any cadder
+of one or several parts (C6), and the **`cadder-project`** skill, a guide for agents working in any cadder
 project. A project enables it in its committed `.claude/settings.json` (`cadder init` writes it):
 
 ```json

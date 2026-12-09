@@ -60,11 +60,13 @@ A project may wrap them in `make` targets; `cadder` is its only command line.
 ## FEM
 
 For a structural part that is new or whose load path changed: define or update its
-`PrintedPart` or `MaterialPart` FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part name and what changed.
+`PrintedPart` or `MaterialPart` FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part names and what changed.
 Parts glued together over whole faces are checked together as a `BondedCheck` (cadder's
 `docs/fem.md`, "Bonded checks"); the sub-agent takes its name like a part's.
-Several parts: one sub-agent per part, started together, so the checks run in parallel (each runs
-its own `cadder fem NAME`; `cadder fem A B C` would run them one after another). Report each verdict. Never change loads, limits or safety factors to make a part pass without the
+Several parts: **one sub-agent for all the parts the change touched** (about 6 at most), not one per
+part: it runs `cadder fem --stale` once (one process per part, all at once, within the machine-wide
+memory pool; `cadder fem A B C` would run them one after another) and returns one report with a short
+section per part. Report each verdict. Never change loads, limits or safety factors to make a part pass without the
 owner's agreement.
 
 ### Designing a part that must pass FEM, without trial and error
