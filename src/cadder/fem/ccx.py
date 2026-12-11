@@ -122,6 +122,33 @@ class SolverMaterial:
 
 
 @dataclass(frozen=True)
+class Radial:
+    """The cylinder of a radial support (see :class:`cadder.part.Support`): its axis through
+    ``center`` along ``axis`` (a unit vector); ``sign`` +1 where it pushes away from the axis
+    (a pin in a hole), -1 toward it (a bore round a pin)."""
+
+    center: Vec3
+    axis: Vec3
+    sign: float
+
+    def frame(self, point: Vec3) -> tuple[Vec3, Vec3, Vec3]:
+        """CalculiX's cylindrical axes at ``point`` (``*TRANSFORM, TYPE=C``): radial, tangential, axial."""
+        relative = [point[i] - self.center[i] for i in range(3)]
+        along = sum(relative[i] * self.axis[i] for i in range(3))
+        radial = [relative[i] - along * self.axis[i] for i in range(3)]
+        length = math.sqrt(sum(c * c for c in radial))
+        e_r = (radial[0] / length, radial[1] / length, radial[2] / length)
+        a = self.axis
+        e_t = (a[1] * e_r[2] - a[2] * e_r[1], a[2] * e_r[0] - a[0] * e_r[2], a[0] * e_r[1] - a[1] * e_r[0])
+        return e_r, e_t, a
+
+    def push(self, point: Vec3) -> Vec3:
+        """The direction the support pushes the part at ``point``."""
+        e_r = self.frame(point)[0]
+        return e_r[0] * self.sign, e_r[1] * self.sign, e_r[2] * self.sign
+
+
+@dataclass(frozen=True)
 class Supports:
     """Nodes held in the directions marked in ``constrain``; with ``pushes``, a resting contact
     that may only push the part that way; with ``preload``, a screw's head seat (see
@@ -136,6 +163,14 @@ class Supports:
     settled: tuple[tuple[int, float], ...] = ()
     clearance: float = 0.0  #: a push-only support's play: nodes in contact are held this far along it
     stiffness: float = 0.0  #: N/mm³: held through springs (see :class:`cadder.part.Support`); 0 is rigid
+    #: a radial support's cylinder: its nodes are held along their radius only (``constrain`` is
+    #: then all three axes, for the reactions)
+    radial: Radial | None = None
+
+    @property
+    def push_only(self) -> bool:
+        """It only pushes the part: along ``pushes``, or radially."""
+        return self.pushes is not None or self.radial is not None
 
     @property
     def base_shift(self) -> float | None:
@@ -362,6 +397,13 @@ def write_input(
     for index, support in enumerate(supports):
         out.append(f"*NSET, NSET=SUP{index}")
         out += [str(n) for n in sorted(support.nodes)]
+        if support.radial is not None and support.nodes:
+            # cylindrical axes on its nodes: their dof 1 is radial (loads on them too are in these axes)
+            ends = (
+                *support.radial.center,
+                *(c + a for c, a in zip(support.radial.center, support.radial.axis, strict=True)),
+            )
+            out += [f"*TRANSFORM, NSET=SUP{index}, TYPE=C", ",".join(f"{c:.8g}" for c in ends)]
     for index, tie in enumerate(ties):
         out.append(f"*NSET, NSET=TIE{index}")
         out += [str(n) for n in sorted(tie.nodes)]
@@ -372,6 +414,11 @@ def write_input(
     # elastic supports: grounded springs; a seat with play has their far ends that far off (a force
     # k * offset on the node)
     loads = {n: list(f) for n, f in forces.items()}
+    for support in supports:
+        if support.radial is not None:
+            for n in support.nodes & loads.keys():
+                axes = support.radial.frame(mesh.nodes[n])
+                loads[n] = [sum(loads[n][i] * axis[i] for i in range(3)) for axis in axes]
     for element, spring in enumerate(springs(mesh, supports), start=len(mesh.tets) + 1):
         out += [
             f"*ELEMENT, TYPE=SPRING1, ELSET=SPR{element}",
@@ -384,6 +431,10 @@ def write_input(
             loads.setdefault(spring.node, [0.0, 0.0, 0.0])[spring.axis] += spring.stiffness * spring.offset
     out += ["*STEP", f"*STATIC, SOLVER={solver}" if solver else "*STATIC", "*BOUNDARY"]
     for index, support in enumerate(supports):
+        if support.radial is not None:
+            if support.nodes:
+                out.append(f"SUP{index},1,1")
+            continue
         moved = force_axis(support.preload) if support.preload is not None and support.settled else None
         elastic = spring_axes(support)
         shift = support.base_shift if support.nodes and not elastic else None

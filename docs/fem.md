@@ -56,6 +56,13 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   strength. Keep magnitudes shared between parts in one project module, not repeated per part.
 - **Supports:** a region held fixed in the directions marked in `constrain`. Make the set
   statically determinate (no rigid-body motion) and say in the description what it stands for.
+  The check makes sure they hold the part before meshing: a spec whose supports and held rigid
+  bodies leave it free to slide or turn (a mechanism, which CalculiX would only report as a
+  singular system) fails with an error naming the motion, e.g. *it can turn about the axis along
+  (1, 0, 0) through pin and roller*. Elastic, push-only and radial supports count as holding
+  (push-only ones once in contact); a screw's preloaded seat counts along its screw only after the
+  preload, so the part must be held along the screw by something else while it is applied. A
+  bonded check is one body.
   Supports are fixed constraints, with no bolt preload. A support with `pushes` (an axis
   direction, e.g. `(0, 0, 1)` for a foot resting on a base) is a **push-only** resting contact:
   it can push the part that way but never pull it. Each load case is solved again until it is
@@ -117,6 +124,27 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   strip turns that couple into a sharp peak at its edge), which a pin can't. A part may be held by
   held rigid bodies alone. A support region that reaches a rigid body's seats (a screw's bore
   beside its nut's seat) leaves the nodes on them to the body, which moves them.
+- **Radial supports** (`radial="outward"` on a `Cylinder` region): a pin in a hole. The hole's
+  wall is held only along the radius through each node, and only pushed, as a push-only support
+  is: the pin pushes the wall away from its axis, never pulls it, and the contact search lets go
+  of the faces it would pull (about half the hole stays in contact). It is frictionless: the part
+  slides along the pin and turns about it freely, so the pin carries no moment about its axis,
+  and the part's other supports (a stop, a spring's seat) take what statics gives them. A part
+  of its own with a pin in a fixed bore takes `radial="inward"`. It holds nothing along the axis:
+  another support must (a washer or shoulder, fixed along the axis only). Give the region the
+  hole's wall all round (`inner_radius` and `radius` a little either side of it, no `facing`),
+  its `half_length` a little short of the hole's ends so that it takes no face of the part's flat
+  sides; `constrain`, `pushes`, `preload`, `clearance_mm` and `stiffness_n_mm3` stay unset. A node
+  another support holds (the washer's, on the hole's rim) is left to that one. CalculiX holds the
+  nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in those
+  axes. The report's *Support reactions* give the force each support puts on the part.
+
+  **Switching a fixed half-pin to it.** A pin held as a fixed `Support` on the half of the hole
+  the load presses on (`Cylinder(..., facing=...)`) also stops the part turning on it, so it takes
+  part of the moment that should go to the part's stop, and it puts a stress peak at the edge of
+  the patch. Drop the `facing` (the whole wall: the search finds the half in contact) and add
+  `radial="outward"`; if the fixed patch was what held the part along the pin, add a support
+  along the axis only. Then compare the stop's reaction in *Support reactions* with statics.
 - **Displacement limits** (`DisplacementLimit`): per region and direction; the default when a part
   states none is 0.1 mm magnitude. Several limits on one region give directional budgets. A rigid
   body's motion is judged at its reference: `RigidShiftLimit` (mm, a point carried by the body,
@@ -309,6 +337,10 @@ after editing them, Reload.
   Sanity checks: reactions balance the loads within 1 % (a body load included, as the
   nodal forces CalculiX applies for it), compliance (external work) agrees
   between the two meshes within 5 %, mesh volume within 2 % of the STL.
+- **Support reactions.** The report lists the force each support puts on the part per load case
+  (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds, along the axes
+  it holds them. Compare a stop's or a pin's with a hand calculation of the part's statics; a
+  patch held in every direction carries couples too, so its share can differ from statics.
 - **Verdict** of a part: the worst criterion; **INCONCLUSIVE** if a sanity check failed.
 - **Which load case matters.** Every case is judged; the one with the highest utilization governs
   the verdict, and it is not always the larger load (a sustained case can govern because of the
@@ -319,8 +351,9 @@ after editing them, Reload.
   part rigidly (a rigid body's seat, a support that is neither push-only nor elastic) holds a
   hole or a pin all round, so nothing within 1.5 element sizes of it is judged, inside it
   included: the distance is to its whole surface, curved and flat ends, not to the patch's
-  outline (the hole's rims). A push-only or elastic support, and a load, on a `Cylinder` (a
-  bearing) are judged as any patch, away from their outline.
+  outline (the hole's rims). A push-only, radial or elastic support, and a load, on a `Cylinder`
+  (a bearing) are judged as any patch, away from their outline (a push-only one's: of its
+  contact).
 - **Pictures** (`viz/`): deformed shape over a ghost, colored by utilization (blue fine, orange at
   the allowable, red over) or displacement; a magenta ball marks the governing point.
   `<case>_sheet.png` has the front utilization, the hot spot from the front and the rear, and the

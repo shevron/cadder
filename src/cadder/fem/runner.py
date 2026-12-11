@@ -57,6 +57,7 @@ from cadder.fem.mesh import (
     nodes_in_region,
     patch_edge_nodes,
 )
+from cadder.fem.mobility import mechanism
 from cadder.fem.solve import Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl
 from cadder.fem.summary import block, summary_of
@@ -134,6 +135,9 @@ class FemResult:
     official: bool = True
     #: why the check could not be run (a solver or spec error); empty if it ran
     error: str = ""
+    #: each support's reaction on the part (N, the force it puts on the part), by load case and
+    #: support name
+    reactions: dict[str, dict[str, list[float]]] = field(default_factory=dict)
     #: the result this one is compared with: ``source``, ``finished``, ``status`` and the
     #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
     baseline: dict[str, object] = field(default_factory=dict)
@@ -368,7 +372,7 @@ def _rough_contact(
     supports' contact takes the same passes for a fraction of the cost; ``None`` without push-only
     supports, when not seeding, or if the rough mesh can't be solved (the coarse one then searches
     from scratch)."""
-    if not options.seed_contact or not any(s.pushes is not None for s in subject.spec.supports):
+    if not options.seed_contact or not any(s.push_only for s in subject.spec.supports):
         return None
     rougher = [sizes.scaled(REFINEMENT) for sizes in size_fields]
     try:
@@ -449,7 +453,7 @@ def _patch_edges(spec: FemSpec, solved: Solved, case: str) -> dict[str, set[int]
     peaks at the edge of that contact, not at the edge of the region. A bond's outline is where a
     glued part ends on the other: a re-entrant corner."""
     mesh = solved.mesh
-    touching = {s.name: s.nodes for s in solved.supports.get(case, ()) if s.pushes is not None}
+    touching = {s.name: s.nodes for s in solved.supports.get(case, ()) if s.push_only}
     edges = {}
     for label, region in _named_regions(spec):
         faces = [c.face for c in cover_region(mesh, region)]
@@ -470,7 +474,7 @@ def _held_cylinders(spec: FemSpec) -> dict[str, Cylinder]:
     held = {
         f"support {sup.name}": sup.region
         for sup in spec.supports
-        if isinstance(sup.region, Cylinder) and sup.pushes is None and not sup.stiffness_n_mm3
+        if isinstance(sup.region, Cylinder) and not sup.push_only and not sup.stiffness_n_mm3
     }
     for body in spec.rigid_bodies:
         for index, seat in enumerate(body.seats, start=1):
@@ -726,6 +730,23 @@ def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
     return checks
 
 
+def _reactions(spec: FemSpec, solved: Solved) -> dict[str, dict[str, list[float]]]:
+    """Each support's reaction on the part in each load case: the reactions on the nodes it holds,
+    along the axes it holds them (a node two supports hold counts for the first)."""
+    found: dict[str, dict[str, list[float]]] = {}
+    for case in spec.load_cases:
+        run, counted = solved.results[case.name], set[int]()
+        found[case.name] = {}
+        for support in solved.supports[case.name]:
+            total = [0.0, 0.0, 0.0]
+            for n in support.nodes - counted:
+                reaction = run.reaction.get(n, (0.0, 0.0, 0.0))
+                total = [total[i] + (reaction[i] if support.constrain[i] else 0.0) for i in range(3)]
+            counted |= support.nodes
+            found[case.name][support.name] = [round(c, 3) for c in total]
+    return found
+
+
 def _convergence(spec: FemSpec, first: Solved, second: Solved) -> list[Check]:
     """The compliance (external work) must agree between the two meshes."""
     checks = []
@@ -931,6 +952,9 @@ def analyze(
         for piece, c in zip(subject.pieces, cleans, strict=True)
     ]
     stls = [c.path for c in cleans]
+    free = mechanism(spec, stls, min(sizes.near for sizes in size_fields))
+    if free is not None:
+        raise applied.SpecError(f"{subject.name}: {free}")
 
     rough = _rough_contact(subject, stls, size_fields, work, options, log)
     first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough)
@@ -963,6 +987,7 @@ def analyze(
     result.criteria = criteria
     result.notes += final.notes
     result.checks += _equilibrium(spec, final)
+    result.reactions = _reactions(spec, final)
     vol = final.mesh.volume()
     stl_volume = sum(c.volume_mm3 for c in cleans)
     result.checks.append(
@@ -985,8 +1010,8 @@ def analyze(
     }
     result.assumed = _assumed_inputs(subject)
     result.notes.append(
-        "Supports are fixed constraints (push-only ones keep only the nodes in contact, elastic ones are "
-        "springs; no friction "
+        "Supports are fixed constraints (push-only ones keep only the nodes in contact, radial ones hold "
+        "only along the radius, elastic ones are springs; no friction "
         "or preload), loads are spread over regions; "
         f"strength is judged away from the edges of loaded and supported patches "
         f"({1.5 * final.mesh.size:.1f} mm)"
