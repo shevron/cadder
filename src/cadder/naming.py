@@ -32,6 +32,8 @@ CATEGORY_CODES: dict[str, str] = {
     "electronics": "ELEC",
     "pulley": "PULY",
     "spring": "SPRG",
+    "damper": "DAMP",
+    "foot": "FOOT",
     "hinge": "HNGE",
     "stock": "STCK",
     "tool": "TOOL",

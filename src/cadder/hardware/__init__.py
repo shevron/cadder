@@ -1,5 +1,6 @@
 """Vendor parts: fasteners, bearings, belts, motors (steppers, servos, tubular motors), V-slot,
-linear motion, switches, connectors, hinges, rope pulleys and metal stock. Dimensions in mm.
+linear motion, switches, connectors, hinges, rope pulleys, mechanisms (constant-force springs,
+rotary dampers, levelling feet) and metal stock. Dimensions in mm.
 
 Each part is a :class:`~cadder.hardware.model.Hardware` class whose fields are its spec
 (``SocketHeadScrew(5, 42)``, ``Bearing(8, 22, 7, "608")``): ``part.solid()`` is its model and
@@ -28,6 +29,7 @@ from cadder.hardware.fasteners import (
 )
 from cadder.hardware.hinges import Hinge, HingeLeaf
 from cadder.hardware.linear_motion import SCS10UU_SPEC, SK10_SPEC, Scs10uu, Shaft, Sk10
+from cadder.hardware.mechanisms import ConstantForceSpring, LevelingFoot, RotaryDamper
 from cadder.hardware.model import Hardware
 from cadder.hardware.motors import (
     FT90M_SPEC,
@@ -79,6 +81,7 @@ __all__ = [
     "AngleBar",
     "Bearing",
     "C14Inlet",
+    "ConstantForceSpring",
     "CountersunkScrew",
     "EccentricSpacer",
     "EndstopBoard",
@@ -90,9 +93,11 @@ __all__ = [
     "HexNut",
     "Hinge",
     "HingeLeaf",
+    "LevelingFoot",
     "LowHeadScrew",
     "Nema17",
     "RectTube",
+    "RotaryDamper",
     "RoundTube",
     "Scs10uu",
     "ServoFt90m",

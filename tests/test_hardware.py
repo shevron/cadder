@@ -1,6 +1,7 @@
 """Hardware parts: named by their spec, compared by it, and their handles follow the convention."""
 
 import dataclasses
+import math
 
 import pytest
 
@@ -11,6 +12,7 @@ from cadder.hardware import (
     AngleBar,
     Bearing,
     C14Inlet,
+    ConstantForceSpring,
     CountersunkScrew,
     EccentricSpacer,
     EndstopBoard,
@@ -21,9 +23,11 @@ from cadder.hardware import (
     Hardware,
     HexNut,
     Hinge,
+    LevelingFoot,
     LowHeadScrew,
     Nema17,
     RectTube,
+    RotaryDamper,
     RoundTube,
     Scs10uu,
     ServoFt90m,
@@ -79,6 +83,9 @@ PARTS: dict[str, Hardware] = {
     "hinge_leaf": Hinge(40, 40, 150, 3, 10).moving_leaf(),
     "swivel_pulley": SwivelPulley(50, 4, 70),
     "tubular_motor": TubularMotor(45, 540, 20, manual_override=True),
+    "constant_force_spring": ConstantForceSpring(40, 20, 0.25, 28, 800),
+    "rotary_damper": RotaryDamper(0.1, 20, 14, 6, 8),
+    "leveling_foot": LevelingFoot(8, 25, 24, 18, 5000),
 }
 
 
@@ -241,3 +248,39 @@ def test_a_tubular_motor_runs_its_body_from_the_head_with_the_crank_eye_outside(
     assert "crank" not in TubularMotor(45, 540, 20).standard_handles()
     with pytest.raises(ValueError):
         TubularMotor(45, 10, 20)
+
+
+def test_a_constant_force_spring_coils_its_extension_on_its_drum_and_pays_out_from_its_side():
+    spring = ConstantForceSpring(40, 20, 0.25, 28, 800)
+    assert spring.name == "Constant Force Spring F40 W20 T0.25 D28 L800"
+    # the strip's extension and 1.5 turns on the drum, wound as an annulus of the strip's thickness
+    wound = 800 + 1.5 * math.pi * 28
+    assert math.pi * (spring.outer_dia**2 - 28**2) / 4 == pytest.approx(wound * 0.25)
+    low, high = bounding_box(spring.solid())
+    assert (low[2], high[2]) == pytest.approx((-10, 10), abs=0.1)
+    assert high[0] == pytest.approx(spring.outer_dia / 2, abs=0.1)
+    strip = spring.handle("strip")
+    assert strip.origin == pytest.approx((spring.outer_dia / 2, 0, 0))
+    assert strip.z == pytest.approx((0, 1, 0))
+    with pytest.raises(ValueError):
+        ConstantForceSpring(40, 20, 0.5, 28, 800)  # a drum under 100 strip thicknesses
+
+
+def test_a_rotary_damper_stands_on_its_mount_with_its_shaft_up():
+    damper = RotaryDamper(0.1, 20, 14, 6, 8)
+    low, high = bounding_box(damper.solid())
+    assert (low[2], high[2]) == pytest.approx((0, 22), abs=0.1)
+    assert damper.handle("shaft").origin == pytest.approx((0, 0, 22))
+    with pytest.raises(ValueError):
+        RotaryDamper(0.1, 6, 14, 6, 8)  # the shaft as thick as the body
+
+
+def test_a_leveling_foot_stands_on_its_pad_with_its_stud_up():
+    foot = LevelingFoot(8, 25, 24, 18, 5000)
+    assert foot.name == "Levelling Foot M8x25 D24 H18"
+    low, high = bounding_box(foot.solid())
+    assert (low[2], high[2]) == pytest.approx((0, 43), abs=0.1)
+    assert (low[0], high[0]) == pytest.approx((-12, 12), abs=0.2)
+    assert foot.handle("stud").origin == pytest.approx((0, 0, 18))
+    with pytest.raises(ValueError):
+        LevelingFoot(8, 25, 6, 18, 5000)  # a pad narrower than its stud

@@ -14,6 +14,7 @@ from cadder.hardware.electrical import C14Inlet, Xt60Female
 from cadder.hardware.fasteners import HexNut, SocketHeadScrew, Washer
 from cadder.hardware.hinges import Hinge
 from cadder.hardware.linear_motion import Scs10uu, Shaft, Sk10
+from cadder.hardware.mechanisms import ConstantForceSpring, LevelingFoot, RotaryDamper
 from cadder.hardware.motors import Nema17, ServoFt90m, TubularMotor
 from cadder.hardware.pulleys import SwivelPulley
 from cadder.hardware.stock import AngleBar, FlatBar, RectTube, RoundTube
@@ -65,6 +66,9 @@ def _define_gallery(asm: AssemblyBuilder, extra: Sequence[Part]) -> None:
     asm.place(SwivelPulley(30, 3, 40), at=handle([160, -120, 40]))
     asm.place(TubularMotor(35, 200, 6, manual_override=True), at=handle([220, -120, 30], (0, 90, 0)))
     asm.place(Xt60Female(), at=handle([60, -120, 0]))
+    asm.place(ConstantForceSpring(20, 12, 0.15, 18, 300), at=handle([0, -180, 0]))
+    asm.place(RotaryDamper(0.05, 16, 12, 5, 6), at=handle([40, -180, 0]))
+    asm.place(LevelingFoot(8, 25, 24, 18, 5000), at=handle([80, -180, 0]))
 
 
 def hardware_gallery(extra: Sequence[Part] = (), name: str = "hardware_gallery") -> Assembly:
