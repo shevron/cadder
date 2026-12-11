@@ -78,6 +78,9 @@ class Kept:
 
     Stored as JSON in the sketch's hidden ``CpskData`` property; geometry is keyed by FreeCAD's
     GeometryId there, which survives deleting and adding geometry.
+
+    A dataclass: a mutable record of plain values whose methods only convert it to and from
+    that JSON, and value equality keeps :class:`SketchData` comparable.
     """
 
     ids: dict[int, str] = field(default_factory=dict)
