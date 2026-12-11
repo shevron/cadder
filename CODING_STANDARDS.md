@@ -69,6 +69,45 @@ process is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
   with `isinstance` is fine. Use `match` only when its patterns take values apart and that
   makes the code clearer. `isinstance` is also fine for validating outside input, for
   built-in and library types, and for picking out members of a mixed collection.
+- **`@dataclass` is for data, not for saving an `__init__`.** The decorator is a signal to the
+  reader: "this holds data; it has little logic and does not work with other objects in the
+  system". A reader should know what a class is about without reading it closely, so a class
+  that is marked `@dataclass` but runs complex logic, or acts as a service that talks to other
+  parts of the system, misleads. If a class *does* something beyond working on its own data
+  and representing it, it is not a data class. Technically, a dataclass says "this is a
+  record: its fields are what it *is*, and two with equal fields are equal". Use it for a class
+  whose purpose is to hold, validate or represent data: a value object, a spec, a result, a
+  configuration, a row, a parsed document. A few methods are fine if they derive from the
+  fields (computed properties, conversions such as `to_dict`, validation in `__post_init__`,
+  small queries); the fields stay the point of the class. Prefer `frozen=True`; a mutable
+  dataclass needs a reason (say it in the docblock). Use `kw_only=True` for many fields.
+
+  Write a plain class with an explicit `__init__` when its purpose is behavior and the fields
+  are only what the behavior needs. Signs of a class that is not data:
+  - it is a worker, builder, parser, reader, exporter, service or session: it is created, run
+    and thrown away, or it holds a resource, a cache or a connection;
+  - its methods are the bulk of the class, and the fields are working state: lists it fills,
+    dicts it caches into, a cursor, a result it builds up (such fields are not constructor
+    arguments; a dataclass would make them ones, with `field(default_factory=...)`);
+  - it needs `field(compare=False)`, `field(init=False)` or `object.__setattr__` in
+    `__post_init__` to keep the generated `__init__`, `__eq__` or `__hash__` from getting
+    in the way: the class is fighting the decorator;
+  - two instances with equal fields should not be equal (equality of identity, not of
+    value), or comparing them is expensive or meaningless (large mutable collections, trees,
+    arrays).
+
+  Test: *would the class make sense with `__eq__`, `__hash__` and `__repr__` generated from
+  all of its fields?* If not, write the constructor. When the constructor derives attributes
+  from its arguments (a parsed file, a computed signature), it is a plain class too.
+  The reverse holds as well: a plain class whose `__init__` only assigns its arguments and has
+  no behavior of note is a dataclass; a `NamedTuple` or `TypedDict` is not a substitute where
+  the record is built in code (use it only to match a library's or a file's interface).
+  A declarative spec whose equality is a feature (equal hardware is one bill-of-materials
+  line; parts are keys of a mesh cache) stays a frozen dataclass even when it has many
+  methods: its fields define it.
+
+  A subclass of a dataclass is a dataclass, so the rule applies to the family: do not make a
+  class hierarchy of behavior dataclasses only for the base's fields.
 - Don't give a function the same name as its module inside a package `__init__`
   (`from .bracket import bracket` shadows the submodule); import modules there.
 - Dependencies in `pyproject.toml`: list every package the code imports, and nothing it

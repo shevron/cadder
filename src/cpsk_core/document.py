@@ -27,16 +27,24 @@ QName: TypeAlias = tuple[str | None, str]
 """An attribute name: (namespace or ``None`` for an unqualified attribute, local name)."""
 
 
-@dataclass
+@dataclass(eq=False)
 class Comment:
-    """An XML comment, kept in its place."""
+    """An XML comment, kept in its place.
+
+    Mutable, like the rest of the tree (see :class:`Element`); compared by identity.
+    """
 
     text: str
 
 
-@dataclass
+@dataclass(eq=False)
 class Element:
-    """An element: CPSK (in :data:`NAMESPACE`) or an extension (any other namespace)."""
+    """An element: CPSK (in :data:`NAMESPACE`) or an extension (any other namespace).
+
+    A node of a document tree that is edited in place, so it is mutable and compared by identity
+    (``eq=False``): two equal-looking nodes are still different places in a document, and value
+    equality would compare whole subtrees.
+    """
 
     name: str
     attrs: dict[QName, str] = field(default_factory=dict)
@@ -88,9 +96,13 @@ class Element:
 Node: TypeAlias = Element | Comment
 
 
-@dataclass
+@dataclass(eq=False)
 class Document:
-    """A CPSK document: the ``<sketch>`` element and the comments before it."""
+    """A CPSK document: the ``<sketch>`` element and the comments before it.
+
+    Mutable and compared by identity, like its elements (see :class:`Element`); compare
+    :meth:`write` output to compare contents.
+    """
 
     root: Element
     prolog: list[Comment] = field(default_factory=list)
