@@ -27,6 +27,11 @@ class Hardware(PurchasedPart):
     :meth:`build` (the geometry) and :meth:`standard_handles`; the name, description and handles
     follow from them. A part's ``bom`` (:class:`~cadder.naming.BomInfo`) overrides the hooks.
     Equal hardware is interchangeable: one bill-of-materials line, one mesh.
+
+    A spec dataclass with many methods, because its equality is the point. The name, description
+    and handles are set in :meth:`__post_init__` rather than being properties: they are
+    :class:`~cadder.component.Component` fields that every other part passes in, and a subclass
+    can't turn an inherited field into a property. ``dataclasses.replace`` recomputes them.
     """
 
     #: bill-of-materials group: fastener, bearing, linear motion, motor, belt, extrusion...

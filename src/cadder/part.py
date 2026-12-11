@@ -418,7 +418,8 @@ class Part(Component):
 
     #: makes the geometry in the model frame (``None``: the subclass overrides :meth:`build`)
     builder: Callable[[], Solid] | None = None
-    #: turns the model frame onto the print bed or cutting sheet (``None``: it already is)
+    #: turns the model frame onto the print bed or cutting sheet (``None``: it already is); not
+    #: compared: it places the part rather than defining it, and a list would make it unhashable
     print_pose: Matrix | None = field(default=None, compare=False)
     #: how it comes to be: what lists it (STL, plates, cut list, bill of materials) and checks it
     kind: PartKind = PartKind.PRINTED

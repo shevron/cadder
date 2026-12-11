@@ -241,3 +241,14 @@ def test_a_tubular_motor_runs_its_body_from_the_head_with_the_crank_eye_outside(
     assert "crank" not in TubularMotor(45, 540, 20).standard_handles()
     with pytest.raises(ValueError):
         TubularMotor(45, 10, 20)
+
+
+def test_name_description_and_handles_follow_the_spec():
+    """They are Component fields set from the spec: a copy with another spec gets its own."""
+    screw = SocketHeadScrew(5, 42)
+    longer = dataclasses.replace(screw, length=50)
+    assert longer.name != screw.name and longer.description != screw.description
+    assert longer.handle("tip").origin[2] == pytest.approx(-50)
+    with pytest.raises(TypeError, match="init=False"):
+        dataclasses.replace(screw, name="other")
+    assert hash(screw) == hash(SocketHeadScrew(5, 42))
