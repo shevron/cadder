@@ -23,7 +23,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, Self
 
 import numpy as np
 
@@ -32,7 +32,7 @@ from cadder.geometry import lever_couple
 from cadder.handles import compose, mirror_matrix
 from cadder.materials import Material, PrintProfile
 from cadder.naming import CUST, VEND, BomInfo, check_ipn, humanize, slug
-from cadder.regions import Region
+from cadder.regions import Cylinder, Region
 from cadder.types import Axes, Frame, Matrix, Vec3
 
 if TYPE_CHECKING:
@@ -208,6 +208,13 @@ class Support:
     stretching under it; a real seat or screw gives a little. A seat of thickness ``t`` (or, for
     a large block, the width of the bearing) in a material of modulus ``E`` across its face has a
     stiffness of about ``E / t``; a screw, about its slip modulus (N/mm) over the patch's area.
+
+    With ``radial`` the support is a pin in a hole (``"outward"``: the pin pushes the hole's wall
+    away from the axis) or a bore round a pin (``"inward"``): on a :class:`~cadder.regions.Cylinder`
+    region, the faces are held only along the radius through each node, and only pushed
+    (push-only, as with ``pushes``). Frictionless: the part slides along the axis and turns about
+    it freely, so the support carries no moment about the axis and puts no peak at the edge of a
+    held patch. It holds nothing along the axis; another support must. ``constrain`` stays as is.
     """
 
     name: str
@@ -221,9 +228,24 @@ class Support:
     clearance_mm: float = field(default=0.0, metadata={OMIT_DEFAULT: True})
     #: the support's stiffness (N/mm³: pressure per mm the part moves); 0 is rigid
     stiffness_n_mm3: float = field(default=0.0, metadata={OMIT_DEFAULT: True})
+    #: a radial, push-only, frictionless support on a cylinder: a pin in a hole (``"outward"``) or a
+    #: bore round a pin (``"inward"``)
+    radial: Literal["outward", "inward"] | None = field(default=None, metadata={OMIT_DEFAULT: True})
 
     def __post_init__(self) -> None:
-        """A push-only support pushes, and a preload acts, along one of the constrained axes."""
+        """A push-only support pushes, and a preload acts, along one of the constrained axes; a
+        radial one is on a cylinder and is nothing else."""
+        if self.radial is not None:
+            plain_support = Support(self.name, self.region, self.description)
+            if (
+                self.radial not in ("outward", "inward")
+                or not isinstance(self.region, Cylinder)
+                or dataclasses.replace(self, radial=None) != plain_support
+            ):
+                raise ValueError(
+                    f"support {self.name}: radial is 'outward' or 'inward', on a Cylinder region, with no constrain, "
+                    "pushes, preload, clearance or stiffness"
+                )
         if self.pushes is not None:
             axis = push_axis(self.pushes)
             if axis is None or not self.constrain[axis]:
@@ -241,6 +263,11 @@ class Support:
                     f"support {self.name}: preload must be a force along a constrained axis, not on a push-only "
                     f"support, got {self.preload}"
                 )
+
+    @property
+    def push_only(self) -> bool:
+        """It only pushes the part (``pushes`` or ``radial``): the check finds where it stays in contact."""
+        return self.pushes is not None or self.radial is not None
 
 
 def force_axis(force: Vec3) -> int | None:

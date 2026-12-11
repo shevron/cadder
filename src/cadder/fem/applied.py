@@ -5,11 +5,11 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from cadder.fem.ccx import G_CM3_TO_T_MM3, Body, RigidTie, Supports, spring_axes
+from cadder.fem.ccx import G_CM3_TO_T_MM3, Body, Radial, RigidTie, Supports, spring_axes
 from cadder.fem.mesh import Cover, Mesh, TriFace, cover_region, covered_nodes, covered_weights
 from cadder.geometry import lever_couple
 from cadder.part import Acceleration, Force, Load, LoadCase, Moment, RigidBody, RigidLoad, Support
-from cadder.regions import Region
+from cadder.regions import Cylinder, Region
 from cadder.types import Axes, Vec3
 
 #: Share of a quadratic tetrahedron's (C3D10) uniform body load on each of its corner nodes and
@@ -138,9 +138,18 @@ def support_nodes(mesh: Mesh, supports: Sequence[Support]) -> list[Supports]:
             s.preload,
             clearance=s.clearance_mm,
             stiffness=s.stiffness_n_mm3,
+            radial=_radial(s),
         )
         for s in supports
     ]
+
+
+def _radial(support: Support) -> Radial | None:
+    """The cylinder of a radial support, or ``None``."""
+    if support.radial is None:
+        return None
+    assert isinstance(support.region, Cylinder)
+    return Radial(support.region.center, support.region.axis, 1.0 if support.radial == "outward" else -1.0)
 
 
 def preload_forces(mesh: Mesh, supports: Sequence[Support]) -> dict[int, Vec3]:

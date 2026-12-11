@@ -90,6 +90,13 @@ def markdown(result: FemResult) -> str:
     lines += [f"- {c.name} ({c.case}): {c.detail}" for c in result.criteria if c.detail]
     lines += ["", "## Sanity checks", ""]
     lines += [f"- {'ok' if c.ok else '**FAILED**'} {c.name}: {c.detail}" for c in result.checks]
+    if result.reactions:
+        lines += ["", "## Support reactions", "", "The force each support puts on the part (N, x y z).", ""]
+        lines += [
+            f"- {case}: "
+            + "; ".join(f"{name} ({', '.join(f'{c:g}' for c in force)})" for name, force in supports.items())
+            for case, supports in result.reactions.items()
+        ]
     if result.pictures:
         lines += ["", "## Pictures", ""]
         lines += [f"- [{p}]({p})" for p in result.pictures]

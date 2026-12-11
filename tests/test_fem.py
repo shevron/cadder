@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from demo.project import LIBRARY
-from pythonscad import cube, export
+from pythonscad import cube, cylinder, export
 
 from beams import LOAD_N, H, L, W, pinned_beam_spec
 from cadder.cli import stopped_by_signals
@@ -22,6 +22,7 @@ from cadder.fem import ccx, pool, solve
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
     DeckError,
+    Radial,
     Results,
     RigidTie,
     SolveCancelledError,
@@ -1307,3 +1308,100 @@ def test_a_body_load_is_part_of_the_equilibrium_check(tmp_path, seat):
         body = re.search(r"body load \(([^)]*)\)", check.detail)
         assert body is not None, check.detail
         assert float(body[1].split(",")[2]) == pytest.approx(-weight_n, rel=0.01)
+
+
+#: The lever of the pin tests: a bar along x on a pin at the origin (its hole PIN_DIA across), a
+#: narrow stop at STOP_X under its -y side (a wide one would carry a couple of its own), pushed
+#: toward -y by LEVER_LOAD_N at LEVER_LOAD_X.
+PIN_DIA, LEVER_THICKNESS, STOP_X, LEVER_LOAD_X, LEVER_LOAD_N = 8.0, 6.0, 40.0, 75.0, 100.0
+
+
+def lever_part(pin: Support) -> PrintedPart:
+    """A lever turning on a pin at the origin (held by ``pin``), stopped at STOP_X, a washer under
+    it holding it along the pin, loaded at LEVER_LOAD_X."""
+    top = Box((LEVER_LOAD_X - 2, -11, LEVER_THICKNESS - 0.5), (LEVER_LOAD_X + 2, 11, LEVER_THICKNESS + 0.5))
+    stop = Box((STOP_X - 0.5, -10.5, -1), (STOP_X + 0.5, -9.5, LEVER_THICKNESS + 1), facing=(0, -1, 0))
+    washer = Cylinder((0, 0, 0), (0, 0, 1), 8.0, 0.3, inner_radius=PIN_DIA / 2, facing=(0, 0, -1))
+    spec = FemSpec(
+        load_cases=(
+            LoadCase("press", "", (Force(dataclasses.replace(top, facing=(0, 0, 1)), (0, -LEVER_LOAD_N, 0)),), "test"),
+        ),
+        supports=(
+            pin,
+            Support("stop", stop, "the stop", constrain=(False, True, False)),
+            Support("washer", washer, "the washer under it", constrain=(False, False, True)),
+        ),
+        displacement_limits=(DisplacementLimit("tip", top, 5.0),),
+    )
+    profile = LIBRARY.profile()
+    return PrintedPart(
+        name="lever",
+        description="test lever on a pin",
+        builder=lever_solid,
+        build_direction=(0, 0, 1),
+        profile=profile,
+        material=LIBRARY.material(profile.material),
+        fem=spec,
+    )
+
+
+def lever_solid():
+    """The lever: 90 x 20 x LEVER_THICKNESS, its hole at the origin."""
+    bar = cube([90, 20, LEVER_THICKNESS]).translate([-10, -10, 0])
+    return bar - cylinder(d=PIN_DIA, h=LEVER_THICKNESS + 2, fn=32).translate([0, 0, -1])
+
+
+#: The hole's wall, short of its ends so that it takes no face of the lever's top or bottom.
+PIN_WALL = Cylinder(
+    (0, 0, LEVER_THICKNESS / 2), (0, 0, 1), PIN_DIA / 2 + 0.5, LEVER_THICKNESS / 2 - 0.1, PIN_DIA / 2 - 0.5
+)
+
+
+@needs_solvers
+def test_a_radial_pin_support_carries_no_moment_so_the_stop_takes_what_statics_gives(tmp_path):
+    """A pin holds its hole only radially and only by pushing (frictionless): the lever turns on it
+    freely, so the stop's reaction is the load's moment about the pin over the stop's arm, and the
+    pin bears on the half of the hole the load presses it into."""
+    stl = tmp_path / "lever.stl"
+    export(lever_solid(), str(stl))
+    options = RunOptions(size=1.5, refine="never", graded=False)
+    statics = LEVER_LOAD_N * LEVER_LOAD_X / STOP_X
+    radial = analyze(
+        lever_part(Support("pin", PIN_WALL, "", radial="outward")), tmp_path / "radial", options, lambda _: None, stl
+    )
+    assert all(c.ok for c in radial.checks), [c.detail for c in radial.checks if not c.ok]
+    assert radial.reactions["press"]["stop"] == pytest.approx([0.0, statics, 0.0], rel=0.02, abs=0.01)
+    assert radial.reactions["press"]["pin"] == pytest.approx([0.0, LEVER_LOAD_N - statics, 0.0], rel=0.03, abs=0.01)
+    contact = next(n for n in radial.notes if "push-only support pin in contact" in n)
+    assert 0.35 < float(re.search(r"(\d+)%", contact)[1]) / 100 < 0.65, contact  # type: ignore[index]
+    assert "## Support reactions" in markdown(radial)
+
+
+def test_a_radial_support_holds_a_cylinder_and_is_serialized_only_when_set():
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", Box((0, 0, 0), (1, 1, 1)), "", radial="outward")
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", PIN_WALL, "", radial="sideways")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", PIN_WALL, "", radial="outward", pushes=(0, 0, 1))
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", PIN_WALL, "", radial="outward", constrain=(True, True, False))
+    assert "radial" not in plain(Support("pin", PIN_WALL, ""))
+    assert plain(Support("pin", PIN_WALL, "", radial="inward"))["radial"] == "inward"
+
+
+def test_a_radial_support_holds_its_nodes_along_their_radius_and_takes_their_loads_in_its_axes(tmp_path):
+    """A radial support's nodes get CalculiX's cylindrical axes (dof 1 radial), held along dof 1
+    only; a load on one of them is written in those axes. It pushes each node along its radius."""
+    mesh = _plate_mesh()
+    pin = Supports(frozenset({2, 4}), (True, True, True), "pin", radial=Radial((5.0, 5.0, 0.0), (0.0, 0.0, 1.0), 1.0))
+    deck = tmp_path / "case.inp"
+    write_input(deck, mesh, (), [pin], {2: (1.0, 1.0, 2.0)})
+    lines = deck.read_text().splitlines()
+    assert lines[lines.index("*TRANSFORM, NSET=SUP0, TYPE=C") + 1] == "5,5,0,5,5,1"
+    boundary = lines[lines.index("*BOUNDARY") + 1 : lines.index("*CLOAD")]
+    assert boundary == ["SUP0,1,1"]
+    cload = lines[lines.index("*CLOAD") + 1 :]
+    load = {int(ln.split(",")[1]): float(ln.split(",")[2]) for ln in cload if ln.startswith("2,")}
+    assert load == pytest.approx({2: math.sqrt(2), 3: 2.0})  # tangential and axial at (10, 0, 0)
+    assert solve.push_directions(mesh, pin)[4] == pytest.approx((-math.sqrt(0.5), math.sqrt(0.5), 0.0))

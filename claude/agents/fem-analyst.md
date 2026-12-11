@@ -42,7 +42,8 @@ the part's JSON (relative to the repository root), which describe its modeling c
 - **Sustained** load cases (belt tension, springs) are judged against the creep-reduced strength,
   so they can govern over a larger peak case.
 - **Modeling limits:** supports are fixed constraints without friction; push-only ones only
-  push, on the faces that stay in contact; a support with `preload` is a screw's head seat:
+  push, on the faces that stay in contact; `radial` ones are a pin in a hole (held only along
+  the radius, push-only, free to turn and slide); a support with `preload` is a screw's head seat:
   the preload alone squeezes the part onto its base first, then the seat is held where it
   settled (a stiff screw),
   loads are spread over regions or act on a rigid body fastened to the part (its seats bonded:
@@ -124,7 +125,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
   the governing point is at the edge of a loaded or supported patch; supports are fixed
   constraints without friction (conservative, e.g. a clamped foot would really resist sliding),
   and a fixed support that pulls the part where it would lift off its base overstates the
-  stiffness (a push-only support is the fix); a couple applied as forces on a thin surface can ripple and overstate local
+  stiffness (a push-only support is the fix); a fixed patch on a pin's hole also resists turning,
+  so it takes part of the moment its stop should carry (compare the report's *Support reactions*
+  with statics; a `radial` support is the fix); a couple applied as forces on a thin surface can ripple and overstate local
   stress.
 - **Displacements** are checked per direction. Say which direction limits are exceeded and by
   how much, and whether that direction matters for the function (along a belt or load versus

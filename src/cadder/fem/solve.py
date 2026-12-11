@@ -101,10 +101,38 @@ def proportional(base: Forces, other: Forces, tol: float = 1e-6) -> float | None
 
 
 def held_along(support: Supports, supports: Sequence[Supports]) -> set[int]:
-    """The nodes the other, fixed ``supports`` hold along the push-only ``support``'s axis."""
+    """The nodes the other, fixed ``supports`` hold along the push-only ``support``'s axis (none
+    for a radial support: its nodes are none of another support's)."""
+    if support.radial is not None:
+        return set()
     axis = push_axis(support.pushes) if support.pushes is not None else None
     assert axis is not None
-    return {n for other in supports if other.pushes is None and other.constrain[axis] for n in other.nodes}
+    return {n for other in supports if not other.push_only and other.constrain[axis] for n in other.nodes}
+
+
+def push_directions(mesh: Mesh, support: Supports) -> dict[int, Vec3]:
+    """The direction a push-only ``support`` pushes the part at each of its nodes: its axis, or
+    the radius through the node."""
+    if support.radial is not None:
+        return {n: support.radial.push(mesh.nodes[n]) for n in support.nodes}
+    assert support.pushes is not None
+    return dict.fromkeys(support.nodes, support.pushes)
+
+
+def _along(vector: Sequence[float], direction: Sequence[float]) -> float:
+    """The component of ``vector`` along the unit ``direction``."""
+    return vector[0] * direction[0] + vector[1] * direction[1] + vector[2] * direction[2]
+
+
+def _largest_move(support: Supports, results: Results) -> float:
+    """The largest movement of any node along a push-only support's axis (a radial one's: in any
+    direction)."""
+    moves = results.displacement.values()
+    if support.radial is not None:
+        return max((float(np.linalg.norm(u)) for u in moves), default=0.0)
+    axis = push_axis(support.pushes) if support.pushes is not None else None
+    assert axis is not None
+    return max((abs(u[axis]) for u in moves), default=0.0)
 
 
 def update_contact(
@@ -112,18 +140,16 @@ def update_contact(
 ) -> list[Supports]:
     """The supports for the next solve: each push-only support (of ``supports``, as solved in
     ``active``) drops the boundary faces it pulls and takes back those pressed into its base (past
-    its clearance, if it has play).
+    its clearance, if it has play), each along the direction it pushes there (see :func:`push_directions`).
     Contact is judged per face (the net force on its nodes, each node's force shared among its
     faces in contact), not per node: under an even pressure a quadratic face's corner and
     mid-edge nodes carry forces of opposite sign. Equal to ``active`` once contact is found."""
     updated = []
     for support, current in zip(supports, active, strict=True):
-        axis = None if support.pushes is None else push_axis(support.pushes)
-        if axis is None:
+        if not support.push_only:
             updated.append(current)
             continue
-        assert support.pushes is not None
-        sign = support.pushes[axis]
+        toward = push_directions(mesh, support)
         held = held_along(support, supports)
         faces = [f.nodes for f in mesh.faces if support.nodes.issuperset(f.nodes)]
         touching = [f for f in faces if current.nodes.issuperset(f)]
@@ -132,18 +158,20 @@ def update_contact(
             for n in face:
                 shares[n] = shares.get(n, 0) + 1
         push = {
-            face: sum(results.reaction.get(n, (0.0, 0.0, 0.0))[axis] * sign / shares[n] for n in face if n not in held)
+            face: sum(
+                _along(results.reaction.get(n, (0.0, 0.0, 0.0)), toward[n]) / shares[n] for n in face if n not in held
+            )
             for face in touching
         }
         largest_push = max((abs(v) for v in push.values()), default=0.0)
-        largest_move = max((abs(u[axis]) for u in results.displacement.values()), default=0.0)
+        largest_move = _largest_move(support, results)
         kept = [face for face in touching if push[face] > PULL_TOL * largest_push]
         # pressed into its base: moved toward it past the support's play
         pressed = [
             face
             for face in faces
             if face not in push
-            and sum(results.displacement[n][axis] for n in face) * sign / len(face)
+            and sum(_along(results.displacement[n], toward[n]) for n in face) / len(face)
             < -support.clearance - PRESS_TOL * largest_move
         ]
         nodes = {n for face in kept + pressed for n in face} | (current.nodes & held)
@@ -158,7 +186,7 @@ def held_without_contact(mesh: Mesh, supports: Sequence[Supports]) -> bool:
     motion is left free), so its push-only ones may start out of contact."""
     rows = []
     for support in supports:
-        if support.pushes is not None:
+        if support.push_only:
             continue
         for n in support.nodes:
             x, y, z = mesh.nodes[n]
@@ -177,7 +205,7 @@ def map_contact(
     start for the fine mesh's contact search, which still settles it."""
     mapped = []
     for region, touching, support in zip(regions, contact, supports, strict=True):
-        if support.pushes is None:
+        if not support.push_only:
             mapped.append(support)
             continue
         coarse_faces = [f for f in coarse.faces if region.nodes.issuperset(f.nodes)]
@@ -231,7 +259,7 @@ def _solve_case(
     active = list(supports)
     if start is not None:
         active = [
-            s if s.pushes is None else dataclasses.replace(s, nodes=b.nodes)
+            s if not s.push_only else dataclasses.replace(s, nodes=b.nodes)
             for s, b in zip(supports, start, strict=True)
         ]
     elif held_without_contact(mesh, supports):
@@ -239,7 +267,7 @@ def _solve_case(
         # in contact everywhere would peel a lifted part off its base a row of faces per solve.
         active = [
             s
-            if s.pushes is None
+            if not s.push_only
             else dataclasses.replace(s, nodes=frozenset() if s.stiffness else s.nodes & held_along(s, supports))
             for s in supports
         ]
@@ -268,8 +296,8 @@ def _solve_case(
             return results, active, solves, slowest
         updated = update_contact(mesh, supports, active, results)
         changed = sum(len(a.nodes ^ u.nodes) for a, u in zip(active, updated, strict=True))
-        if any(s.pushes is not None for s in supports):
-            touching = sum(len(u.nodes) for s, u in zip(supports, updated, strict=True) if s.pushes is not None)
+        if any(s.push_only for s in supports):
+            touching = sum(len(u.nodes) for s, u in zip(supports, updated, strict=True) if s.push_only)
             log(f"    {name} pass {solves}: {changed} push-only nodes changed, {touching} in contact ({took})")
         else:
             log(f"    {name}: solved ({took})")
@@ -320,6 +348,13 @@ def solve_cases(
     # hold it (CalculiX can't do both)
     tied = frozenset().union(*(t.nodes for t in ties))
     supports = [dataclasses.replace(s, nodes=s.nodes - tied) for s in supports]
+    # a radial support's nodes take cylindrical axes: a node another support holds stays that one's
+    supports = [
+        dataclasses.replace(s, nodes=s.nodes.difference(*(o.nodes for o in supports if o is not s)))
+        if s.radial is not None
+        else s
+        for s in supports
+    ]
     # a node held by a support or a rigid body is not tied as well (CalculiX can't do both)
     held = set().union(*(s.nodes for s in supports), *(t.nodes for t in ties))
     bonds = [dataclasses.replace(b, nodes=b.nodes - held) for b in bonds]
@@ -333,7 +368,7 @@ def solve_cases(
 
     # each run factors its own matrix: the pool lends the memory for as many at once as it can spare
     unknowns = 3 * len(mesh.nodes)
-    push_only = any(s.pushes is not None for s in supports)
+    push_only = any(s.push_only for s in supports)
     # a gap closes under a larger load: the contact of a support with play doesn't scale with it
     scalable = not any(s.clearance for s in supports)
     regions = supports
@@ -454,7 +489,7 @@ def _seed(
 ) -> list[Supports]:
     """The contact a case ended with on the ``seed``'s mesh, as a start on ``mesh``."""
     mapped = map_contact(seed.mesh, seed.regions, contact, mesh, supports)
-    touching = sum(len(m.nodes) for s, m in zip(supports, mapped, strict=True) if s.pushes is not None)
+    touching = sum(len(m.nodes) for s, m in zip(supports, mapped, strict=True) if s.push_only)
     log(f"    {name}: contact search starts from the {len(seed.mesh.tets)}-tet mesh's ({touching} nodes)")
     return mapped
 
@@ -464,7 +499,7 @@ def _contact_notes(name: str, supports: Sequence[Supports], active: Sequence[Sup
     return [
         f"{name}: {len(now.nodes) / len(whole.nodes):.0%} of push-only support {whole.name} in contact"
         for whole, now in zip(supports, active, strict=True)
-        if whole.pushes is not None
+        if whole.push_only
     ]
 
 
