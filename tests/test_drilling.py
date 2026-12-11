@@ -7,7 +7,7 @@ import pytest
 from pythonscad import cube
 
 from cadder.drawing import SvgDrawing
-from cadder.drilling import SIDE_UNDER, DrilledBoard, Hole
+from cadder.drilling import SIDE_UNDER, DrilledBoard, DrillingSheets, Hole
 from cadder.testing import contains, volume
 
 BOARD = DrilledBoard(
@@ -40,7 +40,7 @@ def test_cutters_drill_through_countersink_and_stop_blind_holes():
 
 def test_files_list_every_hole(tmp_path):
     drawn = []
-    svg, template, sheets, table = BOARD.write(tmp_path, drawn.append)
+    svg, template, sheets, table = DrillingSheets(BOARD).write(tmp_path, drawn.append)
     assert svg.name == "test-panel-layout.svg"
     root = ET.parse(svg).getroot()
     assert (root.get("width"), root.get("height")) == ("200mm", "100mm")
@@ -60,12 +60,12 @@ def test_hole_note_lists_countersink_and_depth():
 
 @pytest.mark.parametrize("sheet", range(3))
 def test_dimension_sheets_are_a4(sheet):
-    page = BOARD.dimension_sheets()[sheet]
+    page = DrillingSheets(BOARD).dimension_sheets()[sheet]
     root = ET.fromstring(page.to_svg())
     assert (root.get("width"), root.get("height")) == ("210mm", "297mm")
 
 
 def test_board_draws_its_own_outlines(tmp_path):
     drawn = []
-    replace(BOARD, outlines=drawn.append).write(tmp_path)
+    DrillingSheets(replace(BOARD, outlines=drawn.append)).write(tmp_path)
     assert len(drawn) == 2  # the SVG and the A0 PDF

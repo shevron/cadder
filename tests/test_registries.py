@@ -36,5 +36,6 @@ def test_bad_registry_string_fails_when_read():
 
 
 def test_material_library_beside_a_module():
-    assert MaterialLibrary(HERE / "materials.toml", HERE / "profiles") == LIBRARY
+    library = MaterialLibrary(HERE / "materials.toml", HERE / "profiles")
+    assert (library.materials_file, library.profiles_dir) == (LIBRARY.materials_file, LIBRARY.profiles_dir)
     assert LIBRARY.profile().material in LIBRARY.material_names()
