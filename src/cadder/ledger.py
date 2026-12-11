@@ -41,7 +41,10 @@ def managed(part: Part) -> bool:
 @dataclass(frozen=True)
 class IpnLedger:
     """The numbers of a project's custom parts, by part name (:attr:`parts`; :attr:`retired` are the
-    numbers of parts that are gone)."""
+    numbers of parts that are gone).
+
+    A value: the two mappings are the ledger, :meth:`synced` returns a new one, and :meth:`load`
+    and :meth:`write` only convert it from and to its file."""
 
     parts: Mapping[str, str] = field(default_factory=dict)
     retired: Mapping[str, str] = field(default_factory=dict)
