@@ -91,8 +91,10 @@ def test_rectify_recovers_the_camera(rect: Rectification) -> None:
 
 
 def test_sidecar_round_trips(photo: Path, rect: Rectification) -> None:
-    again = Rectification.load(photo.parent / "part.rect.json")
-    assert again == rect
+    sidecar = photo.parent / "part.rect.json"
+    again = Rectification.load(sidecar)
+    assert again.to_json() == rect.to_json() == sidecar.read_text()
+    assert again.region == rect.region and again.board == rect.board  # tuples and the board come back
     assert (photo.parent / again.source).resolve() == photo.resolve()
 
 
@@ -138,8 +140,6 @@ def test_parallax_correction_round_trips(rect: Rectification) -> None:
 
 
 def test_triangulate_finds_the_height(rect: Rectification) -> None:
-    from dataclasses import replace
-
     from cadder.photo.target import triangulate
 
     truth = np.array([[60.0, 70.0, 8.0]])
@@ -147,7 +147,8 @@ def test_triangulate_finds_the_height(rect: Rectification) -> None:
     _, rvec, _ = _pose()
     rotation, _ = cv2.Rodrigues(rvec)
     other_center = BOARD.flip_frame((CAMERA + np.array([60.0, -20.0, 0.0]))[None, :])[0]
-    other = replace(rect, rvec=rect.rvec, tvec=(-rotation @ other_center).tolist())
+    other = Rectification.from_json(rect.to_json())
+    other.tvec = (-rotation @ other_center).tolist()
     views = [(v, v.to_plane(v.project(truth), 0.0)[0]) for v in (rect, other)]
     point, miss = triangulate(views)
     assert np.allclose(point, truth[0], atol=1e-6)
