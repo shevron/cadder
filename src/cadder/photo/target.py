@@ -220,29 +220,51 @@ def detect(image: BGR, board: Board) -> tuple[Points, Points]:
     return board.flip_frame(board_points), np.asarray(img, dtype=np.float64).reshape(-1, 2)
 
 
-@dataclass
 class Rectification:
     """A photo's camera pose on the target and the rectified image made from it (JSON sidecar).
 
     ``rvec``/``tvec`` are OpenCV's pose of the board frame in camera coordinates; use the
     methods, which work in the target frame.
+
+    A plain class, not a dataclass: its purpose is the projection maths between the photo, the
+    target and the rectified image, and :func:`rectify` fills it in as it goes (notes, scale,
+    image name). Its record is the sidecar: :meth:`to_json` and :meth:`from_json`.
     """
 
-    source: str  #: the photo, relative to the sidecar's folder
-    image_size: tuple[int, int]  #: photo width, height (px)
-    board: Board
-    camera_matrix: list[list[float]]
-    rvec: list[float]
-    tvec: list[float]
-    corners: int  #: ChArUco corners used
-    rms_px: float  #: reprojection error of the pose
-    focal: dict[str, float | str | None]  #: used, source (exif/fit/given), exif, fit
-    plane_height: float = 0.0  #: the rectified plane's height above the paper (mm)
-    px_per_mm: float = 0.0
-    region: tuple[float, float, float, float] = (0, 0, 0, 0)  #: x0, y0, x1, y1 (target mm)
-    image: str = ""  #: the rectified image's file name (next to the sidecar)
-    notes: list[str] = field(default_factory=list)
-    dist: list[float] = field(default_factory=lambda: [0.0] * 5)  #: lens distortion (OpenCV)
+    def __init__(
+        self,
+        *,
+        source: str,
+        image_size: tuple[int, int],
+        board: Board,
+        camera_matrix: list[list[float]],
+        rvec: list[float],
+        tvec: list[float],
+        corners: int,
+        rms_px: float,
+        focal: dict[str, float | str | None],
+        plane_height: float = 0.0,
+        px_per_mm: float = 0.0,
+        region: tuple[float, float, float, float] = (0, 0, 0, 0),
+        image: str = "",
+        notes: list[str] | None = None,
+        dist: list[float] | None = None,
+    ) -> None:
+        self.source = source  #: the photo, relative to the sidecar's folder
+        self.image_size = image_size  #: photo width, height (px)
+        self.board = board
+        self.camera_matrix = camera_matrix
+        self.rvec = rvec
+        self.tvec = tvec
+        self.corners = corners  #: ChArUco corners used
+        self.rms_px = rms_px  #: reprojection error of the pose
+        self.focal = focal  #: used, source (exif/fit/given), exif, fit
+        self.plane_height = plane_height  #: the rectified plane's height above the paper (mm)
+        self.px_per_mm = px_per_mm
+        self.region = region  #: x0, y0, x1, y1 (target mm)
+        self.image = image  #: the rectified image's file name (next to the sidecar)
+        self.notes = [] if notes is None else notes
+        self.dist = [0.0] * 5 if dist is None else dist  #: lens distortion (OpenCV)
 
     # -- geometry --------------------------------------------------------------------------
 
@@ -364,7 +386,24 @@ class Rectification:
 
     def to_json(self) -> str:
         """The sidecar's JSON text."""
-        return json.dumps(asdict(self), indent=2)
+        data = {
+            "source": self.source,
+            "image_size": self.image_size,
+            "board": asdict(self.board),
+            "camera_matrix": self.camera_matrix,
+            "rvec": self.rvec,
+            "tvec": self.tvec,
+            "corners": self.corners,
+            "rms_px": self.rms_px,
+            "focal": self.focal,
+            "plane_height": self.plane_height,
+            "px_per_mm": self.px_per_mm,
+            "region": self.region,
+            "image": self.image,
+            "notes": self.notes,
+            "dist": self.dist,
+        }
+        return json.dumps(data, indent=2)
 
     @classmethod
     def from_json(cls, text: str) -> Rectification:

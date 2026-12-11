@@ -38,15 +38,31 @@ class TriFace:
     area: float
 
 
-@dataclass
 class Mesh:
-    """A quadratic tetrahedral mesh (CalculiX C3D10 node order) with its boundary faces."""
+    """A quadratic tetrahedral mesh (CalculiX C3D10 node order) with its boundary faces.
 
-    nodes: dict[int, Vec3]
-    tets: list[tuple[int, ...]]
-    faces: list[TriFace]
-    size: float
-    strategy: int = 0  #: index into ATTEMPTS that produced it
+    A plain class, not a dataclass: a mesh is a large mutable collection (``strategy`` is set
+    after meshing, the face arrays are cached on first use), so value equality over every node
+    and element would be expensive and means nothing; two meshes are the same only if they are
+    one object.
+    """
+
+    def __init__(
+        self,
+        nodes: dict[int, Vec3],
+        tets: list[tuple[int, ...]],
+        faces: list[TriFace],
+        size: float,
+        strategy: int = 0,
+    ) -> None:
+        self.nodes = nodes
+        self.tets = tets
+        self.faces = faces
+        self.size = size
+        self.strategy = strategy  #: index into ATTEMPTS that produced it
+
+    def __repr__(self) -> str:
+        return f"Mesh({len(self.nodes)} nodes, {len(self.tets)} tets, {len(self.faces)} faces, size {self.size:g})"
 
     @property
     def mesher(self) -> str:

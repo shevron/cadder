@@ -109,6 +109,15 @@ def test_quadratic_tetrahedra_have_their_mid_edge_nodes_in_calculix_order():
     assert boundary_volume(mesh) == pytest.approx(1 / 6)
 
 
+def test_a_mesh_is_equal_only_to_itself_and_says_its_size():
+    points = np.array([(0.0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
+    one, other = (quadratic_mesh(points, np.array([[0, 1, 2, 3]], dtype=np.int32), 1.0) for _ in range(2))
+
+    assert one.nodes == other.nodes and one != other  # no comparing every node
+    assert len({one, other}) == 2
+    assert repr(one) == "Mesh(10 nodes, 1 tets, 4 faces, size 1)"
+
+
 @needs_solvers
 def test_a_beam_meshed_by_ftetwild_bends_as_theory_says_and_the_result_says_how_it_was_meshed(tmp_path, monkeypatch):
     def gmsh_fails(*_: object) -> Mesh:
