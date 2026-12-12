@@ -21,11 +21,13 @@ from cadder.cli import stopped_by_signals
 from cadder.fem import ccx, pool, solve
 from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
+    Body,
     DeckError,
     Radial,
     Results,
     RigidTie,
     SolveCancelledError,
+    SolverMaterial,
     SolverMissingError,
     SolverTimeoutError,
     Supports,
@@ -1069,6 +1071,37 @@ def test_a_part_held_by_an_elastic_support_moves_by_its_load_over_the_stiffness(
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]  # the springs balance it
     stretch = next(c.value for c in result.criteria if c.name == "tip")
     assert stretch == pytest.approx(1.0, rel=0.02)
+
+
+@needs_solvers
+@pytest.mark.parametrize("nodal_stiffness", [270.0, 3e9])
+def test_calculix_reads_a_spring_of_any_stiffness(tmp_path, nodal_stiffness):
+    """CalculiX takes a ``*SPRING`` stiffness without a decimal point (270, 3e+09) for no data."""
+    nodes = {
+        1: (0.0, 0.0, 0.0),
+        2: (10.0, 0.0, 0.0),
+        3: (0.0, 10.0, 0.0),
+        4: (0.0, 0.0, 10.0),
+        5: (5.0, 0.0, 0.0),
+        6: (5.0, 5.0, 0.0),
+        7: (0.0, 5.0, 0.0),
+        8: (0.0, 0.0, 5.0),
+        9: (5.0, 0.0, 5.0),
+        10: (0.0, 5.0, 5.0),
+    }
+    base = TriFace((1, 2, 3, 5, 6, 7), (10 / 3, 10 / 3, 0), (0, 0, -1), 50.0)
+    mesh = Mesh(nodes, [tuple(range(1, 11))], [base], 10.0)
+    body = Body("block", SolverMaterial(2000.0, 2000.0, 0.3, 0.3, 770.0, 1.0), (0.0, 0.0, 1.0), range(1))
+    springs_per_face = 3
+    bed = nodal_stiffness * springs_per_face / base.area
+    supports = [
+        Supports(frozenset(base.nodes), (False, False, True), "bed", stiffness=bed),
+        Supports(frozenset({1, 2, 3}), (True, True, False), "guide"),
+    ]
+    deck = tmp_path / "case.inp"
+    write_input(deck, mesh, [body], supports, {4: (0.0, 0.0, -LOAD_N)})
+    displacement = run_ccx(deck).displacement
+    assert nodal_stiffness * sum(displacement[n][2] for n in (5, 6, 7)) == pytest.approx(-LOAD_N, rel=1e-3)
 
 
 def test_bending_is_judged_against_the_bending_strength_and_the_section_mean_against_tension():

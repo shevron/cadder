@@ -425,7 +425,7 @@ def write_input(
             f"{element},{spring.node}",
             f"*SPRING, ELSET=SPR{element}",
             str(spring.axis + 1),
-            f"{spring.stiffness:.8g}",
+            f"{spring.stiffness:#.8g}",  # "#": without a decimal point CalculiX reads no data
         ]
         if spring.offset:
             loads.setdefault(spring.node, [0.0, 0.0, 0.0])[spring.axis] += spring.stiffness * spring.offset
