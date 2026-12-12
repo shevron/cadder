@@ -19,7 +19,7 @@ from pythonscad import cube, cylinder, export
 from beams import LOAD_N, H, L, W, pinned_beam_spec
 from cadder.cli import stopped_by_signals
 from cadder.fem import ccx, pool, solve
-from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
+from cadder.fem.applied import SpecError, force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
     Body,
     DeckError,
@@ -1024,31 +1024,67 @@ def test_a_stiffness_is_positive_not_on_a_preloaded_seat_and_serialized_only_whe
     assert plain(dataclasses.replace(base, stiffness_n_mm3=10))["stiffness_n_mm3"] == 10
 
 
-@needs_solvers
-@pytest.mark.parametrize("clearance", [0.0, 0.5])
-def test_a_part_sinks_into_an_elastic_seat_by_its_load_over_the_seat_stiffness(tmp_path, clearance):
-    stl = tmp_path / "beam.stl"
-    export(cube([L, W, H]), str(stl))
-    options = RunOptions(size=4.0, refine="never", graded=False)
-    beam = resting_beam_part(-LOAD_N)
+def seated_beam_part(load_z: float, clearance: float) -> PrintedPart:
+    """The resting beam of :func:`resting_beam_part` on an elastic seat with play, pushed by
+    ``load_z`` on its top (up > 0). Its wall holds it only along and across: the seat alone
+    carries it."""
+    beam = resting_beam_part(load_z)
     assert beam.fem is not None
     wall, base = beam.fem.supports
     stiffness = LOAD_N / (L * W)  # 1 mm of sinking under the load spread over the whole underside
     top = Box((-1, -1, H - 0.5), (L + 1, W + 1, H + 0.5), facing=(0, 0, 1))
     spec = dataclasses.replace(
         beam.fem,
-        load_cases=(LoadCase("tip", "", (Force(top, (0, 0, -LOAD_N)),), "test"),),
-        # the wall holds it only along and across: the seat alone carries it
+        load_cases=(LoadCase("tip", "", (Force(top, (0, 0, load_z)),), "test"),),
         supports=(
             dataclasses.replace(wall, constrain=(True, True, False)),
             dataclasses.replace(base, stiffness_n_mm3=stiffness, clearance_mm=clearance),
         ),
     )
-    result = analyze(dataclasses.replace(beam, fem=spec), tmp_path / "seat", options, lambda _: None, stl)
+    return dataclasses.replace(beam, fem=spec)
+
+
+#: The beam's box as 12 triangles of its corners (bits: x = L, y = W, z = H), with the diagonals
+#: and order another geometry backend writes. gmsh's mesh of it is one on which CalculiX solves a
+#: system with nothing holding the beam along z to a movement of 1e11 mm instead of failing.
+SHUFFLED_BOX = "756 762 157 213 173 465 372 045 064 260 510 012"
+
+
+def write_box_stl(path: Path, triangles: str) -> None:
+    corners = {str(i): (L * (i >> 2 & 1), W * (i >> 1 & 1), H * (i & 1)) for i in range(8)}
+    facets = (
+        "facet normal 0 0 0\n outer loop\n"
+        + "".join(f"  vertex {' '.join(map(str, corners[i]))}\n" for i in triangle)
+        + " endloop\nendfacet\n"
+        for triangle in triangles.split()
+    )
+    path.write_text(f"solid box\n{''.join(facets)}endsolid box\n")
+
+
+@needs_solvers
+@pytest.mark.parametrize("triangles", [None, SHUFFLED_BOX], ids=["exported", "shuffled"])
+@pytest.mark.parametrize("clearance", [0.0, 0.5])
+def test_a_part_sinks_into_an_elastic_seat_by_its_load_over_the_seat_stiffness(tmp_path, clearance, triangles):
+    stl = tmp_path / "beam.stl"
+    if triangles is None:
+        export(cube([L, W, H]), str(stl))
+    else:
+        write_box_stl(stl, triangles)
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    result = analyze(seated_beam_part(-LOAD_N, clearance), tmp_path / "seat", options, lambda _: None, stl)
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]  # the seat balances it
     sink = next(c.value for c in result.criteria if c.name == "tip")
     assert sink == pytest.approx(1.0 + clearance, rel=0.02)
     assert any("100% of push-only support base in contact" in n for n in result.notes)
+
+
+@needs_solvers
+def test_a_load_that_lifts_a_part_off_the_only_support_along_it_is_a_spec_error(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    with pytest.raises(SpecError, match=r"nothing holds the part.*slide along \(0, 0, 1\)"):
+        analyze(seated_beam_part(LOAD_N, 0.5), tmp_path / "lift", options, lambda _: None, stl)
 
 
 @needs_solvers

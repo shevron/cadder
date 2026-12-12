@@ -134,11 +134,13 @@ def _null_space(matrix: NDArray[np.float64], relative: bool = True) -> NDArray[n
     return basis
 
 
-def free_motions(holds: Sequence[Hold]) -> list[str]:
-    """The rigid-body motions ``holds`` leave free, described; empty if they hold the part."""
+def null_motions(holds: Sequence[Hold]) -> tuple[NDArray[np.float64], NDArray[np.float64], float]:
+    """The rigid-body motions ``holds`` leave free, as an orthonormal basis (columns ``(t, w)``;
+    none if they hold the part) about ``center`` with a length ``scale``: a point ``p`` then moves
+    by ``t + w × (p - center) / scale``."""
     holds = [h for h in holds if len(h.points)]
     if not holds:
-        return ["move in any direction and turn about any axis"]
+        return np.eye(6), np.zeros(3), 1.0
     every = np.concatenate([h.points for h in holds])
     center = every.mean(axis=0)
     scale = max(float(np.sqrt(((every - center) ** 2).sum(axis=1).mean())), 1e-9)
@@ -146,7 +148,15 @@ def free_motions(holds: Sequence[Hold]) -> list[str]:
     for hold in holds:
         arms = np.cross(hold.points - center, hold.directions) / scale
         rows.append(np.hstack([hold.directions, arms]) / math.sqrt(len(hold.points)))
-    free = _null_space(np.concatenate(rows))
+    return _null_space(np.concatenate(rows)), center, scale
+
+
+def free_motions(holds: Sequence[Hold]) -> list[str]:
+    """The rigid-body motions ``holds`` leave free, described; empty if they hold the part."""
+    holds = [h for h in holds if len(h.points)]
+    if not holds:
+        return ["move in any direction and turn about any axis"]
+    free, center, scale = null_motions(holds)
     if not free.shape[1]:
         return []
     sliding = _null_space(free[3:], relative=False)  # the free motions are unit vectors

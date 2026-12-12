@@ -77,7 +77,16 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   The answer is the same either way, up to faces at the contact's edge that carry next to nothing. The log shows, per pass, how many nodes changed and how many
   are in contact. The report notes how much of each
   push-only support stayed in contact. Its stress peaks at the edge of that contact, not at the edge of the
-  region, so strength is judged away from the contact's outline (as from any patch edge). With
+  region, so strength is judged away from the contact's outline (as from any patch edge).
+
+  No solve is run with the part free to move. A state can leave it so: a support with play starts
+  off the part, and the search can let go of every face that holds one direction. CalculiX does
+  not reliably notice such a singular system. It may return movements of 1e11 mm whose sign
+  depends on round-off and on the mesh, so the same input then gives a different contact each
+  run. Before every solve, the faces that the load drives into their base are therefore taken into
+  contact (where the load drives the free motion neither way, one side's faces). If no push-only
+  support resists the motion, the check stops with a spec error: the load lifts the part off, and
+  something else must hold it in that direction. With
   `clearance_mm` the support has play: its base is that far from the part, which touches it only
   after moving that far toward it (a tread in a housing, a slide in its guide). A rigid base's
   sharp edge puts a stress peak in the part that grows as the mesh gets finer; where the base is

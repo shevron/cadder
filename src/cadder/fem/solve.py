@@ -24,10 +24,13 @@ from cadder.fem.ccx import (
     SolverTimeoutError,
     Supports,
     run_ccx,
+    spring_axes,
+    springs,
     with_spring_reactions,
     write_input,
 )
 from cadder.fem.mesh import Mesh, TriFace
+from cadder.fem.mobility import Hold, free_motions, null_motions
 from cadder.part import FemSpec, force_axis, push_axis
 from cadder.types import Vec3
 
@@ -38,6 +41,8 @@ MAX_CONTACT_SOLVES = 40
 #: A push-only face is released when it pulls more than this share of the largest face force, and
 #: taken back when it moves into its base by more than this share of the largest movement.
 PULL_TOL, PRESS_TOL = 1e-3, 1e-3
+#: A load drives a free motion when its work along it is more than this share of the whole load's size.
+DRIVE_TOL = 1e-6
 #: Longest wait (s) on the load cases solving in parallel before an interrupt (Ctrl-C) is seen.
 WAIT_SLICE_S = 0.5
 #: Memory (GB) one run of CalculiX's direct solver (SPOOLES) takes: ``GB · (unknowns / AT) ^
@@ -181,19 +186,108 @@ def update_contact(
     return updated
 
 
-def held_without_contact(mesh: Mesh, supports: Sequence[Supports]) -> bool:
+def holds(mesh: Mesh, supports: Sequence[Supports], ties: Sequence[RigidTie] = ()) -> list[Hold]:
+    """What holds the part in the deck of ``supports`` and ``ties``: each node along the axes it
+    is held rigidly, each spring's node along its axis, a radial support's along its radius."""
+    rigid = applied.held_axes([s for s in supports if s.radial is None], ties, springs=False)
+    points = {**mesh.nodes, **{t.reference_node: t.point for t in ties}}
+    axes: list[Vec3] = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+    rows = [(points[n], axes[i]) for n, held in rigid.items() for i in range(3) if held[i]]
+    for support in supports:
+        if support.radial is not None:
+            rows += [(mesh.nodes[n], support.radial.push(mesh.nodes[n])) for n in support.nodes]
+    if any(spring_axes(s) for s in supports):
+        rows += [(mesh.nodes[s.node], axes[s.axis]) for s in springs(mesh, supports)]
+    if not rows:
+        return []
+    return [Hold("supports", np.array([p for p, _ in rows]), np.array([d for _, d in rows]))]
+
+
+def held_without_contact(mesh: Mesh, supports: Sequence[Supports], ties: Sequence[RigidTie] = ()) -> bool:
     """Whether the supports that are not push-only hold the part still on their own (no rigid
     motion is left free), so its push-only ones may start out of contact."""
-    rows = []
-    for support in supports:
-        if support.push_only:
-            continue
-        for n in support.nodes:
-            x, y, z = mesh.nodes[n]
-            # the node's motion along each constrained axis under the 3 shifts and 3 small turns
-            motion = ((1, 0, 0, 0, z, -y), (0, 1, 0, -z, 0, x), (0, 0, 1, y, -x, 0))
-            rows += [motion[i] for i in range(3) if support.constrain[i]]
-    return len(rows) >= 6 and int(np.linalg.matrix_rank(np.array(rows, dtype=float))) == 6
+    return not null_motions(holds(mesh, [s for s in supports if not s.push_only], ties))[0].shape[1]
+
+
+def hold_part(
+    name: str,
+    mesh: Mesh,
+    supports: Sequence[Supports],
+    active: Sequence[Supports],
+    ties: Sequence[RigidTie],
+    load: Forces,
+) -> list[Supports]:
+    """``active`` with enough of the push-only supports (of ``supports``, their whole regions) in
+    contact to hold the part. A state that leaves it free to move must not be solved: CalculiX
+    need not notice the singular system, and returns movements set by round-off. So contact is
+    taken on the faces the ``load`` (of case ``name``: nodal forces, the ties' couples included)
+    drives the part into; where it drives it neither way, on the faces of one side. Raises
+    :class:`~cadder.fem.applied.SpecError` if no push-only support resists."""
+    active = list(active)
+    positions = {**mesh.nodes, **{t.reference_node: t.point for t in ties}}
+    couples = {t.rotation_node for t in ties}
+    while True:
+        free, center, scale = null_motions(holds(mesh, active, ties))
+        if not free.shape[1]:
+            return active
+        work = np.zeros(6)  # the load's work along a unit shift and turn
+        size = 0.0
+        for n, f in load.items():
+            if n in couples:
+                work[3:] += np.array(f) / scale
+                size += float(np.linalg.norm(f)) / scale
+            else:
+                work[:3] += f
+                work[3:] += np.cross(np.array(positions[n]) - center, f) / scale
+                size += float(np.linalg.norm(f))
+        drive = free @ (free.T @ work)
+        if np.linalg.norm(drive) > DRIVE_TOL * size:
+            motions = [drive]
+        else:  # nothing moves it along the free motions: rest it against one side
+            first = free[:, 0] * np.sign(free[np.argmax(np.abs(free[:, 0])), 0])
+            motions = [first, -first]
+        for motion in motions:
+            resisting = [
+                _take_contact(mesh, s, a, supports, motion, center, scale)
+                for s, a in zip(supports, active, strict=True)
+            ]
+            if resisting != active:
+                active = resisting
+                break
+        else:
+            left = "; ".join(free_motions(holds(mesh, active, ties)))
+            raise applied.SpecError(
+                f"{name}: nothing holds the part against its loads: it can {left}, and no push-only support resists"
+            )
+
+
+def _take_contact(
+    mesh: Mesh,
+    support: Supports,
+    current: Supports,
+    supports: Sequence[Supports],
+    motion: NDArray[np.float64],
+    center: NDArray[np.float64],
+    scale: float,
+) -> Supports:
+    """``current`` with the faces of the push-only ``support`` that the rigid ``motion`` (see
+    :func:`~cadder.fem.mobility.null_motions`) moves into their base taken into contact."""
+    if not support.push_only or not support.nodes:
+        return current
+    toward = push_directions(mesh, support)
+    nodes = sorted(support.nodes)
+    moves = motion[:3] + np.cross(motion[3:], np.array([mesh.nodes[n] for n in nodes]) - center) / scale
+    into = {n: -_along(move, toward[n]) for n, move in zip(nodes, moves, strict=True)}
+    least = DRIVE_TOL * float(np.linalg.norm(moves, axis=1).max())
+    taken = {
+        n
+        for f in mesh.faces
+        if support.nodes.issuperset(f.nodes) and sum(into[n] for n in f.nodes) / len(f.nodes) > least
+        for n in f.nodes
+    }
+    if support.clearance or support.stiffness:  # as in update_contact
+        taken -= held_along(support, supports)
+    return dataclasses.replace(current, nodes=current.nodes | taken)
 
 
 def map_contact(
@@ -262,7 +356,7 @@ def _solve_case(
             s if not s.push_only else dataclasses.replace(s, nodes=b.nodes)
             for s, b in zip(supports, start, strict=True)
         ]
-    elif held_without_contact(mesh, supports):
+    elif held_without_contact(mesh, supports, ties):
         # start out of contact: a face is taken back where the part presses into its base. Starting
         # in contact everywhere would peel a lifted part off its base a row of faces per solve.
         active = [
@@ -275,6 +369,14 @@ def _solve_case(
         # a support with play starts off the part, whatever the others do: in contact, its nodes
         # would be put its whole play away from where they are
         active = [dataclasses.replace(s, nodes=frozenset()) if s.clearance else s for s in active]
+    load = dict(forces[name])
+    acceleration = accelerations[name]
+    if acceleration is not None:
+        for n, f in applied.body_forces(mesh, bodies, acceleration).items():
+            old = load.get(n, (0.0, 0.0, 0.0))
+            load[n] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
+    held = partial(hold_part, name, mesh, supports, ties=ties, load=load)
+    active = held(active)
     seen: list[list[Supports]] = []
     changes: list[int] = []  # for each state in ``seen``, the nodes its own solve would change
     settle_on: list[Supports] | None = None  # a cycle's state, solved once more and kept
@@ -294,7 +396,7 @@ def _solve_case(
         took = f"{time.monotonic() - began:.0f} s, {results.cpu_s:.0f} CPU s"
         if settle_on is not None:
             return results, active, solves, slowest
-        updated = update_contact(mesh, supports, active, results)
+        updated = held(update_contact(mesh, supports, active, results))
         changed = sum(len(a.nodes ^ u.nodes) for a, u in zip(active, updated, strict=True))
         if any(s.push_only for s in supports):
             touching = sum(len(u.nodes) for s, u in zip(supports, updated, strict=True) if s.push_only)
