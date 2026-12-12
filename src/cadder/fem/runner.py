@@ -57,6 +57,7 @@ from cadder.fem.mesh import (
     nodes_in_region,
     patch_edge_nodes,
 )
+from cadder.fem.mobility import mechanism
 from cadder.fem.solve import Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl
 from cadder.fem.summary import block, summary_of
@@ -951,6 +952,9 @@ def analyze(
         for piece, c in zip(subject.pieces, cleans, strict=True)
     ]
     stls = [c.path for c in cleans]
+    free = mechanism(spec, stls, min(sizes.near for sizes in size_fields))
+    if free is not None:
+        raise applied.SpecError(f"{subject.name}: {free}")
 
     rough = _rough_contact(subject, stls, size_fields, work, options, log)
     first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough)

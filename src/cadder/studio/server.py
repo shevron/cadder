@@ -30,6 +30,7 @@ import importlib.util
 import json
 import threading
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -51,19 +52,20 @@ STATIC_DIR = Path(__file__).parent / "static"
 FEM_FILES = {".png": "image/png", ".md": "text/plain; charset=utf-8", ".json": "application/json"}
 
 
+@dataclass(eq=False)
 class _State:
-    """What the app keeps between requests."""
+    """What the app keeps between requests. Mutable, since the requests update it; one per app,
+    so it compares by identity."""
 
-    def __init__(self, worker: Worker, folders: list[Path]) -> None:
-        self.worker = worker
-        self.folders = folders
-        self.diff: DiffJob | None = None  #: the Changes tab's latest diff
-        self.fem: FemJob | None = None  #: the latest FEM check started from the page
-        self.fem_folder: Path | None = None  #: where the official FEM results are (asked once)
-        #: current geometry hashes of parts, by part name and sources hash
-        self.geometry: dict[tuple[str, str], str] = {}
-        self.loaded = sources_hash(folders)  #: the sources the worker loads
-        self.changed = False  #: the sources changed since the worker started
+    worker: Worker
+    folders: list[Path]
+    loaded: str  #: hash of the sources the worker loads
+    diff: DiffJob | None = None  #: the Changes tab's latest diff
+    fem: FemJob | None = None  #: the latest FEM check started from the page
+    fem_folder: Path | None = None  #: where the official FEM results are (asked once)
+    #: current geometry hashes of parts, by part name and sources hash
+    geometry: dict[tuple[str, str], str] = field(default_factory=dict)
+    changed: bool = False  #: the sources changed since the worker started
 
 
 def create_app(
@@ -76,7 +78,8 @@ def create_app(
 ) -> FastAPI:
     """The studio app for the project ``spec`` (at ``root``). ``watch``: notice source changes
     (the page then offers a reload)."""
-    state = _State(Worker(spec, root / "build" / "studio" / "meshes"), source_folders(root, source_dirs))
+    folders = source_folders(root, source_dirs)
+    state = _State(Worker(spec, root / "build" / "studio" / "meshes"), folders, sources_hash(folders))
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

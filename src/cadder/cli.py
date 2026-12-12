@@ -683,6 +683,8 @@ def write_drilling(project: Project, names: Iterable[str] | None = None, out: Pa
     the project's ``drilling`` folder); returns the paths."""
     from dataclasses import replace
 
+    from cadder.drilling import DrillingSheets
+
     boards = project.drilled_boards()
     folder = out or project.path("drilling")
     written: list[Path] = []
@@ -690,7 +692,7 @@ def write_drilling(project: Project, names: Iterable[str] | None = None, out: Pa
         board = boards[name]
         if not board.command:
             board = replace(board, command=f"`cadder drilling {name}`")
-        for path in board.write(folder):
+        for path in DrillingSheets(board).write(folder):
             typer.echo(f"wrote {shown(project, path)}")
             written.append(path)
     return written

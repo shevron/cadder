@@ -284,3 +284,14 @@ def test_a_leveling_foot_stands_on_its_pad_with_its_stud_up():
     assert foot.handle("stud").origin == pytest.approx((0, 0, 18))
     with pytest.raises(ValueError):
         LevelingFoot(8, 25, 6, 18, 5000)  # a pad narrower than its stud
+
+
+def test_name_description_and_handles_follow_the_spec():
+    """They are Component fields set from the spec: a copy with another spec gets its own."""
+    screw = SocketHeadScrew(5, 42)
+    longer = dataclasses.replace(screw, length=50)
+    assert longer.name != screw.name and longer.description != screw.description
+    assert longer.handle("tip").origin[2] == pytest.approx(-50)
+    with pytest.raises(TypeError, match="init=False"):
+        dataclasses.replace(screw, name="other")
+    assert hash(screw) == hash(SocketHeadScrew(5, 42))

@@ -1,0 +1,243 @@
+"""Whether a part's supports hold it: the rigid-body motions they leave free (a mechanism).
+
+Each held point and direction is a constraint on the part's rigid-body motion (a translation
+``t`` and a small rotation ``w`` about a reference point ``c``): the point ``p`` moves along the
+direction ``d`` by ``d · t + ((p - c) × d) · w``. The supports hold the part when these rows have
+full rank (6); the null space is the motion they leave free. The check runs on the part's surface
+(its cleaned STL) before meshing, so a spec that would make CalculiX's system singular is named as
+such instead of looking like a solver failure.
+
+What counts as holding: a support along each axis it constrains, whether rigid, elastic (its
+springs hold the part to the ground), push-only (once in contact) or with play; a radial support
+along the radius through each point; a held rigid body at its reference along its held axes. A
+screw's preloaded seat holds along its preload's axis only after the preload: the preload step,
+with the seat free along it, is checked on its own. A bonded check is one body (its bonds hold).
+"""
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
+
+from cadder.fem.stl import read_triangles
+from cadder.part import FemSpec, Support, force_axis
+from cadder.regions import Cylinder, Region
+
+#: Singular values of the (row-normalized, length-scaled) constraint matrix below this share of
+#: the largest one are free motions: far below a narrow support's, far above round-off.
+RANK_TOL = 1e-5
+#: Points of a support's surface sampled at most (evenly spread over it): enough to span it.
+MAX_POINTS = 600
+#: Subdivisions of an STL triangle's longest edge at most, when sampling it.
+MAX_DIVISIONS = 200
+
+
+@dataclass(frozen=True)
+class Hold:
+    """Points of the part held along directions (one row each), named by what holds them."""
+
+    name: str
+    points: NDArray[np.float64]  #: n × 3
+    directions: NDArray[np.float64]  #: n × 3, unit vectors
+
+
+def surface_points(
+    region: Region, points: NDArray[np.float64], triangles: NDArray[np.int64], spacing: float
+) -> NDArray[np.float64]:
+    """Points of a surface (triangles indexing ``points``) about ``spacing`` apart that lie in
+    ``region`` on faces passing its ``facing`` filter, as the mesh's faces on it would."""
+    lower, upper = (np.array(bound) for bound in region.bounds())
+    corners = points[triangles]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    near = np.all((corners.max(axis=1) >= lower - 1e-6) & (corners.min(axis=1) <= upper + 1e-6), axis=1)
+    found = []
+    for a, b, c in corners[np.flatnonzero(near & region.faces_toward(normals))]:
+        longest = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
+        divisions = min(MAX_DIVISIONS, max(1, math.ceil(longest / spacing)))
+        i, j = np.array([(i, j) for i in range(divisions + 1) for j in range(divisions + 1 - i)]).T / divisions
+        grid = a + np.outer(i, b - a) + np.outer(j, c - a)
+        found.append(grid[region.contains_points(grid)])
+    return np.concatenate(found) if found else np.empty((0, 3))
+
+
+def _spread(points: NDArray[np.float64], count: int = MAX_POINTS) -> NDArray[np.float64]:
+    """At most ``count`` of ``points``, evenly spaced through them."""
+    if len(points) <= count:
+        return points
+    spread: NDArray[np.float64] = points[np.linspace(0, len(points) - 1, count).round().astype(int)]
+    return spread
+
+
+def support_holds(support: Support, points: NDArray[np.float64], released: int | None = None) -> Hold:
+    """The rows of a support on its surface ``points``: along its constrained axes (but
+    ``released``), or along the radius through each point for a radial one."""
+    if support.radial is not None:
+        assert isinstance(support.region, Cylinder)
+        axis = np.array(support.region.axis, dtype=float)
+        relative = points - np.array(support.region.center)
+        radial = relative - np.outer(relative @ axis, axis)
+        lengths = np.linalg.norm(radial, axis=1)
+        keep = lengths > 1e-9
+        return Hold(support.name, points[keep], radial[keep] / lengths[keep, None])
+    axes = [i for i in range(3) if support.constrain[i] and i != released]
+    directions = np.eye(3)[axes]
+    return Hold(support.name, np.repeat(points, len(axes), axis=0), np.tile(directions, (len(points), 1)))
+
+
+def spec_holds(
+    spec: FemSpec, surfaces: Sequence[tuple[NDArray[np.float64], NDArray[np.int64]]], spacing: float
+) -> dict[str, list[Hold]] | None:
+    """The holds of a spec on its surfaces (points, triangles), by the step they hold in: its
+    load cases (``""``) and, with a screw's preload, the preload alone (``"preload"``). ``None``
+    if a support covers no point of the surfaces: the mesh will tell which."""
+    sampled = []
+    for support in spec.supports:
+        found = [surface_points(support.region, points, triangles, spacing) for points, triangles in surfaces]
+        covered = np.concatenate(found)
+        if not len(covered):
+            return None
+        sampled.append((support, _spread(covered)))
+    bodies = [
+        Hold(body.name, np.repeat([body.reference], sum(body.held), axis=0), np.eye(3)[list(body.held)])
+        for body in spec.rigid_bodies
+        if any(body.held)
+    ]
+    steps = {"": [support_holds(s, p) for s, p in sampled] + bodies}
+    if any(s.preload is not None for s in spec.supports):
+        loose = [support_holds(s, p, None if s.preload is None else force_axis(s.preload)) for s, p in sampled]
+        steps["preload"] = loose + bodies
+    return steps
+
+
+def _vector(values: NDArray[np.float64]) -> str:
+    """A vector rounded for a message, e.g. ``(1, 0, 0)``."""
+    return "(" + ", ".join(f"{round(float(v), 3) + 0.0:g}" for v in values) + ")"
+
+
+def _direction(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """``values`` as a unit vector with its largest component positive."""
+    unit = values / np.linalg.norm(values)
+    return unit if unit[np.argmax(np.abs(unit))] > 0 else -unit
+
+
+def _null_space(matrix: NDArray[np.float64], relative: bool = True) -> NDArray[np.float64]:
+    """An orthonormal basis (columns) of the vectors ``matrix`` takes (nearly) to zero: below
+    :data:`RANK_TOL` times its largest singular value, or times 1 if not ``relative``."""
+    _, values, vt = np.linalg.svd(matrix)
+    largest = values[0] if relative and len(values) and values[0] > 0 else 1.0
+    rank = int(np.sum(values > RANK_TOL * largest))
+    basis: NDArray[np.float64] = vt[rank:].T
+    return basis
+
+
+def free_motions(holds: Sequence[Hold]) -> list[str]:
+    """The rigid-body motions ``holds`` leave free, described; empty if they hold the part."""
+    holds = [h for h in holds if len(h.points)]
+    if not holds:
+        return ["move in any direction and turn about any axis"]
+    every = np.concatenate([h.points for h in holds])
+    center = every.mean(axis=0)
+    scale = max(float(np.sqrt(((every - center) ** 2).sum(axis=1).mean())), 1e-9)
+    rows = []
+    for hold in holds:
+        arms = np.cross(hold.points - center, hold.directions) / scale
+        rows.append(np.hstack([hold.directions, arms]) / math.sqrt(len(hold.points)))
+    free = _null_space(np.concatenate(rows))
+    if not free.shape[1]:
+        return []
+    sliding = _null_space(free[3:], relative=False)  # the free motions are unit vectors
+    slides = free @ sliding
+    turns = free @ _null_space(sliding.T, relative=False) if sliding.shape[1] else free
+    described = _slides(slides[:3])
+    if turns.shape[1] == 3 and not slides.shape[1]:
+        return [_any_turn(turns[:3], turns[3:] / scale, center, scale, holds)]
+    if turns.shape[1]:
+        _, _, vt = np.linalg.svd(turns[3:], full_matrices=False)
+        turns = turns @ vt.T
+    for column in turns.T:
+        described.append(_turn(column[:3], column[3:] / scale, center, slides[:3], scale, holds))
+    return described
+
+
+def _any_turn(
+    translations: NDArray[np.float64],
+    rotations: NDArray[np.float64],
+    center: NDArray[np.float64],
+    scale: float,
+    holds: Sequence[Hold],
+) -> str:
+    """Three free rotations (columns) and no free translation: turning about a point (a ball
+    joint), the point that none of them moves."""
+    skew = np.concatenate([np.cross(np.eye(3), rotation) for rotation in rotations.T])
+    arm = np.linalg.lstsq(skew, -translations.T.reshape(-1), rcond=None)[0]
+    point = center + arm
+    at = _names(holds, lambda points: np.linalg.norm(points - point, axis=1) <= 1e-3 * scale)
+    return f"turn about any axis through {at or _vector(point)}"
+
+
+def _slides(translations: NDArray[np.float64]) -> list[str]:
+    """The free translations (columns), described."""
+    count = translations.shape[1]
+    if count == 1:
+        return [f"slide along {_vector(_direction(translations[:, 0]))}"]
+    if count == 2:
+        return [f"slide in any direction across {_vector(_direction(np.cross(*translations.T)))}"]
+    return ["move in any direction"] if count else []
+
+
+def _turn(
+    translation: NDArray[np.float64],
+    rotation: NDArray[np.float64],
+    center: NDArray[np.float64],
+    slides: NDArray[np.float64],
+    scale: float,
+    holds: Sequence[Hold],
+) -> str:
+    """A free motion with a rotation, as the axis it turns about (and how far it slides along it)."""
+    axis = _direction(rotation)
+    translation = translation - slides @ (slides.T @ translation)
+    squared = float(rotation @ rotation)
+    through = center + np.cross(rotation, translation) / squared
+    pitch = float(rotation @ translation) / squared
+    across = slides - np.outer(axis, axis @ slides)
+    text = f"turn about {_vector(axis)}"
+    if np.linalg.matrix_rank(across, tol=RANK_TOL) < 2:
+        on_axis = _names(holds, partial(_on_axis, through=through, axis=axis, scale=scale))
+        text = f"turn about the axis along {_vector(axis)} through {on_axis or _vector(through)}"
+    if abs(pitch) > RANK_TOL * scale:
+        text += f" while sliding along it ({pitch:.3g} mm per radian)"
+    return text
+
+
+def _names(holds: Sequence[Hold], near: Callable[[NDArray[np.float64]], NDArray[np.bool_]]) -> str:
+    """The names of the holds whose points are all ``near``, e.g. ``pin and roller``."""
+    return " and ".join(dict.fromkeys(h.name for h in holds if bool(np.all(near(h.points)))))
+
+
+def _on_axis(
+    points: NDArray[np.float64], through: NDArray[np.float64], axis: NDArray[np.float64], scale: float
+) -> NDArray[np.bool_]:
+    """Which of ``points`` lie on the axis."""
+    relative = points - through
+    off = relative - np.outer(relative @ axis, axis)
+    on: NDArray[np.bool_] = np.linalg.norm(off, axis=1) <= 1e-3 * scale
+    return on
+
+
+def mechanism(spec: FemSpec, stls: Sequence[Path], spacing: float) -> str | None:
+    """What the spec's supports leave the part (or bonded check) on the surfaces of ``stls`` (STL
+    paths) free to do, as the end of an error message; ``None`` if they hold it (or a support
+    covers nothing, which the mesh reports)."""
+    steps = spec_holds(spec, [read_triangles(path) for path in stls], spacing)
+    if steps is None:
+        return None
+    for step, holds in steps.items():
+        motions = free_motions(holds)
+        if motions:
+            when = " under the screws' preload alone (their seats free along the screw)" if step else ""
+            return f"its supports leave it free to move{when}: it can {'; '.join(motions)}"
+    return None

@@ -63,15 +63,18 @@ class _Entity:
     angles: tuple[gcs.ParamId, gcs.ParamId] | None = None
 
 
-@dataclass
 class _Builder:
-    """Translates a sketch into a planegcs system and reads the result back."""
+    """Translates a sketch into a planegcs system and reads the result back.
 
-    sketch: Sketch
-    system: gcs.Sketch = field(default_factory=gcs.Sketch)
-    entities: dict[int | Implicit, _Entity] = field(default_factory=dict)
-    tags: dict[int, Constraint] = field(default_factory=dict)
-    measured: dict[str, tuple[gcs.ParamId, bool]] = field(default_factory=dict)
+    A worker, not a record: everything but ``sketch`` is state it builds up.
+    """
+
+    def __init__(self, sketch: Sketch) -> None:
+        self.sketch = sketch
+        self.system = gcs.Sketch()
+        self.entities: dict[int | Implicit, _Entity] = {}
+        self.tags: dict[int, Constraint] = {}
+        self.measured: dict[str, tuple[gcs.ParamId, bool]] = {}
 
     @property
     def units(self) -> Units:

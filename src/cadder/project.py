@@ -84,7 +84,10 @@ DEFAULT_OUTPUTS: Mapping[str, str] = {
 
 @dataclass(frozen=True, kw_only=True)
 class Project:
-    """Everything cadder's commands need to know about a project."""
+    """Everything cadder's commands need to know about a project.
+
+    A configuration, so a dataclass: a project declares itself in these fields, and the methods
+    only look things up in them and run the checks they name."""
 
     name: str
     #: ``"package.module:ATTRIBUTE"`` of this object, for subprocesses

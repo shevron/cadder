@@ -24,7 +24,6 @@ import copy
 import dataclasses
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path as FilePath
 from typing import Any
 
@@ -227,17 +226,23 @@ def from_document(
     return _Importer(document, sketch_name, varset_name, is_unit).run()
 
 
-@dataclass
 class _Importer:
-    document: Document
-    sketch_name: str
-    varset_name: str
-    is_unit: Callable[[str], bool]
-    warnings: list[Diagnostic] = field(default_factory=list)
-    errors: list[Diagnostic] = field(default_factory=list)
-    compiled: cpsk.Sketch | None = None
-    names: dict[str, str] = field(default_factory=dict)  # CPSK id → FreeCAD name
-    variables: dict[str, Element] = field(default_factory=dict)  # id → <variable>
+    def __init__(
+        self,
+        document: Document,
+        sketch_name: str,
+        varset_name: str,
+        is_unit: Callable[[str], bool],
+    ) -> None:
+        self.document = document
+        self.sketch_name = sketch_name
+        self.varset_name = varset_name
+        self.is_unit = is_unit
+        self.warnings: list[Diagnostic] = []
+        self.errors: list[Diagnostic] = []
+        self.compiled: cpsk.Sketch | None = None
+        self.names: dict[str, str] = {}  # CPSK id → FreeCAD name
+        self.variables: dict[str, Element] = {}  # id → <variable>
 
     def run(self) -> tuple[SketchData, list[Diagnostic]]:
         root = self.document.root

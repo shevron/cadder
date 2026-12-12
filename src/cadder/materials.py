@@ -26,7 +26,7 @@ for an isotropic material, the arguments of :meth:`Material.isotropic` (``e_mpa`
 
 import math
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
@@ -182,14 +182,16 @@ class PrintProfile:
         return self.perimeters * self.nozzle_mm
 
 
-@dataclass(frozen=True)
 class MaterialLibrary:
-    """A project's materials (``materials_file``) and print profiles (``profiles_dir``)."""
+    """A project's materials (``materials_file``) and print profiles (``profiles_dir``).
 
-    materials_file: Path
-    profiles_dir: Path
-    default_profile: str = "default"
-    _cache: dict[str, object] = field(default_factory=dict, compare=False, repr=False)
+    A loader, not a record: it reads the files on first use and keeps what it read."""
+
+    def __init__(self, materials_file: Path, profiles_dir: Path, default_profile: str = "default") -> None:
+        self.materials_file = materials_file
+        self.profiles_dir = profiles_dir
+        self.default_profile = default_profile
+        self._cache: dict[str, object] = {}
 
     @classmethod
     def beside(cls, module_file: str | Path, default_profile: str = "default") -> Self:

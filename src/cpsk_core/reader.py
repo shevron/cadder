@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Literal, TypeAlias, cast
@@ -201,19 +201,22 @@ class _Evaluator:
         raise _ReferenceFailedError
 
 
-@dataclass
 class _Reader:
-    """Reads one document; collects diagnostics instead of stopping at the first error."""
+    """Reads one document; collects diagnostics instead of stopping at the first error.
 
-    overrides: Overrides
-    diagnostics: list[Diagnostic] = field(default_factory=list)
-    version: str = ""
-    units: Units = field(default_factory=Units)
-    ids: dict[str, int | None] = field(default_factory=dict)
-    metadata: dict[str, list[str]] = field(default_factory=dict)
-    variables: dict[str, _Variable] = field(default_factory=dict)
-    primitives: list[Primitive] = field(default_factory=list)
-    raws: list[_RawConstraint] = field(default_factory=list)
+    A worker, not a record: everything but ``overrides`` is state it fills while reading.
+    """
+
+    def __init__(self, overrides: Overrides) -> None:
+        self.overrides = overrides
+        self.diagnostics: list[Diagnostic] = []
+        self.version = ""
+        self.units = Units()
+        self.ids: dict[str, int | None] = {}
+        self.metadata: dict[str, list[str]] = {}
+        self.variables: dict[str, _Variable] = {}
+        self.primitives: list[Primitive] = []
+        self.raws: list[_RawConstraint] = []
 
     # ----- Reporting and attribute helpers -----
 

@@ -56,6 +56,13 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   strength. Keep magnitudes shared between parts in one project module, not repeated per part.
 - **Supports:** a region held fixed in the directions marked in `constrain`. Make the set
   statically determinate (no rigid-body motion) and say in the description what it stands for.
+  The check makes sure they hold the part before meshing: a spec whose supports and held rigid
+  bodies leave it free to slide or turn (a mechanism, which CalculiX would only report as a
+  singular system) fails with an error naming the motion, e.g. *it can turn about the axis along
+  (1, 0, 0) through pin and roller*. Elastic, push-only and radial supports count as holding
+  (push-only ones once in contact); a screw's preloaded seat counts along its screw only after the
+  preload, so the part must be held along the screw by something else while it is applied. A
+  bonded check is one body.
   Supports are fixed constraints, with no bolt preload. A support with `pushes` (an axis
   direction, e.g. `(0, 0, 1)` for a foot resting on a base) is a **push-only** resting contact:
   it can push the part that way but never pull it. Each load case is solved again until it is
