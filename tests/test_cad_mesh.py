@@ -87,7 +87,7 @@ def test_a_moved_body_is_snapped_to_the_grid() -> None:
 def test_without_skins_drops_thin_pieces_and_keeps_thick_ones() -> None:
     thick = manifold3d.Manifold.cube([2, 2, 2])
     skin = manifold3d.Manifold.cube([10, 10, 0.001]).translate([5, 0, 0])  # 0.001 mm thick: not material
-    both = manifold3d.Manifold.compose([thick, skin])
+    both = manifold3d.Manifold.batch_boolean([thick, skin], _mesh.UNION)
     kept = _mesh.without_skins(both, 0.01)
     assert kept.volume() == pytest.approx(8)
     assert _mesh.without_skins(thick, 0.01).volume() == pytest.approx(8)  # nothing to drop: as it was
@@ -119,10 +119,10 @@ def test_without_skins_does_not_split_the_solid_into_manifolds() -> None:
     """Splitting a big union into pieces took seconds; the pieces are told apart on the triangles."""
     cubes = [manifold3d.Manifold.cube([2, 2, 2]).translate([5 * i, 0, 0]) for i in range(40)]
     skin = manifold3d.Manifold.cube([1, 1, 0.001]).translate([0, 50, 0])
-    clean = manifold3d.Manifold.compose(cubes)
+    clean = manifold3d.Manifold.batch_boolean(cubes, _mesh.UNION)
     unchanged = _NoDecompose(clean)
     assert _mesh.without_skins(unchanged, 0.01) is unchanged  # handed back as it was
-    skinned = _mesh.without_skins(_NoDecompose(manifold3d.Manifold.compose([*cubes, skin])), 0.01)
+    skinned = _mesh.without_skins(_NoDecompose(manifold3d.Manifold.batch_boolean([*cubes, skin], _mesh.UNION)), 0.01)
     assert skinned.volume() == pytest.approx(40 * 8)
     assert len(skinned.decompose()) == 40
 
@@ -131,7 +131,7 @@ def test_without_skins_keeps_the_colors_of_what_is_left() -> None:
     red = box(2, colors=(RED,) * 12)
     blue = box(2, at=10, colors=(BLUE,) * 12)
     skin = manifold3d.Manifold.cube([1, 1, 0.001]).translate([0, 50, 0])
-    together = manifold3d.Manifold.compose([red.solid, blue.solid, skin])
+    together = manifold3d.Manifold.batch_boolean([red.solid, blue.solid, skin], _mesh.UNION)
     cleaned = _mesh.without_skins(together, 0.01)
     mesh = cleaned.to_mesh64()
     colors = {**red.colors, **blue.colors}

@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from cadder.diff.boolean import solid_diff
 from cadder.diff.compare import Status, compare_snapshots, format_report
 from cadder.diff.snapshot import BuildConfig, PartFile, Snapshot, take_snapshot
 from cadder.diff.stlio import measure, read_stl, same_surface
@@ -155,6 +156,22 @@ def test_report_needs_the_built_page(tmp_path: Path) -> None:
     before, after = snap("A", same=same), snap("B", same=same)
     with pytest.raises(FileNotFoundError, match="make studio"):
         write_report(before, after, compare_snapshots(before, after), tmp_path, template=tmp_path / "missing.html")
+
+
+def test_solid_diff_rejects_an_open_mesh() -> None:
+    closed = box(1, 1, 1)
+    with pytest.raises(ValueError, match="mesh is not a closed solid"):
+        solid_diff(closed, closed[:-1])
+
+
+def test_solid_diff_keeps_disjoint_additions() -> None:
+    original = box(1, 1, 1)
+    additions = [box(1, 1, 1, at=3), box(1, 1, 2, at=6)]
+    result = solid_diff(original, np.concatenate([original, *additions]))
+    assert result.added_volume == pytest.approx(3)
+    assert result.added is not None
+    assert same_surface(result.added, np.concatenate(additions), tolerance=1e-6)
+    assert result.removed is None
 
 
 def test_solid_diff_of_boxes() -> None:

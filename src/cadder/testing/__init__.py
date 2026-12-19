@@ -16,6 +16,7 @@ import manifold3d
 import numpy as np
 from numpy.typing import NDArray
 
+from cadder._manifold import from_mesh
 from cadder.cad._mesh import component_labels
 
 if TYPE_CHECKING:
@@ -77,12 +78,8 @@ class _Mesh:
 
     @cached_property
     def manifold(self) -> manifold3d.Manifold:
-        solid = manifold3d.Manifold(
-            manifold3d.Mesh64(vert_properties=self.points, tri_verts=self.triangles.astype(np.uint64))
-        )
-        if solid.status() != manifold3d.Error.NoError:
-            raise ValueError(f"the solid's mesh is not a closed manifold surface ({solid.status()})")
-        return solid
+        mesh = manifold3d.Mesh64(vert_properties=self.points, tri_verts=self.triangles.astype(np.uint64))
+        return from_mesh(mesh, "the solid's mesh is not a closed manifold surface")
 
 
 @lru_cache(maxsize=1024)

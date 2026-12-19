@@ -16,6 +16,7 @@ import manifold3d
 import numpy as np
 from numpy.typing import NDArray
 
+from cadder._manifold import from_mesh
 from cadder.cad._errors import BooleanError
 
 RGBA = tuple[float, float, float, float]
@@ -86,9 +87,7 @@ def from_triangles(points: NDArray[np.float64], triangles: NDArray[np.int64], co
         run_index=np.ascontiguousarray(ends, dtype=np.uint64),
         run_original_id=np.arange(first, first + len(groups), dtype=np.uint32),
     )
-    solid = manifold3d.Manifold(mesh)
-    if solid.status() != manifold3d.Error.NoError:
-        raise BooleanError(f"the mesh of a solid is not a closed surface ({solid.status().name})")
+    solid = from_mesh(mesh, "the mesh of a solid is not a closed surface", BooleanError)
     body = Body(solid, {first + k: rgba for k, rgba in enumerate(groups) if rgba is not None})
     body._geometry = (points, triangles)  # as given: manifold3d reorders, and meshers care
     body._triangle_colors = list(colors)
@@ -106,10 +105,8 @@ def boolean(kind: Any, bodies: Sequence[Body], tolerance: float) -> Body:
         # (seconds for an assembly): the operands that touch no other are not part of the cleaning.
         groups = _touching_groups(bodies, tolerance)
         if len(groups) > 1:
-            return Body(
-                manifold3d.Manifold.compose([_united([bodies[i] for i in group], tolerance) for group in groups]),
-                colors,
-            )
+            pieces = [_united([bodies[i] for i in group], tolerance) for group in groups]
+            return Body(manifold3d.Manifold.batch_boolean(pieces, UNION), colors)
     return Body(_united(bodies, tolerance, kind), colors)
 
 
@@ -210,10 +207,7 @@ def _without_triangles(
         run_index=np.ascontiguousarray(3 * before[runs], dtype=np.uint64),
         run_original_id=np.asarray(mesh.run_original_id, dtype=np.uint32),
     )
-    solid = manifold3d.Manifold(rebuilt)
-    if solid.status() != manifold3d.Error.NoError:
-        raise BooleanError(f"the solid without its skins is not a closed surface ({solid.status().name})")
-    return solid
+    return from_mesh(rebuilt, "the solid without its skins is not a closed surface", BooleanError)
 
 
 def transformed(body: Body, matrix: NDArray[np.float64]) -> Body:
