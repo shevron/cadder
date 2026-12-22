@@ -1,7 +1,12 @@
 # RFC: running work in the cloud (first use: FEM checks on Google Cloud Run)
 
-Status: **draft, for the owner's decision.** Nothing is implemented. Proposed decision: C13
-(§12). Open questions are in §11.
+| | |
+|---|---|
+| **State** | **DRAFT** |
+| **Version** | 0.1 |
+| **Created** | 2026-12-07 |
+| **Updated** | 2026-12-22 |
+| **Decisions** | Would add one (§12) to the [decision log](../decisions.md) |
 
 ## 1. Goal
 
@@ -23,7 +28,7 @@ for the FEM check (`cadder fem NAME`). Requirements, from the owner:
 ## 2. Is it worth it? (what to measure first)
 
 Honest numbers: a small part takes about 10 s locally and a large bracket 30-40 s with pictures
-(`docs/fem.md`). A cloud job adds a cold start (image pull, `pip install`, CalculiX install: an
+([`guide/fem.md`](../guide/fem.md)). A cloud job adds a cold start (image pull, `pip install`, CalculiX install: an
 estimated 30-60 s) plus upload and download. **For a typical check the cloud is slower than a
 laptop.** It pays off when:
 
@@ -133,10 +138,10 @@ records which build solved. This is the whole GPU hook; nothing else assumes a s
 use Google's mirror, `mirror.gcr.io/library/python:3.14-slim` (x86-64: Linux wheels exist for
 pythonscad, planegcs and numpy). Configurable. An optional `cadder cloud build-image` (Cloud Build
 into the user's Artifact Registry) bakes Python packages and CalculiX in, cutting the cold start
-to a few seconds; it is an optimisation, never required, and unlikely to be needed since only
+to a few seconds; it is an optimization, never required, and unlikely to be needed since only
 jobs of minutes go to the cloud (phase 5).
 
-**Serialisation.** `SolveRequest` carries `Region` objects and numpy arrays; JSON codecs for all
+**Serialization.** `SolveRequest` carries `Region` objects and numpy arrays; JSON codecs for all
 of it are a lot of code for little gain while both ends run the same cadder. Proposal: pickle +
 gzip, with an HMAC (key generated per run, passed to the job as an env var, never stored in the
 bucket) so that neither side loads a payload anyone but the other end wrote, and a version stamp
@@ -333,7 +338,9 @@ a leaked, still-billed VM, so it is not planned. The spike's memory-per-DOF numb
 
 ## 12. Proposed decision
 
-> **C13: Cloud runs are optional and bounded.** `cadder.cloud` (the `cloud` extra) runs a job in
+It gets the next free ID in the [decision log](../decisions.md) when it is accepted.
+
+> **Cloud runs are optional and bounded.** `cadder.cloud` (the `cloud` extra) runs a job in
 > the user's own Google Cloud project: cadder's wheel and the data go to a temporary bucket, a
 > Cloud Run job pulls them into a public Python image, results come back and everything is
 > deleted. Nothing runs in the cloud unless a command asks for it; the user's time limits are
@@ -349,8 +356,13 @@ a leaked, still-billed VM, so it is not planned. The spike's memory-per-DOF numb
 | 1 | `cadder.cloud` core: config, limits, ledger, price table, bundle, `Backend`, `LocalBackend`; `[cloud]` extra and deptry/mypy config | tests with `LocalBackend` and a fake bucket: guard arithmetic (spent, reserved, worst case, races), bundle round trip, HMAC and version refusal |
 | 2 | `CloudRunBackend`, storage, `cloud setup/doctor/status/clean/usage`, `cloud selftest` (a trivial job, pennies) | REST layer tested against a fake HTTP server; selftest passes on the owner's project |
 | 3 | `cadder.fem.remote` (+ `remote_worker`), `RunOptions.solve`, `--where`, `--estimate`, calibration | remote `Solved` equals local on the fixture part through `LocalBackend`; a real part checked in the cloud, same verdict |
-| 4 | `docs/fem.md` (Running a check), README commands, `cadder-project` skill and `fem-analyst` text, C13 in `decisions.md` | docs and `make check test` green |
+| 4 | `docs/design/cloud.md` and its row in the design index, [`design/fem.md`](../design/fem.md), [`guide/fem.md`](../guide/fem.md) (Running a check), the reference (`make cli-reference`, environment variables, API pages), `cadder-project` skill and `fem-analyst` text, the decision (§12) in [`decisions.md`](../decisions.md) | docs and `make check test` green |
 | 5 | optional: Cloud Batch backend (memory, GPU, Spot), pluggable custom CalculiX build, baked image | only if phase 0 or real use shows the need |
+
+When phase 4 is done this RFC becomes IMPLEMENTED and moves to `archive/`
+([From proposal to design](README.md#from-proposal-to-design)); what is still wanted of phase 5 is
+split into a new RFC. If phase 0 ends in "no-go", the measurements are recorded here as the reason
+for the owner to reject it.
 
 Tests never touch Google: the REST layer is exercised against a local fake, and the only live
 test is the manual `cadder cloud selftest`.
