@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.9 |
+| **Version** | 0.10 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
@@ -809,8 +809,8 @@ Before phase 6 or a second provider, that is weighed again.
 5. **Names:** `cadder.compute`, `--node`, `cadder compute …`. Acceptable?
 6. ~~**Threshold default**~~ — *decided: 120 s of estimated local time (the owner, 2026-12-06).*
 7. ~~**Where do the user's limits live?**~~ — *decided: nodes, limits and the other settings can be set for the
-   user, a project and a task (the owner, 2026-12-22).* What follows from it and is open: **a project's limits
-   can only tighten the user's, never raise them** (§6). *Recommend yes.*
+   user, a project and a task, and a project's limits can only tighten the user's, never raise them (the
+   owner, 2026-12-22).*
 8. ~~**Does the 120 s threshold count the wait** in the local queue?~~ — *decided: yes (the owner,
    2026-12-22).*
 9. **What is an hour worth** by default (`usd_per_hour_saved`)? It only matters with `auto`. For comparison,
