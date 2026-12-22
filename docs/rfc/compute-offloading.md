@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.8 |
+| **Version** | 0.9 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
@@ -21,6 +21,7 @@ Requirements, from the owner:
 2. **Layers:** a *task* describes the work, a *node* runs tasks, and a cloud node leaves what is specific
    to a provider to a *backend*. A new kind of task or a new provider doesn't change the others.
 3. The user sets **time limits**; a run on paid hardware is launched only if no limit would be crossed.
+   Nodes, limits and the other settings can differ per project and per task.
 4. Paid hardware is **billed only while it computes**. cadder starts it and cleans up after it.
 5. Nothing to maintain: cadder's own code goes with each run, into a public base image.
 6. Many runs in parallel (several parts, or one part again).
@@ -82,6 +83,7 @@ or global state. That makes it the unit that can be sent away.
 class ComputationTask[R](Protocol):
     kind: ClassVar[str]  # "fem.solve"
     environment: ClassVar[Environment]  # Python packages and tools it runs with (§4.2)
+    name: str  # what it is about, such as the part's name: for settings (§8.1), limits and logs
 
     def needs(self) -> Needs: ...  # memory, disk, useful cores, work (§7)
     def run(self, work: Path, log: Log) -> R: ...  # compute here, in this process
@@ -287,7 +289,7 @@ output, whatever else is in the folder.
 | `machines` | the sizes it offers (vCPU, memory, disk), with their prices |
 | `upload`, `download`, `delete` | the folder of a run |
 | `launch`, `poll`, `cancel` | one run, on one of `machines`, with a timeout; `poll` says whether it waits, runs or has ended, and how it ended (§10.1) |
-| `used(since)` | the machine time of all cadder's runs since then, from the provider's own records |
+| `used(since)` | cadder's runs since then with their machine time, project and task, from the provider's own records |
 
 A service is fit to be a backend if it also keeps four promises, on which §6 and §10 rely:
 
@@ -307,16 +309,32 @@ to fit all: the next provider may change it, and that is cheaper than guessing n
 For cloud nodes only. Limits are in **time** (what the owner asked for), with optional cost caps from the
 estimate.
 
-| setting | meaning |
+| limit | meaning |
 |---|---|
-| `max_job_seconds` | one run's wall-time cap; becomes the service's own **timeout**, so the provider stops the run at that time whatever cadder does |
+| `max_job_seconds` | the longest timeout a run may have. The timeout is the service's own, so the provider stops the run at that time whatever cadder does |
 | `max_seconds_per_day`, `_per_month` | total wall time (summed over runs) |
 | `max_vcpu_seconds_per_month` | optional: the same weighted by CPU count, which is closer to what is billed |
 | `max_cost_usd_per_job`, `_per_day`, `_per_month` | optional, from the price table (§8), so only as good as it |
 | `max_parallel_jobs` | runs at once; one over it waits its turn instead of being refused, and the offer says how long (§3.3) |
 
-**The guard** runs before every launch and refuses, with the reason and the setting to raise, unless
-`spent + reserved + this run's worst case ≤ limit` for every time or cost limit:
+**Limits can be set at several levels, and all of them hold.** Each `limits` table counts the runs of what it
+is written for:
+
+| where the table is | what it counts |
+|---|---|
+| the user's file | all of the user's runs, in every project |
+| a project, in either file (§8.1) | the runs of that project |
+| a kind of task, or one named task | the runs of that kind or task, within its file's or project's scope |
+| a node, at any of these levels | the same, on that node only |
+
+So a limit further in can only make things tighter. A project gets a budget of its own, and one heavy part can
+be kept from using it up, but **a project's file can't raise what the user allows in total:** it comes with a
+repository, perhaps somebody else's, and the money is the user's. To give a project more, the user raises the
+limit in their own file. A cloud node refuses to run as long as the user's file has no `max_job_seconds` and
+no limit per day or month for it; `cadder compute setup` asks for them.
+
+**The guard** runs before every launch and refuses, with the reason, the limit and the file it is in, unless
+`spent + reserved + this run's worst case ≤ limit` for every time or cost limit that counts this run:
 
 - *spent* is what the **provider's own records** say (`used`), so it is true across machines and sessions,
   not a local counter that can drift. A local ledger (`~/.cache/cadder/compute/ledger.jsonl`, locked like
@@ -332,9 +350,8 @@ Two processes launching at the same instant take the ledger's lock for check-and
 other. Two *machines* can still race; the limit then overshoots by at most one run's timeout, and the docs
 say so.
 
-Limits come only from the user's own settings: a project's file can't raise them. Billing alerts in the
-provider's console are the user's own complement; they alert, they do not stop runs, which is why cadder
-enforces its own.
+Billing alerts in the provider's console are the user's own complement; they alert, they do not stop runs,
+which is why cadder enforces its own.
 
 ## 7. The first task: the FEM solve
 
@@ -430,32 +447,70 @@ verdicts on the fixture and one real part before use.
 
 ### 8.1 Settings
 
-Nodes have names, given in the settings; `local` always exists. In order of precedence: environment
-(`CADDER_COMPUTE_NODE`, …), the project's `pyproject.toml` (`[tool.cadder.compute]`, committed, no
-secrets), the user's `~/.config/cadder/compute.toml`. Limits are read only from the last.
+Settings can be made for the user, for a project, and for a task. There are two files of the same form: the
+user's `~/.config/cadder/compute.toml`, and `[tool.cadder.compute]` in the project's `pyproject.toml`, which is
+committed and has no secrets.
 
 ```toml
-[tool.cadder.compute]
+# ~/.config/cadder/compute.toml: the user's, for every project
 node = "local"                   # a node's name, "ask" or "auto"; "local" unless the user opts in
 min_local_seconds = 120          # a task estimated to be done locally sooner than this stays local
 usd_per_hour_saved = 5           # "auto": what it is worth to have a result an hour earlier (§8.3)
 max_attempts = 2                 # runs of a task whose machine is lost: 1 for no retry (§10.2)
 
-[tool.cadder.compute.nodes.gcp]  # "gcp" is the user's name for it
+[nodes.gcp]                      # "gcp" is the user's name for it; "local" always exists
 backend = "google-cloud-run"
 project = "my-gcp-project"       # this and the rest: the backend's own settings
 region  = "us-central1"
 bucket  = "my-gcp-project-cadder-tmp"
+
+[limits]                         # §6: all runs together
+max_job_seconds = 3600
+max_seconds_per_month = 36000
+max_parallel_jobs = 8
+
+[projects.gearbox]               # the user's own settings for one project, not committed
+node = "auto"
 ```
 
 ```toml
-# ~/.config/cadder/compute.toml
-[nodes.gcp.limits]               # §6
-max_job_seconds = 900
-max_seconds_per_day = 3600
-max_seconds_per_month = 36000
-max_parallel_jobs = 8
+# pyproject.toml of the project "gearbox"
+[tool.cadder.compute]
+timeout_seconds = 900            # the timeout of a run
+
+[tool.cadder.compute.limits]     # this project's runs
+max_seconds_per_month = 10000
+
+[tool.cadder.compute.tasks."fem.solve:housing"]   # one check; "fem.solve" alone: all solves
+timeout_seconds = 3600           # it is a large one
+memory_gb = 20                   # instead of the estimate, which is too low for it
+nodes = ["gcp"]                  # the only nodes it may run on
 ```
+
+**For a setting, the closest one wins.** From the weakest to the strongest: cadder's default, the user's file,
+the project's file, `[projects.NAME]` in the user's file, the environment (`CADDER_COMPUTE_NODE`, …), the
+command line. Within a file, a named task goes before its kind, and that before the general value.
+
+**Two things are not settings in this sense: they restrict, and all of them hold.**
+
+- **Limits** (§6).
+- **`nodes`**, the nodes a task may run on; without it, all. A project whose data must not leave the computer
+  says `nodes = ["local"]`, and then neither `auto` nor `--node gcp` sends it away: a node that isn't in the
+  list is refused, with the file that says so.
+
+| can be set for a task | |
+|---|---|
+| where | `node`, `nodes`, `min_local_seconds`, `usd_per_hour_saved` |
+| how | `timeout_seconds` (without it, the smallest `max_job_seconds` that applies), `max_attempts`, `memory_gb`, and `machine` for a node (`nodes.gcp.machine = "8c32g"`) |
+| how much | `limits` |
+
+**These settings aren't in the FEM spec.** A `FemSpec` says what is checked, and its hash decides whether a
+verdict is out of date. Where and how long a solve runs doesn't change what it finds, so moving a check to
+another node must not make its verdict stale.
+
+**Many levels need a way to see the result.** `cadder compute config` prints every value that applies, for the
+project or for one task, with the file and table it comes from, and every limit with what is left of it. A
+setting that cadder doesn't know is an error, not ignored, and so is a task's table whose kind doesn't exist.
 
 ### 8.2 Commands
 
@@ -464,6 +519,7 @@ cadder fem NAME --node local|<name>|ask|auto   (default: compute.node, which def
 cadder fem NAME --estimate                     mesh, print every node's offer and the choice, stop
 cadder compute setup|doctor|selftest <name>    prepare a node; check it; run a trivial task on it
 cadder compute status|usage|clean [<name>]     what is running; spent and left of each limit; remove leftovers
+cadder compute config [<task>]                 the settings and limits that apply, and where each comes from
 ```
 
 After meshing, `--estimate` (and `ask`) prints:
@@ -472,7 +528,7 @@ After meshing, `--estimate` (and `ask`) prints:
 x_motor_mount   mesh 84 000 tets, 3 load cases, push-only supports (about 12 solves)
   local   about 4 min, starts now  (this machine's history: 29 s per 10 000 tets)
   gcp     4 vCPU / 16 GiB, start 60 s + solve about 90 s + transfer 10 s: about 2.7 min, $0.02
-          worst case 15 min (timeout), $0.09;  limits: day 14 of 60 min used, OK
+          worst case 15 min (timeout), $0.09;  limits: this project's month 14 of 167 min used, OK
   → run on gcp? [y/N]
 ```
 
@@ -507,8 +563,8 @@ solve. Runs of the same part are independent too.
 
 1. **Local first.** It asks the local node. If the task would be done within `min_local_seconds`, waiting
    included, it stays there, and no other node is asked.
-2. **Filter.** It asks the others, and drops those that refuse. If all refuse, the check can't be run, and the
-   message has every reason.
+2. **Filter.** It asks the others that the task may run on (`nodes`, §8.1), and drops those that refuse.
+   If all refuse, the check can't be run, and the message has every reason.
 3. **Score.** Each offer's score is its price plus what the wait is worth, and the lowest one wins:
 
    `score = cost_usd + usd_per_hour_saved × (wait_s + overhead_s + run_s) / 3600`
@@ -603,9 +659,11 @@ environment baked in would cut the start to a few seconds; it is an optimization
 unlikely to be needed since only runs of minutes leave the computer (phase 6), unless phase 0 finds a start
 of minutes.
 
-**Records.** `used` reads the start and end of each execution of the `cadder-worker-*` jobs. **So the
-cleanup keeps them** (§10): deleting one would hand its time back to the budget. Cloud Run keeps the last
-1 000 completed executions of a job, and no fewer than those of the last seven days
+**Records.** `used` reads the start and end of each execution of the `cadder-worker-*` jobs. The names of
+cadder's project and task go with each execution as environment variables, so its record has them, and the
+limits of a project or task (§6) hold on every computer the user works on. **So the cleanup keeps them**
+(§10): deleting one would hand its time back to the budget. Cloud Run keeps the last 1 000 completed
+executions of a job, and no fewer than those of the last seven days
 ([source](https://docs.cloud.google.com/run/docs/execute/jobs)); beyond that the ledger counts (§6).
 
 **Prices:** $0.000018 per vCPU-second and $0.000002 per GiB-second in Tier 1 regions, at least one minute
@@ -750,9 +808,9 @@ Before phase 6 or a second provider, that is weighed again.
    *Recommend one per size.*
 5. **Names:** `cadder.compute`, `--node`, `cadder compute …`. Acceptable?
 6. ~~**Threshold default**~~ — *decided: 120 s of estimated local time (the owner, 2026-12-06).*
-7. **Where do the user's limits live** if the user has several cadder projects: one user-level
-   file (shared, strict) as proposed, or per project?
-
+7. ~~**Where do the user's limits live?**~~ — *decided: nodes, limits and the other settings can be set for the
+   user, a project and a task (the owner, 2026-12-22).* What follows from it and is open: **a project's limits
+   can only tighten the user's, never raise them** (§6). *Recommend yes.*
 8. ~~**Does the 120 s threshold count the wait** in the local queue?~~ — *decided: yes (the owner,
    2026-12-22).*
 9. **What is an hour worth** by default (`usd_per_hour_saved`)? It only matters with `auto`. For comparison,
@@ -772,10 +830,12 @@ It gets the next free ID in the [decision log](../decisions.md) when it is accep
 > each for an offer (time and price) and weighs them by the user's rule; there is no scheduling service. A
 > task packs itself into a folder and the node decides how the folder travels, so neither knows the other.
 > Nothing leaves the computer unless a command asks for it. Time limits are checked before a launch
-> against the provider's own records and the run's worst-case timeout, which the provider enforces. A run
-> whose machine was lost is tried once more, as a new run under the same limits; no other failure is
-> retried, and a run that can't be reached isn't taken for a failed one. The first task is the FEM solve
-> (`solve_cases`); meshing, judging and pictures stay local. The first cloud backend is Google Cloud Run.
+> against the provider's own records and the run's worst-case timeout, which the provider enforces.
+> Settings and limits can be made for the user, a project and a task: the closest setting wins, but all
+> limits hold. A run whose machine was lost is tried once more, as a new run under the same limits; no
+> other failure is retried, and a run that can't be reached isn't taken for a failed one. The first task
+> is the FEM solve (`solve_cases`); meshing, judging and pictures stay local. The first cloud backend is
+> Google Cloud Run.
 
 ## 14. Plan
 
@@ -783,7 +843,7 @@ It gets the next free ID in the [decision log](../decisions.md) when it is accep
 |---|---|---|
 | 0 | **Spike, by hand** (no cadder code; it also cancels, deletes, starves and times out a run, §9): a Cloud Run job on `python:3.14-slim`, with the bucket mounted and an ephemeral disk, that installs the environment (§7.3) and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | the start's time, scaling, memory per unknown, price, the speed of mount and disk, the PaStiX gain and the difference from the local results are measured; the machine sizes, the first backend (Cloud Run or Batch) and mount or download are settled, and the threshold is confirmed or brought back to the owner |
 | 1 | **Tasks and the local node:** `ComputationTask`, `ComputationNode` with its offers, `LocalNode`, the package, the worker; `SolveTask` and `RunOptions.node` | FEM checks run through `LocalNode` with unchanged results and time; the fixture part gives an equal `Solved` through the package and a worker process; a changed file, a wrong signature and another version are refused |
-| 2 | **The cloud node and the dispatcher, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, settings; `Dispatcher`, the expected times in the memory pool; a fake backend for tests | tests of the guard (spent, reserved, worst case, races), of each row of §10.1 (the fake backend can fail in all these ways), of the retry and the cleanup, with Ctrl-C and a killed client, and of the choice: the table of §8.3, and many processes that start at once spread over two nodes |
+| 2 | **The cloud node and the dispatcher, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, the settings at their levels and `cadder compute config`; `Dispatcher`, the expected times in the memory pool; a fake backend for tests | tests of the settings (which one wins, limits of several levels at once), of the guard (spent, reserved, worst case, races), of each row of §10.1 (the fake backend can fail in all these ways), of the retry and the cleanup, with Ctrl-C and a killed client, and of the choice: the table of §8.3, and many processes that start at once spread over two nodes |
 | 3 | **Google Cloud Run:** `cadder.compute.google`, the `gcp` extra, `cadder compute …` | the REST layer is tested against a fake HTTP server; `selftest` passes on the owner's account |
 | 4 | **FEM on it:** `--node` with `ask` and `auto`, `--estimate`, calibration | `--stale` with `auto` on a real project uses both nodes and is done sooner than locally; real parts checked in the cloud, one of them with push-only supports: same verdicts, and criteria as close as phase 0 says to expect |
 | 5 | `docs/design/compute.md` and its row in the design index, [`design/fem.md`](../design/fem.md), [`guide/fem.md`](../guide/fem.md) (Running a check), the reference (`make cli-reference`, environment variables, API pages), `cadder-project` skill and `fem-analyst` text, the decision (§13) in [`decisions.md`](../decisions.md) | docs and `make check test` green |
