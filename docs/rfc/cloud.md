@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.1 |
+| **Version** | 0.2 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§12) to the [decision log](../decisions.md) |
@@ -28,8 +28,9 @@ for the FEM check (`cadder fem NAME`). Requirements, from the owner:
 ## 2. Is it worth it? (what to measure first)
 
 Honest numbers: a small part takes about 10 s locally and a large bracket 30-40 s with pictures
-([`guide/fem.md`](../guide/fem.md)). A cloud job adds a cold start (image pull, `pip install`, CalculiX install: an
-estimated 30-60 s) plus upload and download. **For a typical check the cloud is slower than a
+([`guide/fem.md`](../guide/fem.md)). A cloud job adds a cold start (image pull, Python packages,
+CalculiX) plus upload and download. The first guess for the cold start was 30-60 s; it is probably
+longer, because the solver's imports now include OpenCASCADE (§4). **For a typical check the cloud is slower than a
 laptop.** It pays off when:
 
 - the model is big (fine meshes, bonded checks, many load cases with push-only supports, which
@@ -37,17 +38,23 @@ laptop.** It pays off when:
 - many checks run at once (a material or profile change re-checks every part);
 - the user wants the laptop free.
 
+**The contact search may get much cheaper first.** The passes that make push-only checks slow are
+what [another proposal](https://github.com/shevron/cadder/pull/65) would remove: by its estimate at most
+74 % of the solver's time on the checks it measured. If it is built, fewer jobs are worth sending, so
+its spike should come before this one's (Q8).
+
 **Small jobs always stay local (decided).** The cloud is offered only for jobs whose estimated
 local time exceeds a threshold (`min_local_seconds`, default 120 s; §8). Below it, local is faster
 and free, and the cloud code is never touched. The estimate (§8) says *"local about 12 min, cloud
-about 4 min, about $0.05"* and also *"local is faster"* when it is. **Phase 0 is a spike** (§13) that measures the cold start and how
-CalculiX scales over 1/2/4/8 vCPU on the largest real parts before any design below is built. If
-the result is "never faster", the design stops there.
+about 4 min, about $0.05"* and also *"local is faster"* when it is. **Phase 0 is a spike** (§13) that
+measures the cold start and how CalculiX scales over 1/2/4/8 vCPU on the largest real parts before
+any design below is built. If the result is "never faster", the design stops there.
 
 **Hardware.** The stock CalculiX (conda-forge's, with the SPOOLES solver) has no GPU support, and
 SPOOLES scales only to a few threads; what a big model runs out of first is memory. Cloud Run
 jobs go up to **8 vCPU and 32 GiB** ([limits](https://docs.cloud.google.com/run/quotas)), enough
-for this use. Beyond that (64+ GiB, or a GPU) a Cloud Batch backend would be needed (§10).
+for this use. By cadder's own estimate (`cadder.fem.solve.SOLVE_MEMORY`) one run takes about 1 GB at
+120k nodes and 30 GB at 1.2M. Beyond that a Cloud Batch backend would be needed (§10).
 
 **GPU: deferred, not excluded.** CalculiX can use the PaStiX solver, optionally with CUDA, but only
 in a custom build. The claims are up to 8× on the solver and 4× overall, measured against MKL
@@ -55,9 +62,11 @@ Pardiso, not SPOOLES ([CalculiX](https://www.dhondt.de/)); a TUM thesis measured
 with some decks gaining nothing ([thesis](https://mediatum.ub.tum.de/doc/1575696/1575696.pdf));
 users report no noticeable CUDA gain below about 300k nodes and a need for strong double
 precision ([forum](https://calculix.discourse.group/t/calculix-with-pastix-and-cuda/2502)). Our
-meshes (84k tets, about 120k nodes) are below that; Cloud Run's only GPU, the L4, has weak double
-precision (and needs 4 vCPU / 16 GiB, few regions), and a suitable one (A100, H100) means Batch,
-quota and a high hourly price; and the build means a CUDA image to maintain. So: **no GPU now**,
+meshes (84k tets, about 120k nodes) are below that. Cloud Run jobs
+[offer](https://docs.cloud.google.com/run/docs/configuring/jobs/gpu) the L4 (from 4 vCPU / 16 GiB) and
+the RTX PRO 6000 (from 20 vCPU / 80 GiB; half of one, in preview, from 10 vCPU / 40 GiB), in few
+regions. Both have weak double precision, and a suitable GPU (A100, H100) means Batch, quota and a high
+hourly price; and the build means a CUDA image to maintain. So: **no GPU now**,
 but the design keeps the door open (§4, "CalculiX binary"), and the spike measures a CPU-only
 PaStiX build against SPOOLES, since part of the reported gain does not need a GPU. GPU is
 revisited only if PaStiX-CPU scales much better, or models above roughly 500k nodes appear. Any
@@ -82,28 +91,44 @@ interface, so a later client (renders, diffs, photo measurement) reuses all the 
 
 ### 3.1 Where the FEM run is split
 
-`analyze()` is: export STL (PythonSCAD, project code) → clean → **mesh** (gmsh) → **solve**
-(`solve_cases`: CalculiX, plus up to 40 contact iterations) → judge → maybe refine (mesh and
-solve again) → pictures. Offloading everything would need the project's source and PythonSCAD in
-the container. Offloading only `ccx` would need a round trip per contact iteration.
+`analyze()` is: export STL (project code, OpenCASCADE) → clean → with push-only supports, mesh and
+solve a **rough** mesh to find the contact → **mesh** (gmsh) → **solve** (`solve_cases`: CalculiX, plus
+up to 40 contact iterations) → judge → maybe refine (mesh and solve again, only the load cases near
+a limit) → pictures. Offloading everything would need the project's source, the whole geometry
+stack, gmsh and VTK in the container. Offloading only `ccx` would need a round trip per contact iteration.
 
 **Proposal: ship `solve_cases` and nothing else.** Export, cleaning, meshing, judging and pictures
-stay local (seconds each, and they need the project, gmsh and VTK); the solve, which dominates,
+stay local (seconds each, and they need the project, gmsh and VTK); the solve of the coarse and fine meshes, which dominates,
 runs remotely. Consequences:
 
-- `solve_cases(spec, mesh, bodies, work, tag, log, solver, bonds)` is already a function of plain
-  data. The worker needs only `cadder` (+ numpy, pythonscad, whose Linux wheels exist), not the
+- `solve_cases(spec, mesh, bodies, work, tag, log, solver, bonds, seed, limit_s, cases)` is already a
+  function of plain data. The worker needs `cadder` and what `cadder.fem.solve` imports (§4), not the
   project, gmsh or VTK.
 - The mesh exists *before* launch, so the estimate (§8) is made from the real node and element
   count, not a guess.
 - Refinement stays a local decision: coarse mesh → remote solve → judge → fine mesh → remote
-  solve. Two sequential round trips at most.
-- Results are identical to local ones: the same cadder code, and the same CalculiX build
-  (`CALCULIX_SPEC`, installed by the worker with py-rattler exactly as `cadder fem-setup` does).
+  solve. That is two sequential round trips, plus one for each time CalculiX rejects a mesh and
+  the runner meshes again another way.
+- **The rough mesh is solved locally.** It has about a quarter of the coarse mesh's elements, so a cold
+  start would cost more than it saves. The contact it finds goes with the coarse solve as its `seed`.
+- **CPU limits don't cross machines.** `ccx_limit` predicts a run's limit from the slowest run on the
+  mesh before, which only holds on the same kind of machine. A `Solved` therefore says where it was
+  solved, and after a change of machine the limit comes from the mesh size alone (`size_limit`).
+- **The verdict should be the same, but the numbers won't be bit for bit.** The cadder code and the
+  CalculiX version are the same (`CALCULIX_SPEC`, installed as `cadder fem-setup` does), but a Mac and
+  the container run different builds of it. Round-off then differs, and a contact search can turn on it.
+  Phase 0 measures the difference on one input file, phase 3 on whole contact searches.
 
 The seam: `RunOptions` gets a `solve` callable (default: the local `solve_cases`);
 `_mesh_and_solve` calls `options.solve(...)`. `cadder.fem.remote.RemoteSolve` is the other
-implementation.
+implementation. [Meshing the exact geometry](fem-from-brep.md) changes the steps before this seam, not
+the seam.
+
+**Errors keep their types.** The runner reacts to them: `SolverTimeoutError` and `SolverMemoryError` on
+the fine mesh keep the coarse results, `DeckError` and `SolverMissingError` stop at once, and a
+`RuntimeError` that says "CalculiX failed" makes it mesh again. So the worker returns the type and
+fields of a solver error, and `RemoteSolve` raises the same one. A failure of the cloud itself (no
+quota, a failed install, a lost connection) gets a type of its own that is never taken for a bad mesh.
 
 ## 4. The bundle and the worker
 
@@ -113,8 +138,8 @@ Each run uploads, under `gs://BUCKET/runs/RUNID/in/`:
 |---|---|
 | `cadder-X.Y.Z-py3-none-any.whl` | cadder itself, built from the user's checkout (`uv build --wheel`, cached by source hash; an installed non-editable cadder is re-packed). The container never needs updating |
 | `worker.py` | the bootstrap, uploaded verbatim from `cadder.cloud.worker` |
-| `manifest.json` | command, the pip requirements (derived from cadder's own metadata, so they cannot drift), CalculiX spec, output globs, run id, expected sizes, HMAC |
-| `request.pkl.gz` | the FEM payload: `SolveRequest(spec, mesh, bodies, bonds, solver)` |
+| `manifest.json` | command, the Python packages to install (below), CalculiX spec, output globs, run id, expected sizes, HMAC |
+| `request.pkl.gz` | the FEM payload: `SolveRequest(spec, mesh, bodies, tag, solver, bonds, seed, limit_s, cases)`. Of the `seed` only what the contact search reads: its mesh, regions and contact, not its stresses |
 
 The Cloud Run job's container command is fixed: it downloads `worker.py` from
 `$CADDER_RUN_PREFIX` and executes it (a one-liner in the job definition). The worker, using only
@@ -122,24 +147,40 @@ the standard library:
 
 1. gets a token from the metadata server and downloads the rest of the bundle with the Cloud
    Storage JSON API (no `gcloud`, no extra packages);
-2. `pip install`s the wheel and its requirements (`uv` if present) and runs the equivalent of
-   `cadder fem-setup` for CalculiX;
+2. `pip install`s the wheel without its dependencies, then the manifest's packages (`uv` if present),
+   and runs the equivalent of `cadder fem-setup` for CalculiX;
 3. **deletes the input objects** (they are in the container now), runs the manifest's command
-   (`python -m cadder.fem.remote_worker`), which writes `out/response.pkl.gz`, the `.inp`/`.frd`
-   files and `stats.json` (wall time, peak RSS, threads, solves);
-4. uploads `out/`, exits 0. Any failure uploads `error.json` (the tail of the log) and exits 1.
+   (`python -m cadder.fem.remote_worker`), which writes `out/response.pkl.gz`, the
+   files of CalculiX that the runner reads or keeps, and `stats.json` (wall time, peak RSS, threads, solves);
+4. uploads `out/`, exits 0. Any failure uploads `error.json` (the error's type and fields, and the tail
+   of the log) and exits 1. At the task timeout Cloud Run sends SIGTERM and kills the container about
+   10 s later, enough to upload `error.json`.
+
+**Python packages.** cadder's full dependencies would bring VTK (a 140 MB wheel), build123d and the PDF
+writers, which the solve doesn't use. The worker installs only what importing `cadder.fem.solve` needs:
+numpy, manifold3d, ocpsvg, svgelements and OpenCASCADE (`cadquery-ocp-novtk`, a 67 MB wheel, about
+240 MB installed), and py-rattler for CalculiX. All have Linux x86-64 wheels for Python 3.14. The
+versions are those installed locally, so that both ends run the same code. A test imports the worker's
+entry point and fails if it loads a package that isn't on the list. OpenCASCADE is there only because
+`cadder.part` and `cadder.regions` import `cadder.cad`; if phase 0 shows that it matters, the solver is
+made importable without it.
+
+**Files are memory.** The container's file system is
+[in memory](https://docs.cloud.google.com/run/docs/container-contract), so the installed packages, the
+request and CalculiX's files count toward the job's GiB, beside the solver. The worker deletes what
+it no longer needs (wheels, the packed request), and §7 leaves room for the rest.
 
 **CalculiX binary.** The manifest names where the worker gets CalculiX: by default conda-forge's
 build (`CALCULIX_SPEC`, the same as local); alternatively a tarball in the user's bucket or a
 custom image, for a PaStiX or CUDA build. The worker only needs `ccx` on its path, and the result
 records which build solved. This is the whole GPU hook; nothing else assumes a solver.
 
-**Base image:** a public Python image. Cloud Run pulls Docker Hub images slowly and rate-limited;
-use Google's mirror, `mirror.gcr.io/library/python:3.14-slim` (x86-64: Linux wheels exist for
-pythonscad, planegcs and numpy). Configurable. An optional `cadder cloud build-image` (Cloud Build
-into the user's Artifact Registry) bakes Python packages and CalculiX in, cutting the cold start
-to a few seconds; it is an optimization, never required, and unlikely to be needed since only
-jobs of minutes go to the cloud (phase 5).
+**Base image:** a public Python image. Cloud Run pulls Docker Hub images slowly and rate-limited; use
+Google's mirror, `mirror.gcr.io/library/python:3.14-slim` (x86-64). Configurable. An optional
+`cadder cloud build-image` (Cloud Build into the user's Artifact Registry) bakes Python packages and CalculiX
+in, cutting the cold start to a few seconds; it is an optimization, never required, and unlikely to be
+needed since only jobs of minutes go to the cloud (phase 5), unless phase 0 finds a cold start of
+minutes.
 
 **Serialization.** `SolveRequest` carries `Region` objects and numpy arrays; JSON codecs for all
 of it are a lot of code for little gain while both ends run the same cadder. Proposal: pickle +
@@ -198,14 +239,18 @@ Limits are in **time** (what the owner asked for), with optional cost caps from 
 | `max_seconds_per_day`, `_per_month` | total job wall time (summed over jobs) |
 | `max_vcpu_seconds_per_month` | optional: the same weighted by CPU count, which is what is billed |
 | `max_cost_usd_per_job`, `_per_day`, `_per_month` | optional, from the price table (§8), so only as good as it |
-| `max_parallel_jobs` | executions at once |
+| `max_parallel_jobs` | executions at once; a job over it waits its turn instead of being refused |
 
 **The guard** (`cadder.cloud.guard`) runs before every launch and refuses, with the reason and the
-setting to raise, unless `spent + reserved + this job's worst case ≤ limit` for every limit:
+setting to raise, unless `spent + reserved + this job's worst case ≤ limit` for every time or cost limit:
 
 - *spent* is read from **Cloud Run's own execution records** (start and completion time of each
   execution of the `cadder-worker-*` jobs), so it is true across machines and sessions, not a
-  local counter that can drift. A local ledger (`~/.cache/cadder/cloud/ledger.jsonl`, locked like
+  local counter that can drift. **So cleanup keeps these records** (§9): deleting one would hand its
+  time back to the budget. Cloud Run keeps the last 1 000 completed executions of a job, and no fewer
+  than those of the last seven days ([source](https://docs.cloud.google.com/run/docs/execute/jobs)); if
+  the oldest record it still has is younger than the start of the month, the guard uses the larger of the
+  records' sum and the ledger's. A local ledger (`~/.cache/cadder/cloud/ledger.jsonl`, locked like
   `fem/verdicts.toml`) is the fallback when the API is unreachable, and records what cadder
   launched with its estimate for the usage report;
 - *reserved* is, for every execution still running, its full timeout minus the time it has run;
@@ -235,12 +280,21 @@ Only jobs above the local threshold get here, so there is no small class:
 | `8c32g` | 8 / 32 | fine meshes, bonded checks, many cases |
 
 CPU count follows the load-case parallelism (the local solver already runs proportional cases
-once and the others in parallel threads, `MAX_THREADS = 8`) and the solver's scaling; memory
-follows degrees of freedom. The first rule of thumb is a guess; it is **calibrated from data**:
+once and the others in parallel threads, `MAX_THREADS = 8`) and the solver's scaling.
+
+**Memory** starts from the estimate that the local memory pool uses (C14, `solve_memory_gb`), with a
+quarter of the container kept for its files, Python and the mesh. One run then fits up to about 2 M
+unknowns (3 per node) in `4c16g` and 3.2 M in `8c32g`. The estimate can be off
+([#45](https://github.com/shevron/cadder/issues/45)). The pool itself also works in the container: the
+worker sets `CADDER_FEM_MEMORY_GB` to the other three quarters, because the default is a share of the
+memory that the operating system reports, which need not be the container's. The pool then decides how
+many load cases are solved at once, as it does locally. A remote solve leases nothing from the local pool.
+
+Both rules are **calibrated from data**:
 every remote run returns `stats.json` (peak RSS, wall time, threads) and the ledger stores it next
 to the mesh size, and local runs record the same from `result.json`. After a few runs the
 estimate uses a fit to the user's own history. Out-of-memory is the one failure mode to design
-for: it is reported as such (with the next class suggested, or a Batch memory-optimised machine
+for: it is reported as such (with the next class suggested, or a Batch memory-optimized machine
 once that backend exists), never retried silently. `Resources` already carries `cpu`,
 `memory_gib`, and optional `gpu` and `spot`, which Cloud Run ignores or rejects clearly, so a
 second backend needs no change above it.
@@ -257,17 +311,19 @@ After meshing, `--estimate` (and `ask`) prints:
 
 ```
 x_motor_mount   mesh 84 000 tets, 3 load cases, push-only supports (about 12 solves)
-  local   about 4 min  (this machine's history: 18 s per 10 000 tets)
-  cloud   4c16g, cold start 45 s + solve about 90 s + transfer 10 s: about 2.5 min, $0.03
-          worst case 15 min (timeout), $0.18;  limits: day 14 of 60 min used, OK
+  local   about 4 min  (this machine's history: 29 s per 10 000 tets)
+  cloud   4c16g, cold start 60 s + solve about 90 s + transfer 10 s: about 2.7 min, $0.02
+          worst case 15 min (timeout), $0.09;  limits: day 14 of 60 min used, OK
   → run in the cloud? [y/N]
 ```
 
+(The times are made up; the costs follow from them and the rates below.)
+
 - **Time:** local from the machine's own history, cloud from §7's calibration. Shown as a range.
 - **Cost:** `vCPU-s × rate + GiB-s × rate` over the wall time, from a **price table** in
-  `cadder.cloud.cost` (currently about $0.000018 per vCPU-second and $0.000002 per GiB-second in
-  Tier 1 regions, with 240 000 vCPU-seconds and 450 000 GiB-seconds free per month; unverified
-  until the spike, [source](https://cloud.google.com/run/pricing)). The table is dated, overridable
+  `cadder.cloud.cost`: $0.000018 per vCPU-second and $0.000002 per GiB-second in Tier 1 regions, at
+  least one minute per job, with 240 000 vCPU-seconds and 450 000 GiB-seconds free per month
+  ([source](https://cloud.google.com/run/pricing), read 2026-12-22). The table is dated, overridable
   in the settings, and the output says "estimate"; the Cloud Billing API is *not* queried
   (it needs more permissions, and the number would still be a forecast). Network and storage cost
   for a few MB for under a day is rounded to zero and said so.
@@ -278,31 +334,39 @@ x_motor_mount   mesh 84 000 tets, 3 load cases, push-only supports (about 12 sol
   (`result.json` already holds tets, solves and seconds).
 - **`ask`** prompts only on a terminal, and only above the threshold; without a terminal it runs
   locally. **`auto`** (opt-in) goes to the cloud when the local estimate exceeds the threshold
-  *and* the guard allows it, otherwise local. Nothing ever goes to the cloud implicitly: with `where = "local"` (the default) the cloud
-  code is not even imported.
+  *and* the guard allows it, otherwise local. Nothing ever goes to the cloud implicitly: with
+  `where = "local"` (the default) the cloud code is not even imported.
 
-**Parallel use.** `cadder fem A B C --where cloud` (or three processes) submits every part's solve
-at once; local CPU is used only for meshing. Each is its own execution with its own run id and
-prefix, so runs of the same part are independent too; progress shows one line per run. The
-reservation in §6 makes the whole batch count against the limits before the first launch, and the
-batch stops at the first refusal (so "6 of 8 launched, daily limit reached" is possible and
-said). Cloud Run's per-region CPU quota applies too and doctor reports it.
+**Parallel use.** `cadder fem A B C` checks its parts one after another, in the cloud too. Many at once
+is what `cadder fem --stale` and `--changed-since REV` are for: they start one `cadder fem NAME` per
+check and pass their options on, so with `--where cloud` every check meshes locally and sends its own
+solve. Each is its own execution with its own run id and prefix, so runs of the same part are
+independent too.
+
+- **Limits.** Each check asks the guard when its mesh is ready, under the ledger's lock (§6), so together
+  they can't cross a limit. A refused check ends with the reason, the others go on, and the summary
+  at the end names the refused ones.
+- **`ask`** can't prompt from checks that run side by side with their output in log files. With
+  `--stale` or `--changed-since` it runs them locally, as without a terminal, and says so once.
+- Cloud Run's per-region CPU quota applies too and doctor reports it.
 
 ## 9. Cleanup, failure and cancellation
 
 - **After a successful fetch:** the client deletes `runs/RUNID/` (inputs were already deleted by
-  the worker) and the execution record (`executions.delete`); the container is gone when the task
-  exits (Cloud Run bills only while it runs). Nothing remains but the idle job definitions and
-  the empty bucket, which cost nothing.
+  the worker); the container is gone when the task exits (Cloud Run bills only while it runs). What
+  remains costs nothing: the idle job definitions, the empty bucket and the execution records, which
+  hold times and settings but no model data, and which the guard needs (§6).
 - **Ctrl-C or a crash of the client:** `try/finally` cancels the execution and cleans up. If the
   client is killed outright, the timeout stops the job and the bucket lifecycle rule removes the
-  data within a day. `cadder cloud clean` sweeps stale runs and executions older than a threshold
-  and lists what it removed; `cloud status` lists what is running.
-- **Failure of the job** (OOM, timeout, bad install, CalculiX failure): the existing handling
-  applies, `RuntimeError` → an INCONCLUSIVE result with the reason and the log tail; the
-  verdict is never recorded as pass. `--fallback-local` re-runs locally. No silent fallback.
+  data within a day. `cadder cloud clean` sweeps stale runs, and execution records from before the
+  current month, and lists what it removed; `cloud status` lists what is running.
+- **Failure of the job.** A solver error is handled as it is locally (§3.1). After a timeout or running out
+  of memory on the fine mesh the coarse results are kept and the verdict is INCONCLUSIVE. Any other
+  failure, that of the cloud itself included, means that the check could not be run: INCONCLUSIVE
+  with the reason and the log tail, and no verdict recorded. `--fallback-local`
+  re-runs locally. No silent fallback.
 - **Records:** the report says where the solve ran (cloud class, seconds, cadder and CalculiX
-  versions); `fem/verdicts.toml` is unchanged in format, because the result is the same.
+  versions); `fem/verdicts.toml` is unchanged in format, because the same check was done.
 
 ## 10. What is generic, and what comes later
 
@@ -310,15 +374,15 @@ Generic (`cadder.cloud`, no FEM): config and doctor, limits and ledger, price ta
 building, `Backend`/`Handle`, storage helper, worker bootstrap. A new client writes its own
 `pick_resources`, request/response and `-m` entry point, nothing else.
 
-A second backend (the interface is built for it, not implemented): **Cloud Batch**, for jobs beyond
-8 vCPU / 32 GiB (memory-optimised machines), for a GPU, or for Spot pricing; same bundle, same
-worker, and the guard reads Batch job records instead. Why Cloud Run first and Batch second:
-cost does not separate them (an 8 vCPU / 32 GiB job of 5 minutes is about $0.06 on Cloud Run, and
-Spot saves cents on minutes of compute); extra cores do not help SPOOLES; the only thing Cloud Run
-cannot do is more than 32 GiB or a GPU, and Batch adds VM provisioning time (tens of seconds to
-minutes), network and quota setup. A bare Compute Engine VM does what Batch does, plus the risk of
-a leaked, still-billed VM, so it is not planned. The spike's memory-per-DOF number decides whether
-32 GiB is ever the limit.
+A second backend (the interface is built for it, not implemented): **Cloud Batch**, for jobs beyond 8
+vCPU / 32 GiB (memory-optimized machines), for a GPU, or for Spot pricing; same bundle, same worker, and
+the guard reads Batch job records instead. Why Cloud Run first and Batch second: cost does not separate
+them (an 8 vCPU / 32 GiB job of 5 minutes is about $0.06 on Cloud Run, and Spot saves cents on minutes
+of compute); extra cores do not help SPOOLES; the only thing Cloud Run cannot do is more than 32 GiB
+without a GPU, or a GPU with strong double precision, and Batch adds VM provisioning time (tens of
+seconds to minutes), network and quota setup. A bare Compute Engine VM does what Batch does, plus the
+risk of a leaked, still-billed VM, so it is not planned. The spike's memory-per-DOF number decides
+whether 32 GiB is ever the limit.
 
 ## 11. Open questions
 
@@ -326,15 +390,18 @@ a leaked, still-billed VM, so it is not planned. The spike's memory-per-DOF numb
    JSON is slower to write, easier to audit and version. *Recommend pickle, behind a seam.*
 2. **Limits in time or cost?** Time is what was asked, cost needs a price table that goes stale.
    *Recommend time as the enforced limit, cost as optional.*
-3. **Persistent jobs per class** (cheap, parallel via overrides, setup creates three) **or a job
+3. **Persistent jobs per class** (cheap, parallel via overrides, setup creates two) **or a job
    per run** (create and delete each time: more API calls, slower, no leftover definitions)?
    *Recommend persistent.*
-4. **Baked image: skip?** Small jobs stay local, so a 45 s cold start is minor. *Recommend
+4. **Baked image: skip?** Small jobs stay local, so a cold start of about a minute is minor. *Recommend
    skipping unless the spike shows it matters.*
 5. **Names:** `where`/`--where` vs `--cloud`; `cadder cloud …` subcommand group. Acceptable?
 6. ~~**Threshold default**~~ — *decided: 120 s of estimated local time (the owner, 2026-12-06).*
 7. **Where do the user's limits live** if the user has several cadder projects: one user-level
    `cloud.toml` (shared, strict) as proposed, or per project?
+8. **Before or after the [contact search proposal](https://github.com/shevron/cadder/pull/65)?** It would
+   make the checks this RFC is for cheaper everywhere, at no cost per run. *Recommend its spike first,
+   then phase 0 here on whatever is still slow.*
 
 ## 12. Proposed decision
 
@@ -346,16 +413,17 @@ It gets the next free ID in the [decision log](../decisions.md) when it is accep
 > deleted. Nothing runs in the cloud unless a command asks for it; the user's time limits are
 > enforced before launch, against Google's own execution records and every job's worst-case
 > timeout, which Google enforces. FEM ships only the solve (`solve_cases`); meshing, judging and
-> pictures stay local. The solve is the same code and CalculiX build, so the verdict is the same.
+> pictures stay local. The solve is the same code and CalculiX version, and the same
+> verdict is expected.
 
 ## 13. Plan
 
 | phase | what | done when |
 |---|---|---|
-| 0 | **Spike, by hand** (no cadder code): a Cloud Run job on `python:3.14-slim` that installs CalculiX with rattler and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | cold start, scaling, memory per DOF, price and the PaStiX gain measured; go / no-go; where the local threshold lies |
+| 0 | **Spike, by hand** (no cadder code): a Cloud Run job on `python:3.14-slim` that installs the worker's packages (§4) and CalculiX with rattler, and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | cold start, scaling, memory per DOF (solver and files), price, the PaStiX gain and the difference from the local results measured; go / no-go; where the local threshold lies |
 | 1 | `cadder.cloud` core: config, limits, ledger, price table, bundle, `Backend`, `LocalBackend`; `[cloud]` extra and deptry/mypy config | tests with `LocalBackend` and a fake bucket: guard arithmetic (spent, reserved, worst case, races), bundle round trip, HMAC and version refusal |
 | 2 | `CloudRunBackend`, storage, `cloud setup/doctor/status/clean/usage`, `cloud selftest` (a trivial job, pennies) | REST layer tested against a fake HTTP server; selftest passes on the owner's project |
-| 3 | `cadder.fem.remote` (+ `remote_worker`), `RunOptions.solve`, `--where`, `--estimate`, calibration | remote `Solved` equals local on the fixture part through `LocalBackend`; a real part checked in the cloud, same verdict |
+| 3 | `cadder.fem.remote` (+ `remote_worker`), `RunOptions.solve`, `--where`, `--estimate`, calibration | remote `Solved` equals local on the fixture part through `LocalBackend`; real parts checked in the cloud, one of them with push-only supports: same verdicts, and criteria as close as phase 0 says to expect |
 | 4 | `docs/design/cloud.md` and its row in the design index, [`design/fem.md`](../design/fem.md), [`guide/fem.md`](../guide/fem.md) (Running a check), the reference (`make cli-reference`, environment variables, API pages), `cadder-project` skill and `fem-analyst` text, the decision (§12) in [`decisions.md`](../decisions.md) | docs and `make check test` green |
 | 5 | optional: Cloud Batch backend (memory, GPU, Spot), pluggable custom CalculiX build, baked image | only if phase 0 or real use shows the need |
 
