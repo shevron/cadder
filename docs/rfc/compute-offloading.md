@@ -1,0 +1,617 @@
+# RFC: offloading computation to remote and cloud machines
+
+| | |
+|---|---|
+| **State** | **DRAFT** |
+| **Version** | 0.4 |
+| **Created** | 2026-12-07 |
+| **Updated** | 2026-12-22 |
+| **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
+
+## 1. Goal
+
+An **optional** way to run a heavy computation on another machine than the one cadder runs on. The design
+is generic: what is computed, where it runs and which provider's machines are used are separate layers.
+The first computation is the FEM solve; the first place to offload it to is Google Cloud (§9).
+
+Requirements, from the owner:
+
+1. Entirely optional: nothing more to install and nothing leaves the computer unless the user sets it
+   up and a command asks for it.
+2. **Layers:** a *task* describes the work, a *node* runs tasks, and a cloud node leaves what is specific
+   to a provider to a *backend*. A new kind of task or a new provider doesn't change the others.
+3. The user sets **time limits**; a run on paid hardware is launched only if no limit would be crossed.
+4. Paid hardware is **billed only while it computes**. cadder starts it and cleans up after it.
+5. Nothing to maintain: cadder's own code goes with each run, into a public base image.
+6. Many runs in parallel (several parts, or one part again).
+7. Cloud runs happen in the user's own account, after checking credentials and setup.
+8. The **time and cost are estimated before** launching, and the user chooses where to run.
+
+**Not goals:** a workflow engine, a scheduler that spreads tasks over nodes, a service that cadder's users
+share, or a machine that stays up between runs.
+
+## 2. Why, and when it pays off
+
+Models get more complex and analyses longer, and some should not run on one's own computer:
+
+- **They don't fit, or take too long there:** fine meshes, bonded checks, many load cases with push-only
+  supports, which iterate up to 40 solves.
+- **Many can run at once** on more hardware than one computer has: a material or profile change
+  re-checks every part.
+- **The computer stays free** for the design work.
+
+**It doesn't depend on other work on the checks.** A faster solver or contact search moves the size from
+which a task is worth sending. It doesn't remove the reasons above, so neither waits for the other.
+
+**Small tasks stay local (decided).** A small part takes about 10 s locally and a large bracket
+30-40 s with pictures ([`guide/fem.md`](../guide/fem.md)). Offloading adds the start of a machine, the
+installation of the solver and two transfers: probably more than a minute on a cloud node. So a node
+that isn't local is offered only for tasks whose estimated local time exceeds a threshold
+(`min_local_seconds`, default 120 s; §8), unless the user insists. The estimate says *"local about 12 min,
+gcp about 4 min, about $0.05"* and also *"local is faster"* when it is.
+
+## 3. The layers
+
+```
+ComputationTask              what to compute: inputs, needs, result
+  └─ SolveTask                 FEM: the load cases of one mesh (cadder.fem)
+  └─ later                     renders, design diffs, photo measurement
+
+ComputationNode              where: accepts or refuses a task, estimates it, runs it
+  ├─ LocalNode                 this computer
+  ├─ CloudNode                 machines cadder starts and cleans up: limits, cost, cleanup
+  │    └─ CloudBackend           one provider's service
+  │         ├─ CloudRunBackend     Google Cloud Run jobs: the first
+  │         ├─ CloudBatchBackend   Google Cloud Batch: later, shares most of the code
+  │         └─ later               AWS, Kubernetes
+  └─ later: RemoteNode         a machine that is already there (SSH, HTTP): no start, no cleanup of machines
+```
+
+The generic part is a new package, `cadder.compute`. It knows nothing of FEM, and only its Google module
+knows of Google. `cadder.fem` knows tasks and nodes, never a provider.
+
+### 3.1 ComputationTask
+
+A task is **plain data**: it holds everything the computation reads, and refers to no project, open file
+or global state. That makes it the unit that can be sent away.
+
+```python
+class ComputationTask[R](Protocol):
+    kind: ClassVar[str]                             # "fem.solve"
+    environment: ClassVar[Environment]              # Python packages and tools it runs with (§4.2)
+
+    def needs(self) -> Needs: ...                   # memory, disk, useful cores, work (§7)
+    def run(self, work: Path, log: Log) -> R: ...   # compute here, in this process
+
+    def pack(self, folder: Path) -> None: ...       # write the inputs as files
+    @classmethod
+    def unpack(cls, folder: Path) -> Self: ...
+    def pack_result(self, result: R, folder: Path) -> None: ...
+    def unpack_result(self, folder: Path) -> R: ...
+```
+
+`run` is the whole computation, and the same method runs on every node. The four others matter only when a
+task leaves the process (§4).
+
+### 3.2 ComputationNode
+
+```python
+class ComputationNode(Protocol):
+    name: str
+
+    def refuses(self, task: ComputationTask) -> str | None: ...   # why it can't run it
+    def estimate(self, task: ComputationTask) -> Estimate: ...    # time, cost, worst case
+    def submit[R](self, task: ComputationTask[R]) -> Run[R]: ...
+
+class Run[R](Protocol):                                           # a context manager: leaving it cleans up
+    def wait(self) -> R: ...
+    def cancel(self) -> None: ...
+```
+
+- **`LocalNode`** calls `task.run()` in the same process: today's behavior, with nothing packed and no
+  overhead. For tests and dry runs it can also send the task through the package and a worker process
+  (`packed=True`), which is the same path a cloud node takes, without the cloud.
+- **`CloudNode`** is written once for all providers. It does what follows from *paying for a machine that
+  cadder starts*: the limits (§6), the choice of a machine size, the price, and the cleanup when a run
+  ends, fails or is interrupted (§10). Its backend does the rest (§5).
+- **`RemoteNode`** (later) would be for a machine that somebody else runs: a workstation over SSH, or an
+  HTTP service. It uses the same package and worker, but has no limits, price, start or cleanup of a
+  machine. It is why those are in `CloudNode` and not in every node.
+
+### 3.3 Matching tasks and nodes
+
+**A node refuses what it can't run, and says why:** a kind it doesn't know, an environment it can't
+provide, more memory than its largest machine has, or a limit that would be crossed. The user names the
+node (§8), so nothing has to pick one, and there is no registry of capabilities.
+
+That is enough for a few nodes. A real matching (labels, priorities, the cheapest node that fits) can
+be added later as a function over `refuses` and `estimate`, without a change to tasks or nodes. It waits
+until someone has more nodes than they want to choose from.
+
+## 4. Packaging
+
+How a task travels is the part that is easiest to get wrong: a task has models, meshes, metadata and code,
+and one backend wants a single blob, another a set of files, a third the URL of something in its storage.
+
+**What others do.** Systems that run tasks on many backends have met this question, and agree on much:
+
+| system | what the task declares | what the backend decides |
+|---|---|---|
+| [Bazel remote execution](https://github.com/bazelbuild/remote-apis/blob/main/build/bazel/remote/execution/v2/remote_execution.proto) | a command and the digest of a directory of inputs | how the directory gets to the machine |
+| [GA4GH TES](https://github.com/ga4gh/task-execution-schemas) | input and output files as (URL, path in the container) pairs | which URL schemes it can read |
+| [HTCondor](https://htcondor.readthedocs.io/en/latest/users-manual/file-transfer.html) | a list of files: the "sandbox" | a transfer plug-in per URL scheme |
+| [Nextflow](https://github.com/nextflow-io/nextflow/blob/master/modules/nextflow/src/main/groovy/nextflow/executor/ScriptFileCopyStrategy.groovy) | named input and output files in a work directory | a "file copy strategy" that brings them in and out |
+| [Snakemake](https://snakemake.github.io/snakemake-plugin-catalog/) | input and output files | separate plug-ins for execution and for storage |
+
+In all of them **the computation sees ordinary files in a directory**, and never learns where they came
+from. The unit that both sides agree on is a set of files, not a blob and not a URL. TES is the exception
+that shows the cost of the alternative: its tasks contain URLs, so a task is tied to the storage its URLs
+name.
+
+### 4.1 Proposal: the task fills a folder, the node moves it
+
+Packaging is split in two, with a **folder** between the halves:
+
+1. **The task decides what is in the folder** (`pack`): which files, in which format. Only it knows what a
+   mesh is. It doesn't know which node it is packed for.
+2. **The node decides how the folder travels:**
+
+| node | how the folder gets there |
+|---|---|
+| `LocalNode`, packed | it is there: the worker gets its path |
+| Google Cloud (Run and Batch) | uploaded to a bucket, which the service mounts in the container as a directory (§9) |
+| a backend that takes a single blob | the node makes an archive of it |
+| a backend that takes a "task URL" | the node uploads it and passes the URL |
+| SSH | `rsync` |
+
+So no task has code for a backend, and no backend has code for a task. The result comes back the same way:
+a folder that the worker fills and the node brings home.
+
+```
+manifest.json     format version, kind, run id, environment, each file's size and SHA-256; signed
+input/            what the task packed
+output/           what the worker packed: the result, or error.json; stats.json; a signed manifest of its own
+```
+
+The manifest belongs to `cadder.compute`, not to the task. It is **signed** with a key (HMAC) made for each
+run, which travels with the launch and not with the folder, so that neither side loads files that anyone
+but the other end wrote.
+
+**What is left out on purpose:**
+
+- *Streaming, partial downloads, outputs while the task runs.* A FEM package is some megabytes.
+- *Skipping files that a node already has.* The SHA-256 of each file makes that possible later, as Bazel
+  does, without changing the format.
+- *A format shared by all tasks.* Each kind picks its own (§7).
+
+### 4.2 Three things travel, not one
+
+The inputs are only one of the things a remote machine needs. They change at different rates, so they are
+kept apart:
+
+| what | changes | who describes it | who provides it |
+|---|---|---|---|
+| **data:** the folder | every run | the task (`pack`) | the node moves it |
+| **software:** cadder itself, Python packages, tools such as CalculiX | with a version | the task's `Environment` | the node: installs it, finds it installed, or has it in an image |
+| **launch:** run id, signing key, machine size, timeout | every run | the node | the node's service, in its own form |
+
+`Environment` is a description (package names, and tools by the name `cadder` installs them with), not a
+script or an image name. A local node has it already. A cloud node installs it at the start of each run; an
+SSH node would keep it between runs. A backend with a prepared image skips the step.
+
+- **cadder** is sent as a wheel built from the user's checkout (`uv build --wheel`, cached by source hash;
+  an installed cadder that isn't editable is packed again), so both ends run the same code.
+- **The Python packages** have the versions installed locally.
+
+### 4.3 The worker
+
+`cadder.compute.worker` is the same on every node that isn't in-process, and gets one argument: the path
+of the folder. It doesn't know which node it runs on.
+
+1. A first script that uses only the standard library checks the manifest's signature and the files'
+   digests, copies the inputs to a local disk and makes the environment, if it isn't there.
+2. It starts `python -m cadder.compute.worker FOLDER`, which looks up the class of the manifest's `kind` in
+   a fixed table (never an import path taken from the manifest), and calls `unpack`, `run` and
+   `pack_result`.
+3. It writes `stats.json` (wall time, peak memory, threads) and signs `output/`. After a failure it writes
+   `error.json` instead: the error's type and fields, and the tail of the log.
+
+**Errors keep their types.** A task kind lists the errors its caller reacts to, and `wait()` raises the
+same one. Anything that goes wrong with the node itself (no quota, a failed installation, a lost
+connection) is a `NodeError`, so that it is never taken for a result of the computation.
+
+## 5. What a cloud backend provides
+
+`CloudBackend` is the whole of what a new provider has to implement:
+
+| operation | for |
+|---|---|
+| `setup`, `doctor` | make the resources that stay (they must cost nothing when idle); check credentials, permissions and quota, and explain each failure with its fix |
+| `machines` | the sizes it offers (vCPU, memory, disk), with their prices |
+| `upload`, `download`, `delete` | the folder of a run |
+| `launch`, `poll`, `cancel` | one run, on one of `machines`, with a timeout |
+| `used(since)` | the machine time of all cadder's runs since then, from the provider's own records |
+
+A service is fit to be a backend if it also keeps four promises, on which §6 and §10 rely:
+
+1. **It stops a run at its timeout by itself,** whatever happens to cadder or the user's computer.
+2. **It bills nothing between runs.**
+3. **It records each run's start and end,** and cadder can read them.
+4. **Data left behind goes away by itself** (a bucket's lifecycle rule or the like).
+
+A virtual machine that cadder starts and has to stop itself breaks the first one: a crash at the wrong
+moment leaves it running, and billed. A batch service on top of such machines does fit.
+
+The interface is made for one service and checked on paper against a second (Batch, §9). It is not claimed
+to fit all: the next provider may change it, and that is cheaper than guessing now.
+
+## 6. Limits: only launch if none would be crossed
+
+For cloud nodes only. Limits are in **time** (what the owner asked for), with optional cost caps from the
+estimate.
+
+| setting | meaning |
+|---|---|
+| `max_job_seconds` | one run's wall-time cap; becomes the service's own **timeout**, so the provider stops the run at that time whatever cadder does |
+| `max_seconds_per_day`, `_per_month` | total wall time (summed over runs) |
+| `max_vcpu_seconds_per_month` | optional: the same weighted by CPU count, which is closer to what is billed |
+| `max_cost_usd_per_job`, `_per_day`, `_per_month` | optional, from the price table (§8), so only as good as it |
+| `max_parallel_jobs` | runs at once; one over it waits its turn instead of being refused |
+
+**The guard** runs before every launch and refuses, with the reason and the setting to raise, unless
+`spent + reserved + this run's worst case ≤ limit` for every time or cost limit:
+
+- *spent* is what the **provider's own records** say (`used`), so it is true across machines and sessions,
+  not a local counter that can drift. A local ledger (`~/.cache/cadder/compute/ledger.jsonl`, locked like
+  `fem/verdicts.toml`) is the fallback when the provider can't be reached or no longer has records back to
+  the start of the month; then the larger of the two sums counts. The ledger also holds each run's estimate,
+  for the usage report.
+- *reserved* is, for every run still going, its full timeout minus the time it has run.
+- *this run's worst case* is its **timeout**, not its estimate. Because the provider enforces the timeout, a
+  launched run can't push the total past a limit, which makes "only launch if the limits are not crossed" a
+  guarantee and not a forecast.
+
+Two processes launching at the same instant take the ledger's lock for check-and-reserve, so both see each
+other. Two *machines* can still race; the limit then overshoots by at most one run's timeout, and the docs
+say so.
+
+Limits come only from the user's own settings: a project's file can't raise them. Billing alerts in the
+provider's console are the user's own complement; they alert, they do not stop runs, which is why cadder
+enforces its own.
+
+## 7. The first task: the FEM solve
+
+### 7.1 Where a check is split
+
+`cadder fem NAME` is: export STL (project code, OpenCASCADE) → clean → with push-only supports, mesh and
+solve a **rough** mesh to find the contact → **mesh** (gmsh) → **solve** (`solve_cases`: CalculiX, plus
+up to 40 contact iterations) → judge → maybe refine (mesh and solve again, only the load cases near
+a limit) → pictures.
+
+**Proposal: the task is one call of `solve_cases`,** not the whole check. The whole check would need the
+project's source, the geometry stack, gmsh and VTK on the node. A single CalculiX run would need a round
+trip per contact iteration. The solve is what dominates, and the other steps take seconds each. So
+`SolveTask` holds the arguments of `solve_cases`, its result is `Solved`, and one check makes one or two
+tasks (the coarse and the fine mesh). Consequences:
+
+- `solve_cases(spec, mesh, bodies, work, tag, log, solver, bonds, seed, limit_s, cases)` is already a
+  function of plain data, so the task needs no new structure.
+- The mesh exists *before* the launch, so the estimate (§8) is made from the real node and element count.
+- Refinement stays a local decision: coarse mesh → solve → judge → fine mesh → solve. That is two
+  sequential round trips, plus one for each time CalculiX rejects a mesh and the runner meshes again
+  another way.
+- **The rough mesh is solved locally.** It has about a quarter of the coarse mesh's elements, so starting a
+  machine would cost more than it saves. The contact it finds goes with the coarse solve as its `seed`.
+- **CPU limits don't cross machines.** `ccx_limit` predicts a run's limit from the slowest run on the
+  mesh before, which only holds on the same kind of machine. A `Solved` therefore says where it was
+  solved, and after a change of machine the limit comes from the mesh size alone (`size_limit`).
+- **The verdict should be the same, but the numbers won't be bit for bit.** The cadder code and the
+  CalculiX version are the same (`CALCULIX_SPEC`, installed as `cadder fem-setup` does), but a Mac and
+  a Linux container run different builds of it. Round-off then differs, and a contact search can turn on
+  it. Phase 0 measures the difference on one input file, phase 4 on whole contact searches.
+
+The seam: `RunOptions` gets a `node` (default: `LocalNode`), and `_mesh_and_solve` submits a `SolveTask` to
+it instead of calling `solve_cases`. [Meshing the exact geometry](fem-from-brep.md) changes the steps before
+this seam, not the seam.
+
+**Errors.** The runner reacts to their types: `SolverTimeoutError` and `SolverMemoryError` on the fine mesh
+keep the coarse results, `DeckError` and `SolverMissingError` stop at once, and a `RuntimeError` that says
+"CalculiX failed" makes it mesh again. `SolveTask` lists these (§4.3).
+
+### 7.2 What it packs
+
+`input/request.pkl.gz` is the task itself, and `output/response.pkl.gz` the `Solved`, with the files of
+CalculiX that the runner reads or keeps. Of the `seed` only what the contact search reads is packed: its
+mesh, regions and contact, not its stresses.
+
+**Format:** a task carries `Region` objects and numpy arrays; JSON codecs for all of it are a lot of code
+for little gain while both ends run the same cadder. Proposal: pickle and gzip, loaded only after the
+signature and cadder's version (with the wheel's hash) are checked. It is private to `SolveTask`, so
+another format can replace it, and another task needn't use it (Q1).
+
+### 7.3 What it needs
+
+**Environment.** cadder's full dependencies would bring VTK (a 140 MB wheel), build123d and the PDF
+writers, which the solve doesn't use. The task lists only what importing `cadder.fem.solve` needs:
+numpy, manifold3d, ocpsvg, svgelements and OpenCASCADE (`cadquery-ocp-novtk`, a 67 MB wheel, about
+240 MB installed), and py-rattler for CalculiX. All have Linux x86-64 wheels for Python 3.14. A test
+imports the worker's entry point and fails if it loads a package that isn't on the list. OpenCASCADE is
+there only because `cadder.part` and `cadder.regions` import `cadder.cad`; if phase 0 shows that it matters,
+the solver is made importable without it.
+
+**Memory** starts from the estimate that the local memory pool uses (C14, `solve_memory_gb`): one run
+takes about 1 GB at 120k nodes and 30 GB at 1.2M. A quarter of the machine is kept for Python, the mesh and
+the files. The estimate can be off ([#45](https://github.com/shevron/cadder/issues/45)). The pool also works
+on the node: the worker sets `CADDER_FEM_MEMORY_GB` to the other three quarters, because the default is a
+share of the memory that the operating system reports, which need not be the container's. The pool then
+decides how many load cases are solved at once, as it does locally. A solve on another machine leases nothing
+from the local pool.
+
+**Cores** follow the load cases that can run in parallel (`MAX_THREADS = 8`) and the solver's scaling: the
+stock CalculiX (conda-forge's, with the SPOOLES solver) scales only to a few threads. What a big model runs
+out of first is memory.
+
+**Both are calibrated from data.** Every run returns `stats.json` and the ledger stores it next to the mesh
+size; local runs record the same in `result.json`. After a few runs the estimate uses a fit to the user's
+own history. Running out of memory is reported as such, with the next larger machine suggested, and never
+retried silently.
+
+**GPU: deferred, not excluded.** CalculiX can use the PaStiX solver, optionally with CUDA, but only
+in a custom build. The claims are up to 8× on the solver and 4× overall, measured against MKL
+Pardiso, not SPOOLES ([CalculiX](https://www.dhondt.de/)); a TUM thesis measured a 4.4× average
+with some decks gaining nothing ([thesis](https://mediatum.ub.tum.de/doc/1575696/1575696.pdf));
+users report no noticeable CUDA gain below about 300k nodes and a need for strong double
+precision ([forum](https://calculix.discourse.group/t/calculix-with-pastix-and-cuda/2502)). Our
+meshes (84k tets, about 120k nodes) are below that, and it means a CUDA image to maintain. So: **no GPU
+now**, but the environment names where CalculiX comes from (conda-forge by default, else an archive or
+image of the user's), and the result records which build solved. Phase 0 measures a CPU-only PaStiX build
+against SPOOLES, since part of the reported gain does not need a GPU. GPU is revisited only if that scales
+much better, or models above roughly 500k nodes appear. Any other solver must reproduce the recorded
+verdicts on the fixture and one real part before use.
+
+## 8. Choosing a node
+
+### 8.1 Settings
+
+Nodes have names, given in the settings; `local` always exists. In order of precedence: environment
+(`CADDER_COMPUTE_NODE`, …), the project's `pyproject.toml` (`[tool.cadder.compute]`, committed, no
+secrets), the user's `~/.config/cadder/compute.toml`. Limits are read only from the last.
+
+```toml
+[tool.cadder.compute]
+node = "local"                   # a node's name, "ask" or "auto"; "local" unless the user opts in
+min_local_seconds = 120          # a task estimated to take less than this locally stays local
+
+[tool.cadder.compute.nodes.gcp]  # "gcp" is the user's name for it
+backend = "google-cloud-run"
+project = "my-gcp-project"       # this and the rest: the backend's own settings
+region  = "us-central1"
+bucket  = "my-gcp-project-cadder-tmp"
+```
+
+```toml
+# ~/.config/cadder/compute.toml
+[nodes.gcp.limits]               # §6
+max_job_seconds = 900
+max_seconds_per_day = 3600
+max_seconds_per_month = 36000
+max_parallel_jobs = 8
+```
+
+### 8.2 Commands
+
+```
+cadder fem NAME --node local|<name>|ask|auto   (default: compute.node, which defaults to local)
+cadder fem NAME --estimate                     mesh, estimate on every node, print, stop
+cadder compute setup|doctor|selftest <name>    prepare a node; check it; run a trivial task on it
+cadder compute status|usage|clean [<name>]     what is running; spent and left of each limit; remove leftovers
+```
+
+After meshing, `--estimate` (and `ask`) prints:
+
+```
+x_motor_mount   mesh 84 000 tets, 3 load cases, push-only supports (about 12 solves)
+  local   about 4 min  (this machine's history: 29 s per 10 000 tets)
+  gcp     4 vCPU / 16 GiB, start 60 s + solve about 90 s + transfer 10 s: about 2.7 min, $0.02
+          worst case 15 min (timeout), $0.09;  limits: day 14 of 60 min used, OK
+  → run on gcp? [y/N]
+```
+
+(The times are made up; the costs follow from them and the rates in §9.)
+
+- **Time:** local from the machine's own history, elsewhere from §7.3's calibration. Shown as a range.
+  Before there is history, it comes from the tet count and load cases with a conservative default.
+- **Cost:** from the backend's **price table**, which is dated and can be overridden in the settings. The
+  output says "estimate". The provider's billing API is *not* queried: it needs more permissions, and the
+  number would still be a forecast.
+- **Threshold.** Below `min_local_seconds` another node is not offered: `--node gcp` refuses with the
+  estimate and the reason; `--force-node` overrides it (to try a node out).
+- **`ask`** prompts only on a terminal, and only above the threshold; without a terminal it runs
+  locally. **`auto`** (opt-in) goes to the configured node when the local estimate exceeds the threshold
+  *and* the node doesn't refuse, otherwise local. With several nodes, the setting `auto_node` names the one.
+  With `node = "local"` the code of the other nodes is not even imported.
+
+**Parallel use.** `cadder fem A B C` checks its parts one after another, on any node. Many at once
+is what `cadder fem --stale` and `--changed-since REV` are for: they start one `cadder fem NAME` per
+check and pass their options on, so with `--node gcp` every check meshes locally and sends its own
+solve. Runs of the same part are independent too.
+
+- **Limits.** Each check asks the guard when its mesh is ready, under the ledger's lock (§6), so together
+  they can't cross a limit. A refused check ends with the reason, the others go on, and the summary
+  at the end names the refused ones.
+- **`ask`** can't prompt from checks that run side by side with their output in log files. With
+  `--stale` or `--changed-since` it runs them locally, as without a terminal, and says so once.
+
+## 9. The first cloud backend: Google Cloud
+
+Everything specific to Google is in this section, and in one module, `cadder.compute.google`, with an extra
+of its own (`gcp`: `google-auth`; the services are called over REST). Its two backends share credentials,
+the bucket, the service account, the upload and the mount. They differ in how a run is launched and read.
+
+**Cloud Run first, Batch second.** Both keep the promises of §5. Cost does not separate them (an 8 vCPU /
+32 GiB run of 5 minutes is about $0.06 on Cloud Run, and Spot saves cents on minutes of compute), and extra
+cores do not help SPOOLES. Cloud Run has less to set up and starts faster: Batch adds the start of a VM
+(tens of seconds to minutes), network and quota. What Cloud Run can't do is more than 32 GiB without a GPU,
+or a GPU with strong double precision. So Batch is for the models that outgrow it, and phase 0's memory per
+unknown says from what size on.
+
+| | Cloud Run jobs | Batch (later) |
+|---|---|---|
+| machine | up to 8 vCPU / 32 GiB, up to 7 days ([limits](https://docs.cloud.google.com/run/quotas)) | any machine type |
+| launch | an execution of a job made by `setup`, with overrides ([docs](https://docs.cloud.google.com/run/docs/execute/jobs)) | a new job |
+| the folder | the bucket as a [volume](https://docs.cloud.google.com/run/docs/configuring/jobs/cloud-storage-volume-mounts) | the bucket as a [volume](https://docs.cloud.google.com/batch/docs/create-run-job-storage) |
+| timeout | the task timeout | `maxRunDuration` |
+| `used` | execution records | job records |
+
+**The folder is a mounted bucket.** `upload` puts it under `gs://BUCKET/runs/RUNID/`, and the container
+sees the bucket as a directory, so the worker needs no code for Cloud Storage and no token. What to watch:
+
+- The mount is not a full file system, and a file written to it is held in memory until it is uploaded. So
+  the worker computes on a local disk and only copies whole files from and to the mount.
+- A job mounts the whole bucket, so a run can read the folders of others. All are the same user's, and the
+  worker runs only code that the user's cadder sent. The bucket is used for nothing else.
+
+If phase 0 finds the mount too slow or unreliable, the first script downloads the folder with the Cloud
+Storage API instead. Nothing above the backend changes.
+
+**Local disk.** The container's own file system is
+[in memory](https://docs.cloud.google.com/run/docs/container-contract), so installed packages and
+CalculiX's files would take memory from the solver. Cloud Run jobs can have an
+[ephemeral disk](https://docs.cloud.google.com/run/docs/configuring/jobs/ephemeral-disk) instead: 10 GiB per
+run and 100 GiB per region without asking for quota, for about $0.0001 per GiB and hour. The worker uses
+it for both. Google warns that a job with one is not moved to another host during maintenance, so a long
+run is more likely to be stopped.
+
+**Setup.** Credentials are **Application Default Credentials** (`gcloud auth application-default login`, or
+a service-account key in `GOOGLE_APPLICATION_CREDENTIALS`); cadder stores no secrets. `cadder compute setup`
+is idempotent and **prints what it will create and asks before doing it** (`--dry-run` prints the
+equivalent `gcloud` commands; `--yes` for scripts):
+
+- the **bucket**, in the run's region (no egress charges): uniform access, no public access, no soft delete
+  (otherwise deleted objects are kept, and billed, for 7 days) and a **lifecycle rule deleting objects after
+  1 day**;
+- a **service account** `cadder-worker`, with object access on that bucket only;
+- one **job** per machine size, `cadder-worker-4c16g` (a typical bracket) and `cadder-worker-8c32g` (fine
+  meshes, bonded checks, many cases). By the estimate of §7.3 one CalculiX run fits up to about 2 M
+  unknowns (3 per node) in the first and 3.2 M in the second. A job *definition* costs nothing when idle;
+  the run id, key and timeout come with each execution. No retries.
+
+`doctor` checks the extra, credentials, project and region, enabled APIs (`run`, `storage`), the user's
+permissions (run the jobs with overrides, act as the service account, use the bucket), bucket and jobs, and
+the CPU and disk quota, and lists the minimum roles.
+
+**Image:** a public Python image, from Google's mirror (`mirror.gcr.io/library/python:3.14-slim`, x86-64),
+because Cloud Run pulls Docker Hub's slowly and rate-limited. It can be changed. An image with the
+environment baked in would cut the start to a few seconds; it is an optimization, never required, and
+unlikely to be needed since only runs of minutes leave the computer (phase 6), unless phase 0 finds a start
+of minutes.
+
+**Records.** `used` reads the start and end of each execution of the `cadder-worker-*` jobs. **So the
+cleanup keeps them** (§10): deleting one would hand its time back to the budget. Cloud Run keeps the last
+1 000 completed executions of a job, and no fewer than those of the last seven days
+([source](https://docs.cloud.google.com/run/docs/execute/jobs)); beyond that the ledger counts (§6).
+
+**Prices:** $0.000018 per vCPU-second and $0.000002 per GiB-second in Tier 1 regions, at least one minute
+per run, with 240 000 vCPU-seconds and 450 000 GiB-seconds free per month
+([source](https://cloud.google.com/run/pricing), read 2026-12-22). Storage and network for a few MB for
+under a day are rounded to zero, and the output says so.
+
+## 10. Cleanup, failure and cancellation
+
+- **After a run:** the worker deletes the inputs once it has copied them, and the node deletes the run's
+  folder once it has the result. The machine is gone when the worker exits. What `setup` made remains and
+  costs nothing. So do the provider's records, which hold times and settings but no model data.
+- **Ctrl-C or a crash of cadder:** leaving the `Run` cancels it and cleans up. If cadder is killed outright,
+  the provider stops the run at its timeout and removes the data within a day (§5). `cadder compute clean`
+  sweeps what is left, and records from before the current month, and lists what it removed.
+- **A run that fails.** A solver error is handled as it is locally (§7.1). After a timeout or running out
+  of memory on the fine mesh the coarse results are kept and the verdict is INCONCLUSIVE. Any other
+  failure, a `NodeError` included, means that the check could not be run: INCONCLUSIVE
+  with the reason and the log tail, and no verdict recorded. `--fallback-local`
+  re-runs locally. No silent fallback.
+- **Records:** the report says where the solve ran (node, machine, seconds, cadder and CalculiX
+  versions); `fem/verdicts.toml` is unchanged in format, because the same check was done.
+
+## 11. Build or reuse
+
+**Is there an open source system that already does this?** Many run tasks on other machines. These were
+compared on 2026-12-22, from their documentation, source and package metadata; none was tried out.
+
+| system | what it is | why not as cadder's base |
+|---|---|---|
+| [SmartJob](https://github.com/fabien-marty/smartjob) | the closest: a thin Python library with Cloud Run jobs, Batch, Vertex AI and local Docker behind one interface, with the bucket mounted as a folder | essentially one person's project, at version 0.0.34; it pins `google-cloud-batch` below 0.18 (now 0.22) and needs the Vertex AI, Compute and Docker packages; no cleanup of runs; Google only |
+| [dsub](https://github.com/DataBiosphere/dsub) | command-line batch runs on Google Batch or local Docker; files in and out by path; active | no Cloud Run; needs Docker for local runs; 19 dependencies |
+| [Lithops](https://github.com/lithops-cloud/lithops) | Python functions on many clouds' serverless services, and locally; active | uses Cloud Run *services*, at most 60 minutes per call; builds an image and stores it in the user's registry |
+| [SkyPilot](https://github.com/skypilot-org/skypilot), [dstack](https://github.com/dstackai/dstack) | one interface to VMs of many clouds and Kubernetes; large and active; made for GPU and AI work | no Cloud Run; a server process on the user's side; idle machines are stopped by a timer; 42 and 21 dependencies |
+| [Prefect](https://github.com/PrefectHQ/prefect), [Covalent](https://github.com/AgnostiqHQ/covalent) | workflow systems with cloud executors; Prefect's runs Cloud Run jobs | a server and a worker to run; 57 dependencies for Prefect; Covalent's Batch plug-in was last released in January 2024 |
+| [Snakemake](https://github.com/snakemake/snakemake), [Nextflow](https://github.com/nextflow-io/nextflow) | workflow engines with Batch executors | the check would become a workflow in their language |
+| [Dask](https://github.com/dask/dask), [Ray](https://github.com/ray-project/ray), [Parsl](https://github.com/Parsl/parsl) | many small Python calls on a cluster of workers | the opposite shape: cadder has a few long runs; the cluster has to be started, kept and stopped |
+| [Funnel](https://github.com/calypr/funnel) (GA4GH TES) | a server that runs tasks given in a standard format | a server to run; but the standard is a candidate for `RemoteNode` |
+
+**Recommendation: build the thin layer, and reuse ideas and libraries, not a system.**
+
+- **What cadder needs most, none of them has:** limits that are checked before a launch against the
+  worst case (§6). The estimate, the errors' types and the cleanup would be cadder's own code on top of any
+  of them.
+- **What they would save is small:** upload a folder, start a run, poll it, download a folder. For one
+  provider that is a few REST calls.
+- **What they would cost is not:** a server or a pile of dependencies in an optional extra, or a small
+  project that cadder would end up maintaining.
+
+What is taken over: the folder as the unit (§4), the bucket as a mount (SmartJob), and a file's digest in
+the manifest (Bazel).
+
+**This isn't final for later providers.** The layers let a system become a *backend* or a *node* without a
+change to tasks: dsub for Batch, SkyPilot for VMs of many clouds, a TES client for a shared server.
+Before phase 6 or a second provider, that is weighed again.
+
+## 12. Open questions
+
+1. **Pickle for `SolveTask`, or JSON codecs?** Pickle is cheap now and safe enough behind the signature;
+   JSON is slower to write, easier to audit and version. *Recommend pickle, private to the task.*
+2. **Is a folder the right unit of packaging?** *Recommend yes (§4): it is what the systems compared there
+   agree on, and a blob or a URL can be made from it, but not the reverse without knowing the task.*
+3. **Limits in time or cost?** Time is what was asked, cost needs a price table that goes stale.
+   *Recommend time as the enforced limit, cost as optional.*
+4. **One Cloud Run job per machine size** (cheap, parallel, `setup` creates two) **or a job
+   per run** (create and delete each time: more calls, slower, no leftover definitions)?
+   *Recommend one per size.*
+5. **Names:** `cadder.compute`, `--node`, `cadder compute …`. Acceptable?
+6. ~~**Threshold default**~~ — *decided: 120 s of estimated local time (the owner, 2026-12-06).*
+7. **Where do the user's limits live** if the user has several cadder projects: one user-level
+   file (shared, strict) as proposed, or per project?
+
+Left for later on purpose: matching tasks to nodes (§3.3), and `RemoteNode`'s protocol.
+
+## 13. Proposed decision
+
+It gets the next free ID in the [decision log](../decisions.md) when it is accepted.
+
+> **Heavy computation can be offloaded, optionally and within limits.** A `ComputationTask` is plain data
+> that says what to compute; a `ComputationNode` runs it: this computer, or machines in the user's own cloud
+> account that cadder starts and cleans up. A task packs itself into a folder and the node decides how the
+> folder travels, so neither knows the other. Nothing leaves the computer unless a command asks for it. Time
+> limits are checked before a launch against the provider's own records and the run's worst-case timeout,
+> which the provider enforces. The first task is the FEM solve (`solve_cases`); meshing, judging and
+> pictures stay local. The first cloud backend is Google Cloud Run.
+
+## 14. Plan
+
+| phase | what | done when |
+|---|---|---|
+| 0 | **Spike, by hand** (no cadder code): a Cloud Run job on `python:3.14-slim`, with the bucket mounted and an ephemeral disk, that installs the environment (§7.3) and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | the start's time, scaling, memory per unknown, price, the speed of mount and disk, the PaStiX gain and the difference from the local results are measured; the machine sizes, the first backend (Cloud Run or Batch) and mount or download are settled, and the threshold is confirmed or brought back to the owner |
+| 1 | **Tasks and the local node:** `ComputationTask`, `ComputationNode`, `LocalNode`, the package, the worker; `SolveTask` and `RunOptions.node` | FEM checks run through `LocalNode` with unchanged results and time; the fixture part gives an equal `Solved` through the package and a worker process; a changed file, a wrong signature and another version are refused |
+| 2 | **The cloud node, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, settings, estimates; a fake backend for tests | tests of the guard (spent, reserved, worst case, races), and of the cleanup after success, failure, Ctrl-C and a killed client |
+| 3 | **Google Cloud Run:** `cadder.compute.google`, the `gcp` extra, `cadder compute …` | the REST layer is tested against a fake HTTP server; `selftest` passes on the owner's account |
+| 4 | **FEM on it:** `--node`, `--estimate`, calibration | real parts checked in the cloud, one of them with push-only supports: same verdicts, and criteria as close as phase 0 says to expect |
+| 5 | `docs/design/compute.md` and its row in the design index, [`design/fem.md`](../design/fem.md), [`guide/fem.md`](../guide/fem.md) (Running a check), the reference (`make cli-reference`, environment variables, API pages), `cadder-project` skill and `fem-analyst` text, the decision (§13) in [`decisions.md`](../decisions.md) | docs and `make check test` green |
+| 6 | optional: the Batch backend (memory, GPU, Spot), a custom CalculiX build, a baked image; other providers; `RemoteNode` | when phase 0 or real use shows the need; Batch once models outgrow 32 GiB |
+
+Phase 1 is worth having by itself: it needs no cloud, and shows whether the task and the package are right
+before anything is built on them.
+
+When phase 5 is done this RFC becomes IMPLEMENTED and moves to `archive/`
+([From proposal to design](README.md#from-proposal-to-design)); what is still wanted of phase 6 is
+split into new RFCs.
+
+Tests never touch a cloud: the only live test is the manual `cadder compute selftest`.

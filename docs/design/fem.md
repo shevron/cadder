@@ -113,4 +113,4 @@ conda-forge, without conda (C5). FreeCAD's copies are the last resort.
 
 [Meshing the exact geometry](../rfc/fem-from-brep.md) would remove the STL steps and `*TIE`;
 [a third mesh](../rfc/fem-third-mesh.md) is deferred.
-[Solving in the cloud](../rfc/cloud.md) is a draft.
+[Solving on another machine](../rfc/compute-offloading.md), such as a cloud one, is a draft.
