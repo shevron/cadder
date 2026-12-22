@@ -3,15 +3,15 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.2 |
+| **Version** | 0.3 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§12) to the [decision log](../decisions.md) |
 
 ## 1. Goal
 
-An **optional** way to run a cadder job on Google Cloud instead of on the local machine, first
-for the FEM check (`cadder fem NAME`). Requirements, from the owner:
+An **optional** way to run heavy computation on Google Cloud instead of on the local machine: first
+the FEM check (`cadder fem NAME`), later other analyses. Requirements, from the owner:
 
 1. Entirely optional: no cloud dependency unless the `cloud` extra is installed, no cloud action
    unless a command asks for it.
@@ -25,36 +25,42 @@ for the FEM check (`cadder fem NAME`). Requirements, from the owner:
    local or cloud.
 8. The "launch something in the cloud" layer is generic (`cadder.cloud`); FEM is its first client.
 
-## 2. Is it worth it? (what to measure first)
+## 2. Why, and when it pays off
 
-Honest numbers: a small part takes about 10 s locally and a large bracket 30-40 s with pictures
-([`guide/fem.md`](../guide/fem.md)). A cloud job adds a cold start (image pull, Python packages,
-CalculiX) plus upload and download. The first guess for the cold start was 30-60 s; it is probably
-longer, because the solver's imports now include OpenCASCADE (§4). **For a typical check the cloud is slower than a
-laptop.** It pays off when:
+Models get more complex and analyses longer, and some should not run on one's own computer:
 
-- the model is big (fine meshes, bonded checks, many load cases with push-only supports, which
-  iterate up to 40 solves), or the laptop is weak or busy;
-- many checks run at once (a material or profile change re-checks every part);
-- the user wants the laptop free.
+- **They don't fit, or take too long there:** fine meshes, bonded checks, many load cases with push-only
+  supports, which iterate up to 40 solves.
+- **Many can run at once** on more hardware than one computer has: a material or profile change
+  re-checks every part.
+- **The computer stays free** for the design work.
 
-**The contact search may get much cheaper first.** The passes that make push-only checks slow are
-what [another proposal](https://github.com/shevron/cadder/pull/65) would remove: by its estimate at most
-74 % of the solver's time on the checks it measured. If it is built, fewer jobs are worth sending, so
-its spike should come before this one's (Q8).
+**It costs nothing until it is used.** Cloud Run bills a job only while it runs, so the infrastructure can
+stay set up for the occasional heavy run. The user chooses for each run whether to send it (§8).
 
-**Small jobs always stay local (decided).** The cloud is offered only for jobs whose estimated
-local time exceeds a threshold (`min_local_seconds`, default 120 s; §8). Below it, local is faster
-and free, and the cloud code is never touched. The estimate (§8) says *"local about 12 min, cloud
-about 4 min, about $0.05"* and also *"local is faster"* when it is. **Phase 0 is a spike** (§13) that
-measures the cold start and how CalculiX scales over 1/2/4/8 vCPU on the largest real parts before
-any design below is built. If the result is "never faster", the design stops there.
+**It doesn't depend on other work on the checks.** A faster solver or contact search moves the size from
+which a job is worth sending. It doesn't remove the reasons above, so neither waits for the other.
+
+**Small jobs stay local (decided).** A small part takes about 10 s locally and a large bracket
+30-40 s with pictures ([`guide/fem.md`](../guide/fem.md)). A cloud job adds a cold start (image pull,
+Python packages, CalculiX) plus upload and download. The first guess for the cold start was 30-60 s; it
+is probably longer, because the solver's imports now include OpenCASCADE (§4). So for a typical check
+the cloud is slower than a laptop, and it is offered only for jobs whose estimated local time exceeds
+a threshold (`min_local_seconds`, default 120 s; §8). Below it the cloud code is never touched, unless
+the user insists (`--force-cloud`). The estimate says *"local about 12 min, cloud about 4 min, about
+$0.05"* and also *"local is faster"* when it is.
+
+**Phase 0 is a spike** (§13) that measures the cold start, and how CalculiX scales over 1/2/4/8 vCPU on
+the largest real parts, before any design below is built. It settles the threshold, the machine classes
+and whether Cloud Run is the right first backend, not whether offloading is worth having: a job that
+is no faster in the cloud still frees the computer.
 
 **Hardware.** The stock CalculiX (conda-forge's, with the SPOOLES solver) has no GPU support, and
 SPOOLES scales only to a few threads; what a big model runs out of first is memory. Cloud Run
-jobs go up to **8 vCPU and 32 GiB** ([limits](https://docs.cloud.google.com/run/quotas)), enough
-for this use. By cadder's own estimate (`cadder.fem.solve.SOLVE_MEMORY`) one run takes about 1 GB at
-120k nodes and 30 GB at 1.2M. Beyond that a Cloud Batch backend would be needed (§10).
+jobs go up to **8 vCPU and 32 GiB**, for up to 7 days
+([limits](https://docs.cloud.google.com/run/quotas)), enough to start with. For a long analysis the
+user raises `max_job_seconds` (§6). By cadder's own estimate (`cadder.fem.solve.SOLVE_MEMORY`) one run
+takes about 1 GB at 120k nodes and 30 GB at 1.2M. Larger models need the Cloud Batch backend (§10).
 
 **GPU: deferred, not excluded.** CalculiX can use the PaStiX solver, optionally with CUDA, but only
 in a custom build. The claims are up to 8× on the solver and 4× overall, measured against MKL
@@ -381,8 +387,8 @@ them (an 8 vCPU / 32 GiB job of 5 minutes is about $0.06 on Cloud Run, and Spot 
 of compute); extra cores do not help SPOOLES; the only thing Cloud Run cannot do is more than 32 GiB
 without a GPU, or a GPU with strong double precision, and Batch adds VM provisioning time (tens of
 seconds to minutes), network and quota setup. A bare Compute Engine VM does what Batch does, plus the
-risk of a leaked, still-billed VM, so it is not planned. The spike's memory-per-DOF number decides
-whether 32 GiB is ever the limit.
+risk of a leaked, still-billed VM, so it is not planned. The spike's memory-per-DOF number says
+from what model size on Batch is needed.
 
 ## 11. Open questions
 
@@ -399,9 +405,6 @@ whether 32 GiB is ever the limit.
 6. ~~**Threshold default**~~ — *decided: 120 s of estimated local time (the owner, 2026-12-06).*
 7. **Where do the user's limits live** if the user has several cadder projects: one user-level
    `cloud.toml` (shared, strict) as proposed, or per project?
-8. **Before or after the [contact search proposal](https://github.com/shevron/cadder/pull/65)?** It would
-   make the checks this RFC is for cheaper everywhere, at no cost per run. *Recommend its spike first,
-   then phase 0 here on whatever is still slow.*
 
 ## 12. Proposed decision
 
@@ -420,17 +423,16 @@ It gets the next free ID in the [decision log](../decisions.md) when it is accep
 
 | phase | what | done when |
 |---|---|---|
-| 0 | **Spike, by hand** (no cadder code): a Cloud Run job on `python:3.14-slim` that installs the worker's packages (§4) and CalculiX with rattler, and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | cold start, scaling, memory per DOF (solver and files), price, the PaStiX gain and the difference from the local results measured; go / no-go; where the local threshold lies |
+| 0 | **Spike, by hand** (no cadder code): a Cloud Run job on `python:3.14-slim` that installs the worker's packages (§4) and CalculiX with rattler, and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | cold start, scaling, memory per DOF (solver and files), price, the PaStiX gain and the difference from the local results measured; the local threshold, the machine classes and the first backend (Cloud Run or Batch) settled |
 | 1 | `cadder.cloud` core: config, limits, ledger, price table, bundle, `Backend`, `LocalBackend`; `[cloud]` extra and deptry/mypy config | tests with `LocalBackend` and a fake bucket: guard arithmetic (spent, reserved, worst case, races), bundle round trip, HMAC and version refusal |
 | 2 | `CloudRunBackend`, storage, `cloud setup/doctor/status/clean/usage`, `cloud selftest` (a trivial job, pennies) | REST layer tested against a fake HTTP server; selftest passes on the owner's project |
 | 3 | `cadder.fem.remote` (+ `remote_worker`), `RunOptions.solve`, `--where`, `--estimate`, calibration | remote `Solved` equals local on the fixture part through `LocalBackend`; real parts checked in the cloud, one of them with push-only supports: same verdicts, and criteria as close as phase 0 says to expect |
 | 4 | `docs/design/cloud.md` and its row in the design index, [`design/fem.md`](../design/fem.md), [`guide/fem.md`](../guide/fem.md) (Running a check), the reference (`make cli-reference`, environment variables, API pages), `cadder-project` skill and `fem-analyst` text, the decision (§12) in [`decisions.md`](../decisions.md) | docs and `make check test` green |
-| 5 | optional: Cloud Batch backend (memory, GPU, Spot), pluggable custom CalculiX build, baked image | only if phase 0 or real use shows the need |
+| 5 | optional: Cloud Batch backend (memory, GPU, Spot), pluggable custom CalculiX build, baked image | when phase 0 or real use shows the need; Batch once models outgrow 32 GiB |
 
 When phase 4 is done this RFC becomes IMPLEMENTED and moves to `archive/`
 ([From proposal to design](README.md#from-proposal-to-design)); what is still wanted of phase 5 is
-split into a new RFC. If phase 0 ends in "no-go", the measurements are recorded here as the reason
-for the owner to reject it.
+split into a new RFC.
 
 Tests never touch Google: the REST layer is exercised against a local fake, and the only live
 test is the manual `cadder cloud selftest`.
