@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.5 |
+| **Version** | 0.6 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
@@ -25,10 +25,11 @@ Requirements, from the owner:
 5. Nothing to maintain: cadder's own code goes with each run, into a public base image.
 6. Many runs in parallel (several parts, or one part again).
 7. Cloud runs happen in the user's own account, after checking credentials and setup.
-8. The **time and cost are estimated before** launching, and the user chooses where to run.
+8. The **time and cost are estimated before** launching, and the user chooses where to run, or by which
+   rule cadder chooses: local until the time saved is worth the price.
 
-**Not goals:** a workflow engine, a scheduler that spreads tasks over nodes, a service that cadder's users
-share, or a machine that stays up between runs.
+**Not goals:** a workflow engine, a scheduling service (a daemon with a queue of its own), a service that
+cadder's users share, or a machine that stays up between runs.
 
 ## 2. Why, and when it pays off
 
@@ -57,7 +58,9 @@ ComputationTask              what to compute: inputs, needs, result
   └─ SolveTask                 FEM: the load cases of one mesh (cadder.fem)
   └─ later                     renders, design diffs, photo measurement
 
-ComputationNode              where: accepts or refuses a task, estimates it, runs it
+Dispatcher                   which node: asks the nodes for offers, picks one by the user's rule
+
+ComputationNode              where: makes an offer for a task or refuses it, and runs it
   ├─ LocalNode                 this computer
   ├─ CloudNode                 machines cadder starts and cleans up: limits, cost, cleanup
   │    └─ CloudBackend           one provider's service
@@ -99,8 +102,7 @@ task leaves the process (§4).
 class ComputationNode(Protocol):
     name: str
 
-    def refuses(self, task: ComputationTask) -> str | None: ...  # why it can't run it
-    def estimate(self, task: ComputationTask) -> Estimate: ...  # time, cost, worst case
+    def offer(self, task: ComputationTask) -> Offer | Refusal: ...  # §3.3
     def submit[R](self, task: ComputationTask[R]) -> Run[R]: ...
 
 
@@ -119,15 +121,65 @@ class Run[R](Protocol):  # a context manager: leaving it cleans up
   HTTP service. It uses the same package and worker, but has no limits, price, start or cleanup of a
   machine. It is why those are in `CloudNode` and not in every node.
 
-### 3.3 Matching tasks and nodes
+### 3.3 The dispatcher
 
-**A node refuses what it can't run, and says why:** a kind it doesn't know, an environment it can't
-provide, more memory than its largest machine has, or a limit that would be crossed. The user names the
-node (§8), so nothing has to pick one, and there is no registry of capabilities.
+**Is a layer that chooses the node needed?** Yes, but a small one. As soon as there are two nodes, something
+has to decide between them: the threshold of §2, `ask` and `auto` (§8) are such decisions, and without a
+place of their own they would end up in the FEM runner or in a node. It is also what spreads many checks
+over the nodes. What is *not* needed is a scheduling service: cadder has a few long tasks, started by one
+user, and no process that outlives a command.
 
-That is enough for a few nodes. A real matching (labels, priorities, the cheapest node that fits) can
-be added later as a function over `refuses` and `estimate`, without a change to tasks or nodes. It waits
-until someone has more nodes than they want to choose from.
+So the `Dispatcher` is a class, used inside each cadder process. It has the `submit` of a node, so the code
+that makes a task doesn't know whether it talks to a node or to the dispatcher. When the user names a node,
+there is nothing to choose and the dispatcher isn't used.
+
+**How it learns what a node can do: it asks, for each task.**
+
+```python
+@dataclass(frozen=True)
+class Offer:
+    machine: str  # "4 vCPU / 16 GiB"
+    wait_s: float  # until the task can start: what is queued or running there
+    overhead_s: float  # start of the machine, installation, transfers
+    run_s: Range  # the computation, on that machine
+    cost_usd: float  # expected; 0 for a node that isn't paid by use
+    worst_cost_usd: float  # if it runs until its timeout
+
+
+@dataclass(frozen=True)
+class Refusal:
+    reason: str  # shown to the user
+```
+
+- **A node refuses what it can't run, and says why:** a kind it doesn't know, an environment it can't
+  provide, more memory than its largest machine has, or a limit that would be crossed (§6).
+- **An offer and not a list of capabilities.** A node could instead publish its cores, memory and price, and
+  the dispatcher work out the rest. But the time depends on the task and the machine together (memory,
+  useful cores, history), and the overhead and price on how a provider works. The dispatcher would have to
+  know all of them. With offers it compares seconds and dollars, and a new kind of node changes nothing in it.
+- **An offer is cheap and changes nothing.** It is made from the task's `needs()`, the node's history and the
+  state of its queue. A node that doesn't answer within some seconds counts as refusing.
+
+Others do the same in two steps: Kubernetes'
+[scheduler](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/) first filters the
+nodes that can run a pod and then scores them; SkyPilot's
+[optimizer](https://github.com/skypilot-org/skypilot/blob/master/sky/optimizer.py) estimates the time and
+price on each machine, and minimizes one of the two. The rule here (§8.3) weighs both.
+
+**Load balancing without a daemon.** Many checks at once are many processes (§8.2), each with a dispatcher
+of its own. They see each other through what the nodes already share: the local memory pool's queue (C14)
+and the ledger of cloud runs (§6). As the local queue grows, so does the `wait_s` of the local offer, and at
+some point another node's offer is better. Two things are needed for it:
+
+- **Choosing and claiming are one step,** under one lock: the dispatcher collects the offers, picks one and
+  takes its place there (a ticket in the pool, or a reservation in the ledger) before the next process looks.
+  Otherwise checks that start together would all see an empty queue.
+- **The pool's files say how long each job is expected to take,** and not only its memory, and the local
+  offer counts the cores that running solves already use. The pool limits memory only.
+
+**What it doesn't do.** It decides once, when a task is submitted: a task isn't moved, split over nodes or run
+twice. A place where many users share machines has a scheduler of its own (Slurm, Kubernetes); that whole
+cluster is then *one* node here, and its queue shows as `wait_s`.
 
 ## 4. Packaging
 
@@ -257,7 +309,7 @@ estimate.
 | `max_seconds_per_day`, `_per_month` | total wall time (summed over runs) |
 | `max_vcpu_seconds_per_month` | optional: the same weighted by CPU count, which is closer to what is billed |
 | `max_cost_usd_per_job`, `_per_day`, `_per_month` | optional, from the price table (§8), so only as good as it |
-| `max_parallel_jobs` | runs at once; one over it waits its turn instead of being refused |
+| `max_parallel_jobs` | runs at once; one over it waits its turn instead of being refused, and the offer says how long (§3.3) |
 
 **The guard** runs before every launch and refuses, with the reason and the setting to raise, unless
 `spent + reserved + this run's worst case ≤ limit` for every time or cost limit:
@@ -381,7 +433,8 @@ secrets), the user's `~/.config/cadder/compute.toml`. Limits are read only from 
 ```toml
 [tool.cadder.compute]
 node = "local"                   # a node's name, "ask" or "auto"; "local" unless the user opts in
-min_local_seconds = 120          # a task estimated to take less than this locally stays local
+min_local_seconds = 120          # a task estimated to be done locally sooner than this stays local
+usd_per_hour_saved = 5           # "auto": what it is worth to have a result an hour earlier (§8.3)
 
 [tool.cadder.compute.nodes.gcp]  # "gcp" is the user's name for it
 backend = "google-cloud-run"
@@ -403,7 +456,7 @@ max_parallel_jobs = 8
 
 ```
 cadder fem NAME --node local|<name>|ask|auto   (default: compute.node, which defaults to local)
-cadder fem NAME --estimate                     mesh, estimate on every node, print, stop
+cadder fem NAME --estimate                     mesh, print every node's offer and the choice, stop
 cadder compute setup|doctor|selftest <name>    prepare a node; check it; run a trivial task on it
 cadder compute status|usage|clean [<name>]     what is running; spent and left of each limit; remove leftovers
 ```
@@ -412,7 +465,7 @@ After meshing, `--estimate` (and `ask`) prints:
 
 ```
 x_motor_mount   mesh 84 000 tets, 3 load cases, push-only supports (about 12 solves)
-  local   about 4 min  (this machine's history: 29 s per 10 000 tets)
+  local   about 4 min, starts now  (this machine's history: 29 s per 10 000 tets)
   gcp     4 vCPU / 16 GiB, start 60 s + solve about 90 s + transfer 10 s: about 2.7 min, $0.02
           worst case 15 min (timeout), $0.09;  limits: day 14 of 60 min used, OK
   → run on gcp? [y/N]
@@ -425,12 +478,12 @@ x_motor_mount   mesh 84 000 tets, 3 load cases, push-only supports (about 12 sol
 - **Cost:** from the backend's **price table**, which is dated and can be overridden in the settings. The
   output says "estimate". The provider's billing API is *not* queried: it needs more permissions, and the
   number would still be a forecast.
-- **Threshold.** Below `min_local_seconds` another node is not offered: `--node gcp` refuses with the
+- **Threshold.** Below `min_local_seconds` the other nodes are not asked: `--node gcp` refuses with the
   estimate and the reason; `--force-node` overrides it (to try a node out).
-- **`ask`** prompts only on a terminal, and only above the threshold; without a terminal it runs
-  locally. **`auto`** (opt-in) goes to the configured node when the local estimate exceeds the threshold
-  *and* the node doesn't refuse, otherwise local. With several nodes, the setting `auto_node` names the one.
-  With `node = "local"` the code of the other nodes is not even imported.
+- **`ask`** shows the offers and recommends the one that `auto` would take. It prompts only on a terminal,
+  and only above the threshold; without a terminal it runs locally.
+- **`auto`** (opt-in) takes the best offer (§8.3), and prints the offers and the reason.
+- With `node = "local"` the code of the other nodes is not even imported.
 
 **Parallel use.** `cadder fem A B C` checks its parts one after another, on any node. Many at once
 is what `cadder fem --stale` and `--changed-since REV` are for: they start one `cadder fem NAME` per
@@ -440,8 +493,39 @@ solve. Runs of the same part are independent too.
 - **Limits.** Each check asks the guard when its mesh is ready, under the ledger's lock (§6), so together
   they can't cross a limit. A refused check ends with the reason, the others go on, and the summary
   at the end names the refused ones.
+- **`auto`** spreads the checks: the first ones fill the local machine, and the others go where they are done
+  sooner, as long as that is worth its price.
 - **`ask`** can't prompt from checks that run side by side with their output in log files. With
   `--stale` or `--changed-since` it runs them locally, as without a terminal, and says so once.
+
+### 8.3 How the dispatcher decides
+
+1. **Local first.** It asks the local node. If the task would be done within `min_local_seconds`, waiting
+   included, it stays there, and no other node is asked.
+2. **Filter.** It asks the others, and drops those that refuse. If all refuse, the check can't be run, and the
+   message has every reason.
+3. **Score.** Each offer's score is its price plus what the wait is worth, and the lowest one wins:
+
+   `score = cost_usd + usd_per_hour_saved × (wait_s + overhead_s + run_s) / 3600`
+
+   With equal scores the task stays local.
+
+So one number, in terms a user can judge, says when paying is justified: `usd_per_hour_saved`. At 0 a task
+leaves the computer only if it can't run there; the higher it is, the more speed counts. With 5:
+
+| task | local | gcp | choice |
+|---|---|---|---|
+| takes 90 s, nothing queued | 90 s | not asked | local: under the threshold |
+| takes 3 min, nothing queued | 3 min: **0.25** | 2.9 min, $0.02: 0.26 | local: 6 seconds aren't worth 2 cents |
+| the same, behind 9 min of other checks | 12 min: 1.00 | 2.9 min, $0.02: **0.26** | gcp |
+| needs more memory than the computer has | refuses | 10 min on 8 vCPU / 32 GiB, $0.12: **0.96** | gcp: the only one that can |
+
+- **The limits stand above the rule.** A run that would cross one is refused (§6), however good its score.
+- **A named node stands above it too:** `--node gcp` is for keeping the computer free, which the score
+  doesn't count.
+- **Estimates are wrong at first.** The score uses the middle of the range. An error costs some waiting or
+  some cents, never more than the limits allow, and each run improves the next estimate (§7.3).
+- **A run that fails** isn't sent to the next node by itself: `--fallback-local` (§10) stays the user's choice.
 
 ## 9. The first cloud backend: Google Cloud
 
@@ -582,29 +666,36 @@ Before phase 6 or a second provider, that is weighed again.
 7. **Where do the user's limits live** if the user has several cadder projects: one user-level
    file (shared, strict) as proposed, or per project?
 
-Left for later on purpose: matching tasks to nodes (§3.3), and `RemoteNode`'s protocol.
+8. **Does the 120 s threshold count the wait** in the local queue? It was decided for the time a task takes.
+   With many checks at once, a 90 s solve can wait for minutes. *Recommend counting it (§8.3).*
+9. **What is an hour worth** by default (`usd_per_hour_saved`)? It only matters with `auto`. For comparison,
+   an hour on 8 vCPU / 32 GiB costs about $0.75. *Recommend 5.*
+
+Left for later on purpose: `RemoteNode`'s protocol, and any choice of node beyond §8.3 (labels, priorities).
 
 ## 13. Proposed decision
 
 It gets the next free ID in the [decision log](../decisions.md) when it is accepted.
 
 > **Heavy computation can be offloaded, optionally and within limits.** A `ComputationTask` is plain data
-> that says what to compute; a `ComputationNode` runs it: this computer, or machines in the user's own cloud
-> account that cadder starts and cleans up. A task packs itself into a folder and the node decides how the
-> folder travels, so neither knows the other. Nothing leaves the computer unless a command asks for it. Time
-> limits are checked before a launch against the provider's own records and the run's worst-case timeout,
-> which the provider enforces. The first task is the FEM solve (`solve_cases`); meshing, judging and
-> pictures stay local. The first cloud backend is Google Cloud Run.
+> that says what to compute; a `ComputationNode` runs it: this computer, or machines in the user's own
+> cloud account that cadder starts and cleans up. With several nodes a dispatcher in the same process asks
+> each for an offer (time and price) and weighs them by the user's rule; there is no scheduling service. A
+> task packs itself into a folder and the node decides how the folder travels, so neither knows the other.
+> Nothing leaves the computer unless a command asks for it. Time limits are checked before a launch
+> against the provider's own records and the run's worst-case timeout, which the provider enforces. The
+> first task is the FEM solve (`solve_cases`); meshing, judging and pictures stay local. The first cloud
+> backend is Google Cloud Run.
 
 ## 14. Plan
 
 | phase | what | done when |
 |---|---|---|
 | 0 | **Spike, by hand** (no cadder code): a Cloud Run job on `python:3.14-slim`, with the bucket mounted and an ephemeral disk, that installs the environment (§7.3) and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | the start's time, scaling, memory per unknown, price, the speed of mount and disk, the PaStiX gain and the difference from the local results are measured; the machine sizes, the first backend (Cloud Run or Batch) and mount or download are settled, and the threshold is confirmed or brought back to the owner |
-| 1 | **Tasks and the local node:** `ComputationTask`, `ComputationNode`, `LocalNode`, the package, the worker; `SolveTask` and `RunOptions.node` | FEM checks run through `LocalNode` with unchanged results and time; the fixture part gives an equal `Solved` through the package and a worker process; a changed file, a wrong signature and another version are refused |
-| 2 | **The cloud node, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, settings, estimates; a fake backend for tests | tests of the guard (spent, reserved, worst case, races), and of the cleanup after success, failure, Ctrl-C and a killed client |
+| 1 | **Tasks and the local node:** `ComputationTask`, `ComputationNode` with its offers, `LocalNode`, the package, the worker; `SolveTask` and `RunOptions.node` | FEM checks run through `LocalNode` with unchanged results and time; the fixture part gives an equal `Solved` through the package and a worker process; a changed file, a wrong signature and another version are refused |
+| 2 | **The cloud node and the dispatcher, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, settings; `Dispatcher`, the expected times in the memory pool; a fake backend for tests | tests of the guard (spent, reserved, worst case, races), of the cleanup after success, failure, Ctrl-C and a killed client, and of the choice: the table of §8.3, and many processes that start at once spread over two nodes |
 | 3 | **Google Cloud Run:** `cadder.compute.google`, the `gcp` extra, `cadder compute …` | the REST layer is tested against a fake HTTP server; `selftest` passes on the owner's account |
-| 4 | **FEM on it:** `--node`, `--estimate`, calibration | real parts checked in the cloud, one of them with push-only supports: same verdicts, and criteria as close as phase 0 says to expect |
+| 4 | **FEM on it:** `--node` with `ask` and `auto`, `--estimate`, calibration | `--stale` with `auto` on a real project uses both nodes and is done sooner than locally; real parts checked in the cloud, one of them with push-only supports: same verdicts, and criteria as close as phase 0 says to expect |
 | 5 | `docs/design/compute.md` and its row in the design index, [`design/fem.md`](../design/fem.md), [`guide/fem.md`](../guide/fem.md) (Running a check), the reference (`make cli-reference`, environment variables, API pages), `cadder-project` skill and `fem-analyst` text, the decision (§13) in [`decisions.md`](../decisions.md) | docs and `make check test` green |
 | 6 | optional: the Batch backend (memory, GPU, Spot), a custom CalculiX build, a baked image; other providers; `RemoteNode` | when phase 0 or real use shows the need; Batch once models outgrow 32 GiB |
 
