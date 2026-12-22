@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.4 |
+| **Version** | 0.5 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
@@ -77,13 +77,13 @@ or global state. That makes it the unit that can be sent away.
 
 ```python
 class ComputationTask[R](Protocol):
-    kind: ClassVar[str]                             # "fem.solve"
-    environment: ClassVar[Environment]              # Python packages and tools it runs with (§4.2)
+    kind: ClassVar[str]  # "fem.solve"
+    environment: ClassVar[Environment]  # Python packages and tools it runs with (§4.2)
 
-    def needs(self) -> Needs: ...                   # memory, disk, useful cores, work (§7)
-    def run(self, work: Path, log: Log) -> R: ...   # compute here, in this process
+    def needs(self) -> Needs: ...  # memory, disk, useful cores, work (§7)
+    def run(self, work: Path, log: Log) -> R: ...  # compute here, in this process
 
-    def pack(self, folder: Path) -> None: ...       # write the inputs as files
+    def pack(self, folder: Path) -> None: ...  # write the inputs as files
     @classmethod
     def unpack(cls, folder: Path) -> Self: ...
     def pack_result(self, result: R, folder: Path) -> None: ...
@@ -99,11 +99,12 @@ task leaves the process (§4).
 class ComputationNode(Protocol):
     name: str
 
-    def refuses(self, task: ComputationTask) -> str | None: ...   # why it can't run it
-    def estimate(self, task: ComputationTask) -> Estimate: ...    # time, cost, worst case
+    def refuses(self, task: ComputationTask) -> str | None: ...  # why it can't run it
+    def estimate(self, task: ComputationTask) -> Estimate: ...  # time, cost, worst case
     def submit[R](self, task: ComputationTask[R]) -> Run[R]: ...
 
-class Run[R](Protocol):                                           # a context manager: leaving it cleans up
+
+class Run[R](Protocol):  # a context manager: leaving it cleans up
     def wait(self) -> R: ...
     def cancel(self) -> None: ...
 ```
@@ -288,11 +289,11 @@ solve a **rough** mesh to find the contact → **mesh** (gmsh) → **solve** (`s
 up to 40 contact iterations) → judge → maybe refine (mesh and solve again, only the load cases near
 a limit) → pictures.
 
-**Proposal: the task is one call of `solve_cases`,** not the whole check. The whole check would need the
-project's source, the geometry stack, gmsh and VTK on the node. A single CalculiX run would need a round
-trip per contact iteration. The solve is what dominates, and the other steps take seconds each. So
-`SolveTask` holds the arguments of `solve_cases`, its result is `Solved`, and one check makes one or two
-tasks (the coarse and the fine mesh). Consequences:
+**The task is one call of `solve_cases`, not the whole check (decided by the owner, 2026-12-22).** The whole
+check would need the project's source, the geometry stack, gmsh and VTK on the node. A single CalculiX run
+would need a round trip per contact iteration. The solve is what dominates, and the other steps take seconds
+each. So `SolveTask` holds the arguments of `solve_cases`, its result is `Solved`, and one check makes one
+or two tasks (the coarse and the fine mesh). Consequences:
 
 - `solve_cases(spec, mesh, bodies, work, tag, log, solver, bonds, seed, limit_s, cases)` is already a
   function of plain data, so the task needs no new structure.
