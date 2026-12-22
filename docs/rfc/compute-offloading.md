@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.7 |
+| **Version** | 0.8 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
@@ -655,7 +655,7 @@ crash gives no signal, so nothing depends on it.
 
 ### 10.2 Retries
 
-**Only a lost machine is worth a retry:** it is the one failure that says nothing about the task and is
+**Only a lost machine is worth a retry (decided):** it is the one failure that says nothing about the task and is
 unlikely to happen again. A task is plain data and changes nothing outside its folder, so running it twice is
 safe.
 
@@ -757,7 +757,8 @@ Before phase 6 or a second provider, that is weighed again.
    2026-12-22).*
 9. **What is an hour worth** by default (`usd_per_hour_saved`)? It only matters with `auto`. For comparison,
    an hour on 8 vCPU / 32 GiB costs about $0.75. *Recommend 5.*
-10. **One retry after a lost machine, and none after anything else** (§10.2)? *Recommend yes.*
+10. ~~**One retry after a lost machine, and none after anything else** (§10.2)?~~ — *decided: yes (the owner,
+    2026-12-22).*
 
 Left for later on purpose: `RemoteNode`'s protocol, and any choice of node beyond §8.3 (labels, priorities).
 
