@@ -12,6 +12,7 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 
 | RFC | State | About |
 |---|---|---|
+| [`fem-condensed-parts.md`](fem-condensed-parts.md) | DRAFT | Check assemblies with each part reduced to its stiffness at its joints |
 | [`fem-from-brep.md`](fem-from-brep.md) | ACCEPTED | Mesh the exact geometry for FEM checks, not an STL |
 | [`cutplan-studio.md`](cutplan-studio.md) | DRAFT | The cut plan in cadder studio |
 | [`fem-third-mesh.md`](fem-third-mesh.md) | DEFERRED | Solve a third mesh when two don't converge |
