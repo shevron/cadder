@@ -30,7 +30,7 @@ def installed_spec(prefix: Path) -> str | None:
 
 async def _install(spec: str, prefix: Path) -> list[str]:
     """Solve and install ``spec`` from conda-forge into ``prefix``; returns the packages."""
-    from rattler import Platform, VirtualPackage, install, solve
+    from rattler import Platform, VirtualPackage, install, solve  # noqa: PLC0415 - needs the fem extra
 
     records = await solve(
         sources=["conda-forge"],
@@ -50,7 +50,7 @@ def install_calculix(force: bool = False, log: Callable[[str], None] = print) ->
         log(f"CalculiX ({CALCULIX_SPEC}) is already installed: {ccx}")
         return ccx
     try:
-        import rattler  # noqa: F401 - only to report a missing extra clearly
+        import rattler  # noqa: F401, PLC0415 - only to report a missing extra clearly
     except ImportError as exc:
         raise RuntimeError("py-rattler is missing: install cadder's fem extra (uv sync --extra fem)") from exc
     if prefix.exists():

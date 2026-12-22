@@ -13,7 +13,7 @@ import numpy as np
 
 from cadder.assembly.model import IDENTITY, AssemblyModel
 from cadder.handles import compose, invert
-from cadder.part import FemSpec, MaterialPart, RigidLoad, plain
+from cadder.part import FemSpec, MaterialPart, plain
 from cadder.regions import Region
 from cadder.types import Matrix, Vec3
 
@@ -96,8 +96,6 @@ class BondedCheck:
                 raise ValueError(f"bonded check {self.name}: bond {bond.first}-{bond.second} must join two members")
         if any(m.mesh_size_mm is not None and m.mesh_size_mm <= 0 for m in self.members):
             raise ValueError(f"bonded check {self.name}: mesh_size_mm must be > 0")
-        if self.fem.rigid_bodies or any(isinstance(load, RigidLoad) for c in self.fem.load_cases for load in c.loads):
-            raise ValueError(f"bonded check {self.name}: rigid bodies are not supported yet")
 
     def member(self, name: str) -> Member:
         """The member called ``name``."""

@@ -1,4 +1,4 @@
-"""A FreeCAD assembly derived from an assembly model (RFC ``docs/rfc/studio.md`` §4.11).
+"""A FreeCAD assembly derived from an assembly model (``docs/design/freecad.md``).
 
 :func:`from_assembly` turns an :class:`~cadder.assembly.Assembly` built with parameter values
 into a :class:`~cadder.freecad.model.FreeCadAssembly`:
@@ -37,7 +37,7 @@ DEFAULT_COLORS: dict[str, RGB] = {
     "made": (200, 168, 120),
     "other": (184, 184, 192),
 }
-#: The colors PythonSCAD gives faces nobody colored (cadder.studio.scene.UNCOLORED)
+#: The colors OpenSCAD gives faces nobody colored (cadder.studio.scene.UNCOLORED)
 _UNCOLORED = ((0.976, 0.843, 0.173), (0.616, 0.796, 0.318))
 _MIRROR: Matrix = mirror_matrix((1, 0, 0))
 

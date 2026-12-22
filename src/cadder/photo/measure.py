@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
+import cv2
 import numpy as np
 import numpy.typing as npt
 
@@ -76,8 +77,6 @@ def crop(
 ) -> BGR:
     """The region ``box`` (x0, y0, x1, y1 in user units), enlarged to ``max_side``, with a
     labeled grid every ``grid`` units (default: about 10 lines); every 5th line is red."""
-    import cv2
-
     u0, v0, u1, v1 = scale.box_px(box, image.shape)
     if u1 <= u0 or v1 <= v0:
         raise ValueError("the crop box is outside the image")
@@ -137,8 +136,6 @@ def edges(
     find an object's outer edge before the print or texture inside it). ``polarity``
     (``"rising"`` dark→light or ``"falling"`` light→dark) keeps only one kind.
     """
-    import cv2
-
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.float32)
     (start_px, end_px) = scale.to_px(np.array([start, end]))
     length = float(np.hypot(*(end_px - start_px)))
@@ -223,8 +220,6 @@ def _ray_peaks(
     """Gradient peaks on ``RAYS`` rays from (cx, cy) between radii ``radius_lo`` and ``radius_hi``:
     ray index → [(x, y, radius)], sub-pixel, every local maximum above a quarter of the ray's
     strongest."""
-    import cv2
-
     ray_count = max(32, round((radius_hi - radius_lo) * 2))
     radii = np.linspace(radius_lo, radius_hi, ray_count)
     step = radii[1] - radii[0]
@@ -271,8 +266,6 @@ def _track(mag: npt.NDArray[np.float32], center_x: float, center_y: float, radiu
     On each ray the gradient peak nearest the current estimate is taken, then the ellipse is
     refitted; a few rounds. ``None`` unless at least half of the rays find the edge.
     """
-    import cv2
-
     ellipse = (center_x, center_y, radius, radius, 0.0)
     chosen: list[tuple[float, float]] = []
     for _ in range(4):
@@ -373,8 +366,6 @@ def holes(
     inside out, so the same edge gets the same label in every photo; holes are numbered by
     their best-supported ring.
     """
-    import cv2
-
     u0, v0, u1, v1 = scale.box_px(box, image.shape)
     gray = cv2.cvtColor(image[v0:v1, u0:u1], cv2.COLOR_BGR2GRAY)
     radius_min = max(2.0, dia_min * scale.px_per_unit / 2)
@@ -466,8 +457,6 @@ def _initial_rect(
 ) -> tuple[tuple[float, float], tuple[float, float], float, npt.NDArray[np.float64]]:
     """The largest dark (or light) blob near the middle of ``gray``: cv2.minAreaRect and its
     outline points; thin things (a lever, shadow slivers) are opened away first."""
-    import cv2
-
     blur = cv2.GaussianBlur(gray, (0, 0), 2)
     mode = cv2.THRESH_BINARY_INV if dark else cv2.THRESH_BINARY
     _, mask = cv2.threshold(blur, 0, 255, mode + cv2.THRESH_OTSU)
@@ -619,8 +608,6 @@ def outline(
     reaches; ``span`` is the share of each side the lines cover (the rest: corners). Returns
     the outline and the edge points used, per side (user units).
     """
-    import cv2
-
     u0, v0, u1, v1 = scale.box_px(box, image.shape)
     gray = cv2.cvtColor(image[v0:v1, u0:u1], cv2.COLOR_BGR2GRAY)
     unit = scale.px_per_unit  # px per user unit

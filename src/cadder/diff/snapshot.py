@@ -69,7 +69,8 @@ _DRIVER = textwrap.dedent(
 
     PARTS, ASSEMBLIES = {}, {}
     try:
-        from pythonscad import export
+        from cadder.cad import export
+
         try:
             project = load(config["spec"])
             PARTS = {n: part_builder(p) for n, p in project.parts().items() if made(p)}

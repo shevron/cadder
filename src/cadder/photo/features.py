@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 import numpy.typing as npt
 
@@ -161,8 +162,6 @@ def overlay(
     ``labels`` is ``names``, ``numbers`` (with a legend, for small parts) or ``none``. Returns
     the image and the legend lines.
     """
-    import cv2
-
     if rect is not None:
         feature_file.rect, feature_file.rect_dir = Rectification.load(rect), rect.parent
 

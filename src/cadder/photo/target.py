@@ -18,15 +18,14 @@ import os
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
+import cv2
 import numpy as np
 import numpy.typing as npt
+from PIL import Image
 
 from cadder.photo.image import BGR, info, load, save
-
-if TYPE_CHECKING:
-    import cv2
 
 Points = npt.NDArray[np.float64]
 
@@ -72,8 +71,6 @@ class Board:
 
     def opencv(self) -> cv2.aruco.CharucoBoard:
         """The board as an OpenCV object (units: mm)."""
-        import cv2
-
         dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, self.dictionary))
         return cv2.aruco.CharucoBoard((self.squares_x, self.squares_y), self.square_mm, self.marker_mm, dictionary)
 
@@ -110,8 +107,6 @@ def make_target(path: Path, board: Board = DEFAULT_BOARD, paper: str = "A4", px_
 
     Print it at 100 % (no "fit to page"), then measure 10 squares with a caliper.
     """
-    from PIL import Image
-
     page = target_page(board, paper, px_per_mm)
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(page).save(path, "PDF", resolution=25.4 * px_per_mm)
@@ -122,8 +117,6 @@ def _draw_text(
     page: npt.NDArray[np.uint8], px_per_mm: float, text: str, x_mm: float, y_mm: float, size: float = 0.9
 ) -> None:
     """Write ``text`` on the target page with its baseline's start at (``x_mm``, ``y_mm``)."""
-    import cv2
-
     cv2.putText(
         page,
         text,
@@ -138,8 +131,6 @@ def _draw_text(
 
 def target_page(board: Board = DEFAULT_BOARD, paper: str = "A4", px_per_mm: float = 20.0) -> npt.NDArray[np.uint8]:
     """The target page as a grayscale image at ``px_per_mm``."""
-    import cv2
-
     paper_width, paper_height = PAPER[paper.upper()]
     if board.width > paper_width - 10 or board.height > paper_height - 25:
         raise ValueError(f"{board.width:g} × {board.height:g} mm board does not fit {paper}")
@@ -181,8 +172,6 @@ def target_page(board: Board = DEFAULT_BOARD, paper: str = "A4", px_per_mm: floa
 
 def detect(image: BGR, board: Board) -> tuple[Points, Points]:
     """The board corners found in ``image``: target-frame points (N × 3) and pixels (N × 2)."""
-    import cv2
-
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     # One marker next to a corner is enough: corners on the white field's edge have only one.
     charuco = cv2.aruco.CharucoParameters()
@@ -220,29 +209,51 @@ def detect(image: BGR, board: Board) -> tuple[Points, Points]:
     return board.flip_frame(board_points), np.asarray(img, dtype=np.float64).reshape(-1, 2)
 
 
-@dataclass
 class Rectification:
     """A photo's camera pose on the target and the rectified image made from it (JSON sidecar).
 
     ``rvec``/``tvec`` are OpenCV's pose of the board frame in camera coordinates; use the
     methods, which work in the target frame.
+
+    A plain class, not a dataclass: its purpose is the projection maths between the photo, the
+    target and the rectified image, and :func:`rectify` fills it in as it goes (notes, scale,
+    image name). Its record is the sidecar: :meth:`to_json` and :meth:`from_json`.
     """
 
-    source: str  #: the photo, relative to the sidecar's folder
-    image_size: tuple[int, int]  #: photo width, height (px)
-    board: Board
-    camera_matrix: list[list[float]]
-    rvec: list[float]
-    tvec: list[float]
-    corners: int  #: ChArUco corners used
-    rms_px: float  #: reprojection error of the pose
-    focal: dict[str, float | str | None]  #: used, source (exif/fit/given), exif, fit
-    plane_height: float = 0.0  #: the rectified plane's height above the paper (mm)
-    px_per_mm: float = 0.0
-    region: tuple[float, float, float, float] = (0, 0, 0, 0)  #: x0, y0, x1, y1 (target mm)
-    image: str = ""  #: the rectified image's file name (next to the sidecar)
-    notes: list[str] = field(default_factory=list)
-    dist: list[float] = field(default_factory=lambda: [0.0] * 5)  #: lens distortion (OpenCV)
+    def __init__(
+        self,
+        *,
+        source: str,
+        image_size: tuple[int, int],
+        board: Board,
+        camera_matrix: list[list[float]],
+        rvec: list[float],
+        tvec: list[float],
+        corners: int,
+        rms_px: float,
+        focal: dict[str, float | str | None],
+        plane_height: float = 0.0,
+        px_per_mm: float = 0.0,
+        region: tuple[float, float, float, float] = (0, 0, 0, 0),
+        image: str = "",
+        notes: list[str] | None = None,
+        dist: list[float] | None = None,
+    ) -> None:
+        self.source = source  #: the photo, relative to the sidecar's folder
+        self.image_size = image_size  #: photo width, height (px)
+        self.board = board
+        self.camera_matrix = camera_matrix
+        self.rvec = rvec
+        self.tvec = tvec
+        self.corners = corners  #: ChArUco corners used
+        self.rms_px = rms_px  #: reprojection error of the pose
+        self.focal = focal  #: used, source (exif/fit/given), exif, fit
+        self.plane_height = plane_height  #: the rectified plane's height above the paper (mm)
+        self.px_per_mm = px_per_mm
+        self.region = region  #: x0, y0, x1, y1 (target mm)
+        self.image = image  #: the rectified image's file name (next to the sidecar)
+        self.notes = [] if notes is None else notes
+        self.dist = [0.0] * 5 if dist is None else dist  #: lens distortion (OpenCV)
 
     # -- geometry --------------------------------------------------------------------------
 
@@ -253,15 +264,11 @@ class Rectification:
         return np.asarray(self.dist, dtype=np.float64)
 
     def _rt(self) -> tuple[Points, Points]:
-        import cv2
-
         rotation, _ = cv2.Rodrigues(np.asarray(self.rvec, dtype=np.float64))
         return np.asarray(rotation, dtype=np.float64), np.asarray(self.tvec, dtype=np.float64)
 
     def project(self, points: Points) -> Points:
         """Target-frame points (N × 3, mm) → photo pixels (N × 2)."""
-        import cv2
-
         obj = self.board.flip_frame(points)
         px, _ = cv2.projectPoints(obj, np.asarray(self.rvec), np.asarray(self.tvec), self._k(), self._d())
         return np.asarray(px, dtype=np.float64).reshape(-1, 2)
@@ -272,8 +279,6 @@ class Rectification:
         This is the parallax correction: a feature at ``height`` above the paper seen at a pixel
         lies where the camera's ray through that pixel meets that plane.
         """
-        import cv2
-
         px = np.asarray(pixels, dtype=np.float64).reshape(-1, 1, 2)
         norm = cv2.undistortPoints(px, self._k(), self._d()).reshape(-1, 2)  # lens removed
         rays = np.column_stack([norm, np.ones(len(norm))])
@@ -288,8 +293,6 @@ class Rectification:
     def ray(self, pixels: Points) -> tuple[Points, Points]:
         """Camera rays through photo pixels, in the target frame: origin (3,) and unit
         directions (N × 3)."""
-        import cv2
-
         px = np.asarray(pixels, dtype=np.float64).reshape(-1, 1, 2)
         norm = cv2.undistortPoints(px, self._k(), self._d()).reshape(-1, 2)
         rotation, _ = self._rt()
@@ -335,8 +338,6 @@ class Rectification:
         """``cv2.remap`` maps from a rectified image of ``size`` (w, h) to photo pixels:
         projected exactly on a coarse grid (every ``step`` px) and interpolated bilinearly in
         between, which is ample for the smooth lens and perspective mapping."""
-        import cv2
-
         width, height = size
         us = np.arange(0, width + step, step, dtype=np.float64)
         vs = np.arange(0, height + step, step, dtype=np.float64)
@@ -364,7 +365,24 @@ class Rectification:
 
     def to_json(self) -> str:
         """The sidecar's JSON text."""
-        return json.dumps(asdict(self), indent=2)
+        data = {
+            "source": self.source,
+            "image_size": self.image_size,
+            "board": asdict(self.board),
+            "camera_matrix": self.camera_matrix,
+            "rvec": self.rvec,
+            "tvec": self.tvec,
+            "corners": self.corners,
+            "rms_px": self.rms_px,
+            "focal": self.focal,
+            "plane_height": self.plane_height,
+            "px_per_mm": self.px_per_mm,
+            "region": self.region,
+            "image": self.image,
+            "notes": self.notes,
+            "dist": self.dist,
+        }
+        return json.dumps(data, indent=2)
 
     @classmethod
     def from_json(cls, text: str) -> Rectification:
@@ -440,8 +458,6 @@ def sidecar_for(image: Path) -> Path | None:
 def _fit_focal(obj: Points, img: Points, size: tuple[int, int], guess: float) -> float | None:
     """Focal length (px) fitted from one view of the board, principal point fixed at the
     center; ``None`` when the fit fails (a square-on view barely constrains it)."""
-    import cv2
-
     width, height = size
     initial_matrix = np.array([[guess, 0, width / 2], [0, guess, height / 2], [0, 0, 1]], dtype=np.float64)
     flags = (
@@ -480,8 +496,6 @@ def solve_pose(
     obj: Points, img: Points, board: Board, k: Points, dist: Points | None = None
 ) -> tuple[Points, Points, float]:
     """Camera pose (rvec, tvec in OpenCV's board frame) and RMS reprojection error (px)."""
-    import cv2
-
     distortion = np.zeros(5) if dist is None else dist
     obj_b = board.flip_frame(obj)
     ok, rvec, tvec = cv2.solvePnP(obj_b, img, k, distortion, flags=cv2.SOLVEPNP_ITERATIVE)
@@ -496,8 +510,6 @@ def solve_pose(
 def fit_distortion(obj: Points, img: Points, size: tuple[int, int], k: Points) -> Points | None:
     """Radial lens distortion (k1, k2) fitted from one view with the focal length and the
     principal point held fixed; ``None`` if the fit fails."""
-    import cv2
-
     flags = (
         cv2.CALIB_USE_INTRINSIC_GUESS
         | cv2.CALIB_FIX_FOCAL_LENGTH
@@ -546,8 +558,6 @@ def calibrate(photos: list[Path], board: Board = DEFAULT_BOARD) -> Camera:
     (one, square pixels), the principal point and radial distortion k1, k2 (k3 when there are
     many corners).
     """
-    import cv2
-
     objs, imgs, names, size = [], [], [], None
     guess = None
     for photo in photos:
@@ -627,8 +637,6 @@ def rectify(
     target (all three are reported). With ``camera`` (from :func:`calibrate`), its focal
     length, principal point and distortion are used as they are.
     """
-    import cv2
-
     image = load(photo)
     size = (image.shape[1], image.shape[0])
     obj, img = detect(image, board)

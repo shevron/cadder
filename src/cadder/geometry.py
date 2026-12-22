@@ -12,18 +12,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pythonscad import circle, cube, linear_extrude, osimport, square
-
+from cadder.cad import circle, cube, linear_extrude, osimport, square
 from cadder.types import Axis, Vec3
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
-#: Facets for round features (OpenSCAD ``$fn``) in rendered output. ``CADDER_FN`` lowers it
-#: for the FEM meshes (64-facet holes make the mesher choke).
-FN = int(os.environ.get("CADDER_FN", "64"))
-#: Facets for holes. Kept separate so holes can be tuned independently.
-FN_HOLE = FN
 #: Overlap used to keep boolean operations clean (no coplanar faces).
 EPS = 0.01
 
@@ -89,10 +83,7 @@ def _solve_cpsk(path: Path, params: Mapping[str, float | str], strict: bool) -> 
     The importer reads its file only when the geometry is evaluated, so the SVG must outlive
     this call: it is kept in the system temporary folder under a hash of its content.
     """
-    # Imported here, not at module level: the solver loads a native extension (planegcs) that
-    # the signed PythonSCAD app refuses to load, so importing it on every use of this module
-    # would break rendering of all parts, not only those built from a .cpsk sketch.
-    from cadder import cpsk
+    from cadder import cpsk  # noqa: PLC0415 - loads a native solver (planegcs) only .cpsk sketches need
 
     sketch = cpsk.load(path, params)
     solved = cpsk.solve(sketch, strict=strict)
@@ -114,7 +105,7 @@ def teardrop(dia: float) -> Solid:
 
     A circle with a 45° point toward +Y, in the XY plane. Rotate it into place.
     """
-    return circle(d=dia, fn=FN_HOLE) | square([dia / 2, dia / 2]).rotate([0, 0, 45])
+    return circle(d=dia) | square([dia / 2, dia / 2]).rotate([0, 0, 45])
 
 
 def teardrop_x(dia: float, length: float) -> Solid:

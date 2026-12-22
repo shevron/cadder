@@ -1,4 +1,4 @@
-"""CPSK import and export for FreeCAD's Sketcher (docs/cpsk/freecad-plugin-plan.md in the cadder repository).
+"""CPSK import and export for FreeCAD's Sketcher (docs/design/cpsk.md in the cadder repository).
 
 Runs in FreeCAD's Python (3.11). The modules do not import FreeCAD themselves (except where they
 create objects): they read sketches through their Python attributes.

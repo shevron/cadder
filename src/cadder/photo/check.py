@@ -1,7 +1,7 @@
 """A quick verdict on a set of photos, before anyone spends time measuring on them."""
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -68,7 +68,7 @@ def camera_pose(photo: Path, board: Board, camera: Camera | None = None) -> Rect
         source = "exif"
     rvec, tvec, rms = solve_pose(obj, img, board, k, dist)
 
-    first_fit = Rectification(
+    pose = Rectification(
         source=photo.name,
         image_size=size,
         board=board,
@@ -80,7 +80,6 @@ def camera_pose(photo: Path, board: Board, camera: Camera | None = None) -> Rect
         focal={"used": float(k[0, 0]), "source": source},
         dist=dist.tolist(),
     )
-    pose = first_fit
 
     # a corner next to the part can be found in the wrong place: drop the far outliers
     keep = np.ones(len(obj), dtype=bool)
@@ -91,8 +90,9 @@ def camera_pose(photo: Path, board: Board, camera: Camera | None = None) -> Rect
             keep[:] = True
             break
         rvec, tvec, rms = solve_pose(obj[keep], img[keep], board, k, dist)
-        pose = replace(first_fit, rvec=rvec.tolist(), tvec=tvec.tolist(), rms_px=rms)
-    return replace(pose, corners=int(keep.sum()))
+        pose.rvec, pose.tvec, pose.rms_px = rvec.tolist(), tvec.tolist(), rms
+    pose.corners = int(keep.sum())
+    return pose
 
 
 def check(photos: list[Path], board: Board = DEFAULT_BOARD, camera: Camera | None = None) -> SetCheck:

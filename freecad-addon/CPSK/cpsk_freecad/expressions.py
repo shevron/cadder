@@ -1,4 +1,4 @@
-"""FreeCAD expressions ↔ CPSK formulas (plugin plan §4.3).
+"""FreeCAD expressions ↔ CPSK formulas (``docs/cpsk/freecad-mapping.md``).
 
 FreeCAD and CPSK 0.1 differ in precedence: in FreeCAD unary minus binds tighter than ``^`` and
 ``^`` is left-associative (``-2^2`` is 4, ``2^3^2`` is 64); in CPSK ``^`` binds tighter and is
@@ -9,8 +9,6 @@ CPSK suffixes (``2.5 cm`` → ``2.5cm``, ``30 °`` → ``30deg``).
 References are resolved by a callback that turns a FreeCAD object path into a CPSK identifier.
 Anything CPSK 0.1 cannot express raises :class:`UnsupportedExpressionError`.
 """
-
-from __future__ import annotations
 
 import math
 import re

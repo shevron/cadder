@@ -17,7 +17,10 @@ HandleSet = Handle | tuple[Handle, ...]
 
 @dataclass(frozen=True, kw_only=True)
 class Component:
-    """Something with a name and handles: a part or an assembly."""
+    """Something with a name and handles: a part or an assembly.
+
+    The handles are data the component is built with, but follow from its geometry, so they
+    don't take part in equality: equal parts are one cache key whatever their handles."""
 
     name: str
     description: str

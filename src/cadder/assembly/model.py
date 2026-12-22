@@ -1,14 +1,14 @@
 """Assemblies: components placed by connecting their handles.
 
-An :class:`Assembly` is defined by a function that adds instances of parts and sub-assemblies
+An :class:`~cadder.assembly.builder.Assembly` is defined by a function that adds instances of parts and sub-assemblies
 and connects their handles (:class:`~cadder.assembly.builder.AssemblyBuilder`). Building it with
-parameter values (:meth:`Assembly.model`) solves the placements: an :class:`AssemblyModel`, a
+parameter values (:meth:`~cadder.assembly.builder.Assembly.model`) solves the placements: an :class:`AssemblyModel`, a
 tree of :class:`Instance` objects from which the solids, the bill of materials and the checks are
 derived. No geometry is built until :meth:`AssemblyModel.solids` asks for it.
 """
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
@@ -18,7 +18,8 @@ from cadder.part import Part, plain
 from cadder.types import Matrix
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.assembly.builder import Assembly
+    from cadder.cad import Solid
 
 IDENTITY: Matrix = handle([0, 0, 0])
 
@@ -348,41 +349,3 @@ def _instance_dict(instance: Instance) -> dict[str, object]:
     if instance.model is not None:
         data["model"] = instance.model.to_dict()
     return data
-
-
-# --- the assembly -------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, kw_only=True)
-class Assembly(Component):
-    """Parts and sub-assemblies placed together; the name is the registry key and render name.
-
-    ``define(asm, **parameters)`` adds the instances and connects their handles
-    (:class:`~cadder.assembly.builder.AssemblyBuilder`); its exposed handles are the
-    assembly's own, where a parent connects it.
-    """
-
-    define: Callable[..., None]
-    parameters: tuple[Parameter, ...] = ()
-
-    def __post_init__(self) -> None:
-        names = [p.name for p in self.parameters]
-        if len(set(names)) != len(names):
-            raise ValueError(f"assembly {self.name}: parameter names must be unique")
-
-    def model(self, **values: float) -> AssemblyModel:
-        """The assembly built with ``values`` for its parameters (defaults for the others)."""
-        from cadder.assembly.builder import build_model
-
-        unknown = set(values) - {p.name for p in self.parameters}
-        if unknown:
-            raise TypeError(f"assembly {self.name} has no parameter {', '.join(sorted(unknown))}")
-        return build_model(self, {p.name: p.default for p in self.parameters} | values)
-
-    def tree(self, **values: float) -> AssemblyNode:
-        """This assembly and its sub-assemblies, and theirs, as a tree (built with ``values``)."""
-        return self.model(**values).assembly_tree()
-
-    def solids(self, **values: float) -> list[Solid]:
-        """The placed, colored solids (a render, a fit check, the design diff)."""
-        return self.model(**values).solids()

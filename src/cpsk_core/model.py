@@ -1,7 +1,5 @@
 """The compiled model of a CPSK sketch: primitives, operands, constraints, evaluated values."""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -179,7 +177,7 @@ class Constraint:
     id: str | None = None
     line: int | None = None
     parent: int | None = None
-    element: Element | None = field(default=None, compare=False, repr=False)
+    element: "Element | None" = field(default=None, compare=False, repr=False)
     """The source element (its ``value`` keeps the formula as written); ``None`` if built."""
 
     @property
@@ -201,7 +199,7 @@ class Sketch:
     primitives: tuple[Primitive, ...]
     constraints: tuple[Constraint, ...]
     warnings: tuple[Diagnostic, ...] = ()
-    document: Document | None = field(default=None, compare=False, repr=False)
+    document: "Document | None" = field(default=None, compare=False, repr=False)
     """The document the sketch was compiled from."""
 
     def primitive(self, id: str) -> Primitive:

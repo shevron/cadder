@@ -1,6 +1,6 @@
 // The Changes tab's 3D view: one part, or an assembly's instances, in two revisions. Modes:
-// changes (added material green, removed red, on a ghost of the rest), overlay (before red,
-// after blue, translucent), swipe (before left of a split, after right), before, after; a
+// changes (added and removed material on a ghost of the rest), overlay (before and after,
+// translucent), swipe (before left of a split, after right), before, after; a
 // section plane that colors the cut solid's inside.
 //
 // Each mode draws in passes (three.js layers), the depth cleared between them, so a pass is
@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { ViewHelper } from "three/addons/helpers/ViewHelper.js";
+import { onThemeChange, token } from "./theme";
 
 export type DiffMode = "changes" | "overlay" | "swipe" | "before" | "after";
 export type View = "iso" | "front" | "back" | "left" | "right" | "top" | "bottom";
@@ -35,14 +36,27 @@ export interface DiffViewOptions {
   section: { axis: Axis; position: number; flip: boolean } | null; // keeps the side below position
 }
 
-const COLORS = {
-  ghost: 0x9aa3b2,
-  solid: 0xb8bcc4,
-  before: 0xd9483b,
-  after: 0x2f6fe0,
-  added: 0x1b9a55,
-  removed: 0xd9483b,
-};
+/** The diff's colors, read from the design tokens (--diff-*, --model-*, --viewport): they follow
+ * the theme (themeChanged). Overlay: only-before is removed, only-after is added; the modified color is for changed items. */
+function readColors() {
+  return {
+    viewport: token("--viewport"),
+    ghost: token("--diff-context"), // unchanged parts, ghosted
+    solid: token("--diff-solid"), // swipe, before, after: geometry only, no part colors
+    lightSky: token("--scene-light-sky"),
+    lightGround: token("--scene-light-ground"),
+    lightKey: token("--scene-light-key"),
+    before: token("--diff-removed"), // overlay: what exists only before
+    after: token("--model-diff-added"), // and only after
+    modified: token("--model-diff-modified"), // 3D meshes: the model-diff tokens (the --diff-* ones are for chips and text)
+    added: token("--model-diff-added"),
+    beforeEdge: token("--diff-removed"), // overlay: the edge lines of each state, in the chip colors
+    afterEdge: token("--diff-added"),
+    removed: token("--diff-removed"),
+  };
+}
+
+let COLORS = readColors();
 
 const VIEWS: Record<View, [number, number, number]> = {
   iso: [0.51, -0.65, 0.56],
@@ -66,14 +80,17 @@ export class DiffViewer {
   private readonly content = new THREE.Group();
   private readonly clip = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
   private readonly geometries = new WeakMap<Float32Array, THREE.BufferGeometry>();
+  private insets: [number, number, number] = [0, 0, 0]; // covered at the left, right and top
+  private axis = { x: 0, y: 0, size: 64, visible: true };
   private materials: THREE.Material[] = [];
+  private edgeGeometries: THREE.BufferGeometry[] = [];
   private passes: Pass[] = [];
   private swipe = false;
   private items: DiffItem[] = [];
   private assembly = false;
   private options: DiffViewOptions = {
     mode: "changes",
-    opacity: 0.6,
+    opacity: 0.45,
     split: 0.5,
     focus: null,
     hardware: false,
@@ -87,7 +104,9 @@ export class DiffViewer {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.localClippingEnabled = true;
     this.renderer.autoClear = false;
-    this.renderer.setClearColor(0xeef0f3);
+    this.renderer.setClearColor(COLORS.viewport);
+    this.renderer.domElement.setAttribute("role", "img");
+    this.renderer.domElement.setAttribute("aria-label", "3D view of the changes between the two revisions");
     host.appendChild(this.renderer.domElement);
 
     this.camera.up.set(0, 0, 1);
@@ -97,8 +116,8 @@ export class DiffViewer {
     this.helper = new ViewHelper(this.camera, this.renderer.domElement);
     this.helper.center = this.controls.target;
 
-    const sky = new THREE.HemisphereLight(0xffffff, 0x8a8f98, 1.6);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    const sky = new THREE.HemisphereLight(COLORS.lightSky, COLORS.lightGround, 1.6);
+    const sun = new THREE.DirectionalLight(COLORS.lightKey, 1.6);
     sun.position.set(0.4, -0.6, 1);
     for (const light of [sky, sun]) light.layers.enableAll();
     this.camera.add(sun);
@@ -110,6 +129,14 @@ export class DiffViewer {
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     this.renderer.setAnimationLoop(() => this.render());
+    onThemeChange(() => {
+      COLORS = readColors();
+      this.renderer.setClearColor(COLORS.viewport);
+      sky.color.set(COLORS.lightSky);
+      sky.groundColor.set(COLORS.lightGround);
+      sun.color.set(COLORS.lightKey);
+      this.build();
+    });
   }
 
   /** Show items: one part (``assembly`` false) or an assembly's instances. */
@@ -136,6 +163,38 @@ export class DiffViewer {
   }
 
   /** Frame everything, or (``change``) the changed material and items. */
+  /** The free area of the view: pixels at its left and right edges covered by floating panels.
+   * The camera frames and centers the model in the rest. */
+  setInsets(left: number, right: number, top = 0): void {
+    this.insets = [left, right, top];
+    this.applyView();
+  }
+
+  /** Where the axis helper is drawn (its top left corner, in CSS pixels) and how big; hidden on a phone. */
+  setAxis(x: number, y: number, size: number, visible: boolean): void {
+    const dim = 128; // the helper's own viewport (three.js ViewHelper)
+    this.axis = { x, y, size, visible };
+    this.helper.scale.setScalar(size / dim);
+    this.helper.location.left = x - (dim - size) / 2;
+    this.helper.location.top = y - (dim - size) / 2;
+  }
+
+  /** The view offset that centers the scene in the free area. */
+  private applyView(): void {
+    const [left, right, top] = this.insets;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    if (!width || !height || (!left && !right && !top)) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** The aspect of the free area (what fit() frames the model in). */
+  private freeAspect(): number {
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const free = Math.max(1, width - this.insets[0] - this.insets[1]);
+    return free / Math.max(1, height - this.insets[2]);
+  }
+
   fit(change = false): void {
     let box = new THREE.Box3();
     if (change) {
@@ -148,7 +207,7 @@ export class DiffViewer {
     if (box.isEmpty()) box = this.bounds();
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.camera.aspect));
+    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()));
     const distance = (Math.max(sphere.radius, 1) / Math.sin(halfFov)) * 1.1;
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     if (direction.lengthSq() === 0) direction.set(...VIEWS.iso).normalize();
@@ -173,6 +232,8 @@ export class DiffViewer {
     for (const child of [...this.content.children]) this.content.remove(child);
     for (const material of this.materials) material.dispose();
     this.materials = [];
+    for (const edges of this.edgeGeometries) edges.dispose();
+    this.edgeGeometries = [];
     const { mode, opacity, focus } = this.options;
     const before = (item: DiffItem) => item.A ?? (item.status === "unchanged" ? item.B : null);
     const after = (item: DiffItem) => item.B ?? (item.status === "unchanged" ? item.A : null);
@@ -188,8 +249,12 @@ export class DiffViewer {
       this.passes = [1, 2];
     } else if (mode === "overlay") {
       for (const item of this.items) {
-        this.add(before(item), 1, COLORS.before, opacity, item.id);
-        this.add(after(item), 2, COLORS.after, opacity, item.id);
+        // only before: removed; only after: added; identical in both: neutral, drawn once
+        if (item.status === "unchanged") this.add(after(item), 1, COLORS.ghost, opacity, item.id);
+        else {
+          this.add(before(item), 1, COLORS.before, opacity, item.id, false, COLORS.beforeEdge);
+          this.add(after(item), 2, COLORS.after, opacity, item.id, false, COLORS.afterEdge);
+        }
       }
       this.passes = [1, 2];
     } else {
@@ -211,10 +276,10 @@ export class DiffViewer {
     else if (item.status === "added") this.add(item.B, 2, COLORS.added, 1, id);
     else if (item.status === "moved") {
       this.add(item.A, 2, COLORS.removed, 0.3, id);
-      this.add(item.B, 2, COLORS.after, 1, id);
+      this.add(item.B, 2, COLORS.modified, 1, id);
     } else if (this.assembly || !(item.Add || item.Rem)) {
       // the new shape, its added and removed material marked
-      this.add(item.B, 2, COLORS.after, item.Add || item.Rem ? 0.9 : 1, id);
+      this.add(item.B, 2, COLORS.modified, item.Add || item.Rem ? 0.9 : 1, id);
       this.add(item.Rem, 2, COLORS.removed, 1, id, true);
       this.add(item.Add, 2, COLORS.added, 1, id, true);
     } else {
@@ -225,7 +290,7 @@ export class DiffViewer {
     }
   }
 
-  private add(tris: Float32Array | null, pass: Pass, color: number, opacity: number, id: number, onTop = false): void {
+  private add(tris: Float32Array | null, pass: Pass, color: string, opacity: number, id: number, onTop = false, edgeColor: string | null = null): void {
     if (!tris || tris.length === 0) return;
     const geometry = this.geometry(tris);
     const translucent = opacity < 1;
@@ -255,6 +320,14 @@ export class DiffViewer {
     mesh.layers.set(pass);
     mesh.userData.item = id;
     this.content.add(mesh);
+    if (edgeColor) {
+      // overlay: full-color edge lines keep each state identifiable where they overlap
+      const lines = new THREE.LineSegments(this.edges(geometry), new THREE.LineBasicMaterial({ color: edgeColor }));
+      this.materials.push(lines.material);
+      lines.layers.set(pass);
+      lines.raycast = () => {};
+      this.content.add(lines);
+    }
     if (translucent) {
       // the depth pre-pass: opaque, so it is drawn before every translucent mesh of the pass
       const depth = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
@@ -264,6 +337,12 @@ export class DiffViewer {
       prepass.raycast = () => {};
       this.content.add(prepass);
     }
+  }
+
+  private edges(geometry: THREE.BufferGeometry): THREE.EdgesGeometry {
+    const edges = new THREE.EdgesGeometry(geometry, 30);
+    this.edgeGeometries.push(edges);
+    return edges;
   }
 
   private geometry(tris: Float32Array): THREE.BufferGeometry {
@@ -302,7 +381,7 @@ export class DiffViewer {
     if (!width || !height) return;
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.applyView();
   }
 
   private render(): void {
@@ -327,14 +406,14 @@ export class DiffViewer {
     });
     renderer.setScissorTest(false);
     this.camera.layers.set(0);
-    this.helper.render(renderer);
+    if (this.axis.visible) this.helper.render(renderer);
   }
 
   private pointerUp(event: PointerEvent): void {
     const down = this.down;
     this.down = null;
     if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
-    if (this.helper.handleClick(event)) return;
+    if (this.axis.visible && this.helper.handleClick(event)) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,

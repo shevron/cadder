@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from cadder.assembly.bonded import BondedCheck, covering_checks
+from cadder.cad import export
 from cadder.part import Part
 
 
@@ -41,10 +42,13 @@ def _get_any(name: str, parts: Mapping[str, Part], bonded: Mapping[str, BondedCh
 
 
 def export_part_stl(name: str, dest: Path, parts: Mapping[str, Part]) -> None:
-    """Write the part, in its analysis frame, as an STL file."""
-    from pythonscad import export
+    """Write the part, in its analysis frame, as an STL file for the FEM mesher.
 
-    export(_get(name, parts).analysis_geometry(), str(dest))
+    It is made from the exact B-rep (a :class:`~cadder.cad.BooleanError` if OpenCASCADE cannot
+    build it): a mesh boolean of coarse facets leaves needles and steps where
+    curved surfaces coincide, which the mesher then has to resolve.
+    """
+    export(_get(name, parts).analysis_geometry().exact(), str(dest))
 
 
 def part_json(

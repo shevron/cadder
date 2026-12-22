@@ -1,8 +1,8 @@
 """The FT90M's horn model: a raised center on the shaft, seated on the spline."""
 
 import pytest
-from pythonscad import cube
 
+from cadder.cad import cube
 from cadder.hardware import FT90M_SPEC, ServoFt90m, ServoHorn
 from cadder.testing import bounding_box, touching, volume
 

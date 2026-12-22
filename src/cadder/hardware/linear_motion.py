@@ -6,8 +6,7 @@ Vendor table values and measurements. Dimensions in mm.
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pythonscad import cube, cylinder, hull, linear_extrude, polygon
-
+from cadder.cad import cube, cylinder, hull, linear_extrude, polygon
 from cadder.component import HandleSet
 from cadder.geometry import EPS
 from cadder.handles import Handle, face_handle
@@ -15,7 +14,7 @@ from cadder.hardware.model import DOWN, UP, Hardware
 from cadder.naming import num, num_up
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 
 @dataclass(frozen=True)
@@ -110,7 +109,7 @@ class Shaft(Hardware):
         return ("SHAFT", f"D{num(self.dia)}", f"L{num_up(self.length)}")
 
     def build(self) -> Solid:
-        return cylinder(d=self.dia, h=self.length, fn=32).rotate([-90, 0, 0]).color("WhiteSmoke")
+        return cylinder(d=self.dia, h=self.length).rotate([-90, 0, 0]).color("WhiteSmoke")
 
     def standard_handles(self) -> dict[str, HandleSet]:
         return {
@@ -154,13 +153,13 @@ class Sk10(Hardware):
             [-spec.body_width / 2, -spec.length / 2, 0]
         )
         bore = (
-            cylinder(d=spec.shaft_dia, h=spec.length + 2, center=True, fn=32)
+            cylinder(d=spec.shaft_dia, h=spec.length + 2, center=True)
             .rotate([90, 0, 0])
             .translate([0, 0, spec.shaft_height])
         )
         slit = cube([1, spec.length + 2, spec.height]).translate([-0.5, -spec.length / 2 - 1, spec.shaft_height])
         holes = [
-            cylinder(d=spec.hole_dia, h=spec.base_thickness + 2, fn=24).translate([sx * spec.hole_pitch / 2, 0, -1])
+            cylinder(d=spec.hole_dia, h=spec.base_thickness + 2).translate([sx * spec.hole_pitch / 2, 0, -1])
             for sx in (-1, 1)
         ]
         return (body - bore - slit - holes).color("Gainsboro")
@@ -227,12 +226,12 @@ class Scs10uu(Hardware):
         top_cuts = linear_extrude([recess, *edge_chamfers], height=spec.length + 2, center=True).rotate([90, 0, 0])
         # the block is modeled with its LM10UU bushing in place, so the bore is the shaft's
         bore = (
-            cylinder(d=spec.shaft_dia, h=spec.length + 2, center=True, fn=40)
+            cylinder(d=spec.shaft_dia, h=spec.length + 2, center=True)
             .rotate([90, 0, 0])
             .translate([0, 0, spec.shaft_height])
         )
         holes = [
-            cylinder(d=spec.top_hole_screw_size * 0.85, h=spec.top_hole_depth + 1, fn=16).translate(
+            cylinder(d=spec.top_hole_screw_size * 0.85, h=spec.top_hole_depth + 1).translate(
                 [sx * spec.hole_pitch_x / 2, sy * spec.hole_pitch_y / 2, spec.height - spec.top_hole_depth]
             )
             for sx in (-1, 1)

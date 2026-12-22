@@ -1,5 +1,9 @@
 """Tests for the design diff (``cadder.diff``): STL reading, measuring, part comparison."""
 
+import base64
+import json
+import re
+import shutil
 import struct
 import subprocess
 import zlib
@@ -8,9 +12,18 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from demo.project import PROJECT
+from typer.testing import CliRunner
 
+from cadder.cli import make_app
+from cadder.diff import run as diff_run
+from cadder.diff.assembly import InstanceStatus, compare_assembly
+from cadder.diff.boolean import solid_diff
 from cadder.diff.compare import Status, compare_snapshots, format_report
-from cadder.diff.snapshot import BuildConfig, PartFile, Snapshot, take_snapshot
+from cadder.diff.report import write_report
+from cadder.diff.run import DiffError, run_diff
+from cadder.diff.snapshot import WORKTREE, BuildConfig, PartFile, Snapshot, take_snapshot
+from cadder.diff.source import changed_files, commit_log, fem_hints, file_diff, revisions
 from cadder.diff.stlio import measure, read_stl, same_surface
 
 # Corner indices of a box's 12 triangles, outward facing.
@@ -122,12 +135,6 @@ def test_snapshot_of_a_commit_leaves_no_worktree(tmp_path: Path) -> None:
 
 
 def test_report_embeds_changed_meshes_only(tmp_path: Path) -> None:
-    import base64
-    import json
-    import re
-
-    from cadder.diff.report import write_report
-
     same = write_ascii(tmp_path / "same.stl", box(1, 1, 1))
     tall = write_ascii(tmp_path / "tall.stl", box(1, 1, 2))
     before = snap("A", same=same, tall=same)
@@ -149,8 +156,6 @@ def test_report_embeds_changed_meshes_only(tmp_path: Path) -> None:
 
 
 def test_report_needs_the_built_page(tmp_path: Path) -> None:
-    from cadder.diff.report import write_report
-
     same = write_ascii(tmp_path / "same.stl", box(1, 1, 1))
     before, after = snap("A", same=same), snap("B", same=same)
     with pytest.raises(FileNotFoundError, match="make studio"):
@@ -158,7 +163,6 @@ def test_report_needs_the_built_page(tmp_path: Path) -> None:
 
 
 def test_solid_diff_of_boxes() -> None:
-    from cadder.diff.boolean import solid_diff
 
     # A 1×1×1 box grows to 1×1×2 and loses nothing; a box shifted by 0.5 in x gains and loses
     # a 0.5×1×1 slab.
@@ -174,8 +178,6 @@ def test_solid_diff_of_boxes() -> None:
 
 
 def test_solid_diff_ignores_slivers() -> None:
-    from cadder.diff.boolean import solid_diff
-
     result = solid_diff(box(10, 10, 10), box(10, 10, 10.00005))  # 0.005 mm³
     assert result.added is None
     assert result.removed is None
@@ -188,8 +190,6 @@ def _asm(tmp_path: Path, name: str, items: list[np.ndarray]) -> Path:
 
 
 def test_assembly_instances_matched_by_geometry(tmp_path: Path) -> None:
-    from cadder.diff.assembly import InstanceStatus, compare_assembly
-
     before = _asm(
         tmp_path,
         "a",
@@ -219,8 +219,6 @@ def test_assembly_instances_matched_by_geometry(tmp_path: Path) -> None:
 
 
 def test_identical_assemblies_are_unchanged(tmp_path: Path) -> None:
-    from cadder.diff.assembly import compare_assembly
-
     items = [box(1, 1, 1), box(1, 1, 1, at=5), box(2, 2, 2)]
     change = compare_assembly("asm", _asm(tmp_path, "a", items), _asm(tmp_path, "b", items), {})
     assert change.status == "unchanged"
@@ -229,7 +227,6 @@ def test_identical_assemblies_are_unchanged(tmp_path: Path) -> None:
 def test_assembly_instances_matched_by_path(tmp_path: Path) -> None:
     """With node paths (assembly models), two equal parts that swap places moved; geometry
     matching would call them unchanged."""
-    from cadder.diff.assembly import InstanceStatus, compare_assembly
 
     def asm(name: str, items: dict[str, np.ndarray]) -> Path:
         path = tmp_path / f"{name}.npz"
@@ -280,8 +277,6 @@ def _git_repo(tmp_path: Path) -> tuple[Path, str, str]:
 
 
 def test_source_info_between_commits(tmp_path: Path) -> None:
-    from cadder.diff.source import changed_files, commit_log, fem_hints, file_diff
-
     repo, first, second = _git_repo(tmp_path)
     assert commit_log(repo, first, second) == [f"{second[:7]} second"]
     files = {f.path: f for f in changed_files(repo, first, second)}
@@ -297,9 +292,6 @@ def test_source_info_between_commits(tmp_path: Path) -> None:
 
 
 def test_source_info_against_worktree(tmp_path: Path) -> None:
-    from cadder.diff.snapshot import WORKTREE
-    from cadder.diff.source import changed_files
-
     repo, _, second = _git_repo(tmp_path)
     (repo / "src/demo/params.py").write_text("W = 3\n")
     files = changed_files(repo, second, WORKTREE)
@@ -308,9 +300,6 @@ def test_source_info_against_worktree(tmp_path: Path) -> None:
 
 
 def test_revisions_lists_what_can_be_compared(tmp_path: Path) -> None:
-    from cadder.diff.snapshot import WORKTREE
-    from cadder.diff.source import revisions
-
     repo, first, second = _git_repo(tmp_path)
     found = revisions(repo)
     names = [r["name"] for r in found]
@@ -322,8 +311,6 @@ def test_revisions_lists_what_can_be_compared(tmp_path: Path) -> None:
 
 def test_snapshot_builds_the_project_of_a_revision(tmp_path: Path) -> None:
     """The driver imports the project from the revision's own tree."""
-    import shutil
-
     repo = tmp_path / "repo"
     shutil.copytree(Path(__file__).parent / "fixture", repo)
     run = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -337,3 +324,40 @@ def test_snapshot_builds_the_project_of_a_revision(tmp_path: Path) -> None:
     assert sorted(snapshot.parts) == ["block", "cover", "plate", "sled", "tab", "tab_right", "tag"]
     assert snapshot.parts["block"].source == "src/demo/project.py"
     assert sorted(snapshot.assemblies) == ["sled", "slide", "stack"]
+
+
+def _fails_to_build(monkeypatch: pytest.MonkeyPatch, bad: str) -> None:
+    """Make the snapshot of revision ``bad`` fail to build, as one that needs a missing module does."""
+
+    def fake(_repo: Path, rev: str, _cache: Path, _config: BuildConfig) -> Snapshot:
+        if rev == bad:
+            return Snapshot(
+                rev, rev, error="Traceback (most recent call last):\nModuleNotFoundError: No module named 'gone'"
+            )
+        return Snapshot(rev, rev, {"p": PartFile(None)})
+
+    monkeypatch.setattr(diff_run, "take_snapshot", fake)
+
+
+def test_a_revision_that_cannot_be_built_is_an_error_not_every_part_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fails_to_build(monkeypatch, "OLD")
+    with pytest.raises(
+        DiffError, match="the base revision OLD could not be built: ModuleNotFoundError: No module named 'gone'"
+    ):
+        run_diff(PROJECT, "OLD", "WORKTREE", tmp_path)
+    _fails_to_build(monkeypatch, "WORKTREE")
+    with pytest.raises(DiffError, match="the revision WORKTREE could not be built"):
+        run_diff(PROJECT, "HEAD", "WORKTREE", tmp_path)
+
+
+def test_the_diff_and_fem_changed_since_commands_exit_1_naming_the_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fails_to_build(monkeypatch, "OLD")
+    app = make_app(PROJECT)
+    for args in (["diff", "OLD", "--no-html", "--out", str(tmp_path)], ["fem", "--changed-since", "OLD"]):
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 1, result.output
+        assert "the base revision OLD could not be built: ModuleNotFoundError" in result.output

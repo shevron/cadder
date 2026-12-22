@@ -1,9 +1,9 @@
-"""Print plates: an assembly's printed parts laid out on print beds (RFC studio §5.4).
+"""Print plates: an assembly's printed parts laid out on print beds (``docs/design/studio.md``).
 
 The parts are their print geometry (``print_solid()``), packed by their footprints (bounding
 rectangles, turned 90° where that packs better) with a gap between them, as many beds as it
 takes. Parts printed differently (material, print profile) go on different plates. A plate's
-STL holds the parts as separate bodies (no union, RFC §4.8)::
+STL holds the parts as separate bodies (no union)::
 
     layout = pack(printed_parts(assembly.model()), bed=(220, 220), gap=5)
     for i, plate in enumerate(layout.plates, 1):
@@ -11,8 +11,6 @@ STL holds the parts as separate bodies (no union, RFC §4.8)::
 
 Used by ``cadder plates`` and the studio's downloads.
 """
-
-from __future__ import annotations
 
 import io
 import math

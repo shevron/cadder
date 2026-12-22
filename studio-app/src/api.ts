@@ -59,6 +59,14 @@ export interface ProjectData {
   root_assembly: string | null; // the assembly that is the whole project, if the project names it
   assembly_trees: AssemblyTreeData[]; // the assemblies no other one holds, as trees (the root's first)
   settings: { bed_mm: [number, number]; height_mm: number | null };
+  downloads: { part: DownloadFormat[]; assembly: DownloadFormat[] };
+}
+
+/** A file format the server offers (cadder.studio.downloads). */
+export interface DownloadFormat {
+  key: string;
+  label: string;
+  hint: string; // what the file holds
 }
 
 export interface NodeData {
@@ -252,8 +260,17 @@ export const api = {
   reload: () => json<StatusData>("api/reload", { method: "POST" }),
 };
 
-/** Where to download a part's STL (as printed). */
-export const stlUrl = (id: string) => `api/part/${encodeURIComponent(id)}/stl`;
+/** A file of the server and the name to save it under (its Content-Disposition). */
+export async function fetchFile(url: string): Promise<{ name: string; blob: Blob }> {
+  const response = await request(url);
+  const header = response.headers.get("Content-Disposition") ?? "";
+  const encoded = /filename\*=UTF-8''([^;]+)/.exec(header)?.[1];
+  const name = encoded ? decodeURIComponent(encoded) : /filename="([^"]*)"/.exec(header)?.[1];
+  return { name: name ?? "download", blob: await response.blob() };
+}
+
+/** Where to download a part as a file of the format `key`. */
+export const partDownloadUrl = (id: string, key: string) => `api/part/${encodeURIComponent(id)}/download/${encodeURIComponent(key)}`;
 
 /** A file of a part's official FEM result (a picture, report.md); `version` busts the cache. */
 export const femFileUrl = (name: string, path: string, version = "") =>
@@ -270,10 +287,10 @@ export function platesUrl(query: PlatesQuery, file: "plates" | "plates.zip"): st
   return `api/assembly/${encodeURIComponent(query.name)}/${file}?${search}`;
 }
 
-/** Where to download the bill of materials of an assembly (or of its sub-assembly at `path`) as CSV. */
-export function bomCsvUrl(name: string, values: Record<string, number>, path: string): string {
+/** Where to download an assembly (or its sub-assembly at `path`) as a file of the format `key`. */
+export function assemblyDownloadUrl(name: string, key: string, values: Record<string, number>, path: string): string {
   const search = new URLSearchParams({ values: JSON.stringify(values), path });
-  return `api/assembly/${encodeURIComponent(name)}/bom.csv?${search}`;
+  return `api/assembly/${encodeURIComponent(name)}/download/${encodeURIComponent(key)}?${search}`;
 }
 
 /** A part's mesh: vertices, triangles, a color palette (r < 0: uncolored) and each triangle's color. */

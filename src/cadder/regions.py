@@ -13,13 +13,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
-from pythonscad import cube, cylinder
 
-from cadder.geometry import FN_HOLE
+from cadder.cad import cube, cylinder
 from cadder.types import Vec3
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 _AXES: dict[Vec3, tuple[float, float, float]] = {
     (1.0, 0.0, 0.0): (0, 90, 0),
@@ -147,6 +146,17 @@ class Cylinder:
         )
         return inside
 
+    def distance_points(self, points: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Distance of each row of ``points`` (n × 3) from the cylinder (or ring): to its nearest
+        surface, curved or flat end, and 0 inside it."""
+        relative = points - np.array(self.center)
+        along = relative @ np.array(self.axis)
+        radial = np.sqrt(np.maximum(0.0, np.einsum("ij,ij->i", relative, relative) - along * along))
+        across = np.maximum(np.maximum(radial - self.radius, self.inner_radius - radial), 0.0)
+        beyond = np.maximum(np.abs(along) - self.half_length, 0.0)
+        distance: NDArray[np.float64] = np.hypot(across, beyond)
+        return distance
+
     def faces_toward(self, normals: NDArray[np.float64]) -> NDArray[np.bool_]:
         """Which rows of ``normals`` (n × 3) pass the ``facing`` filter."""
         return _faces_toward_all(self.facing, self.facing_tol_deg, normals)
@@ -165,9 +175,9 @@ class Cylinder:
     def solid(self) -> Solid:
         """The region as a solid, for checking that it touches the part."""
         length = 2 * self.half_length
-        body = cylinder(d=2 * self.radius, h=length, fn=FN_HOLE)
+        body = cylinder(d=2 * self.radius, h=length)
         if self.inner_radius > 0:
-            body = body - cylinder(d=2 * self.inner_radius, h=length + 2, fn=FN_HOLE).translate([0, 0, -1])
+            body = body - cylinder(d=2 * self.inner_radius, h=length + 2).translate([0, 0, -1])
         return body.translate([0, 0, -self.half_length]).rotate(list(_AXES[self.axis])).translate(list(self.center))
 
     def placed(self, placement: Placement) -> Cylinder:

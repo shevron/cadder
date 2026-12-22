@@ -19,7 +19,7 @@ import numpy as np
 from cadder.types import Matrix, Vec3
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 #: Kinds of axial connections (screws, holes, nuts, washers, bearings, bores, shafts): any two
 #: of them connect when their sizes match. Other kinds connect only to the same kind.

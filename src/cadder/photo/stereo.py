@@ -12,6 +12,7 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 import numpy.typing as npt
 
@@ -30,8 +31,6 @@ def render_plane(
 ) -> Gray:
     """The photo (grayscale) resampled square-on onto the plane ``z`` over ``box`` (target mm,
     x0, y0, x1, y1), at ``px_per_mm``; image rows run from y1 down to y0."""
-    import cv2
-
     x0, y0, x1, y1 = box
     xs = x0 + np.arange(round((x1 - x0) * px_per_mm)) / px_per_mm
     ys = y1 - np.arange(round((y1 - y0) * px_per_mm)) / px_per_mm
@@ -83,7 +82,6 @@ def height_scan(
     that photo's height. Photos are combined weighted by their sensitivity squared (a photo
     from far to the side sees more parallax and decides more).
     """
-    import cv2
 
     def gray(view: View) -> Gray:
         img = load(view[1] / view[0].source)

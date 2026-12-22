@@ -2,8 +2,13 @@
 subprocess)."""
 
 import json
+import shutil
 import struct
+import subprocess
+import sys
+import time
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -11,9 +16,11 @@ pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient
 
+from cadder.cad._occt_step import read_step
 from cadder.project import load_project
-from cadder.studio import scene
-from cadder.studio.server import create_app
+from cadder.studio import femjob, scene
+from cadder.studio.server import _download, create_app
+from cadder.studio.sources import source_folders
 
 FIXTURE = Path(__file__).parent / "fixture"
 
@@ -60,6 +67,8 @@ def test_assembly_scene_has_the_tree_and_moves_with_a_parameter(client):
     assert x_high != pytest.approx(x_low)
     parts = [node for node in _walk(data["root"]) if node["kind"] == "part"]
     assert all(node["part"] in data["parts"] for node in parts)
+    kinds = {node["path"]: data["parts"][node["part"]]["kind"] for node in parts}  # the tree's hardware filter
+    assert kinds["sled/screw_0"] == "purchased" and kinds["sled/cover"] == "printed"
     assert data["connections"] and all(len(c["own_frame"]) == 4 for c in data["connections"])
     assert data["boms"][""]["total"] == len(parts)
 
@@ -114,19 +123,13 @@ def test_fem_result_files_are_served_from_the_results_folder(client, tmp_path):
 
 
 def test_fem_check_runs_the_command_and_keeps_its_output(client, monkeypatch):
-    import sys
-    import time
-
-    from cadder.studio import femjob
-
     script = "print('block:'); print('  meshing'); raise SystemExit(1)"
     monkeypatch.setattr(femjob, "fem_command", lambda spec, name: [sys.executable, "-c", script])
     assert client.get("/api/fem").json()["state"] in ("none", "finished")
     assert client.post("/api/fem/block").json()["part"] == "block"
-    for _ in range(100):
-        status = client.get("/api/fem").json()
-        if status["state"] == "finished":
-            break
+    deadline = time.monotonic() + 60
+    while (status := client.get("/api/fem").json())["state"] != "finished":
+        assert time.monotonic() < deadline, status
         time.sleep(0.05)
     assert status["code"] == 1 and status["output"] == ["block:", "  meshing"] and status["step"] == "meshing"
 
@@ -159,7 +162,7 @@ def test_plates_and_downloads(client):
     assert response.headers["content-disposition"] == 'attachment; filename="slide-plates.zip"'
     assert response.content[:2] == b"PK"
     block = next(p for p in client.get("/api/project").json()["parts"] if p["name"] == "block")
-    response = client.get(f"/api/part/{block['id']}/stl")
+    response = client.get(f"/api/part/{block['id']}/download/stl")
     assert response.headers["content-disposition"] == 'attachment; filename="block.stl"'
     assert len(response.content) == 84 + 50 * struct.unpack("<I", response.content[80:84])[0]
     assert client.get("/api/assembly/slide/plates", params={"bed": "100"}).status_code == 400
@@ -169,10 +172,6 @@ def test_plates_and_downloads(client):
 
 def test_diff_between_revisions(tmp_path, monkeypatch):
     """The Changes tab's diff: a cover hole moved in the working tree, matched by node path."""
-    import shutil
-    import subprocess
-    import time
-
     pytest.importorskip("manifold3d")
     repo = tmp_path / "repo"
     shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("__pycache__", "build"))
@@ -208,9 +207,34 @@ def test_diff_between_revisions(tmp_path, monkeypatch):
     assert data["meshes"][changed[0]["meshB"]]
 
 
-def test_source_folders_skips_folders_that_only_older_revisions_have(tmp_path: Path) -> None:
-    from cadder.studio.worker import source_folders
+def test_a_diff_against_a_base_that_cannot_be_built_is_an_error_message_not_a_traceback(tmp_path, monkeypatch):
+    """The Changes tab shows the error of the diff job: for a revision that does not build, the clear message."""
+    pytest.importorskip("manifold3d")
+    repo = tmp_path / "repo"
+    shutil.copytree(FIXTURE, repo, ignore=shutil.ignore_patterns("__pycache__", "build"))
+    slide = repo / "src/demo/slide.py"
+    good = slide.read_text()
+    slide.write_text("import a_module_that_is_not_installed  # noqa\n" + good)  # the committed revision is broken
+    run = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*run, "init", "-q"], check=True)
+    subprocess.run([*run, "add", "."], check=True)
+    subprocess.run([*run, "commit", "-qm", "broken"], check=True)
+    slide.write_text(good)
+    monkeypatch.syspath_prepend(str(repo / "src"))
 
+    app = create_app("demo.project:PROJECT", repo, static_dir=None, watch=False)
+    with TestClient(app) as studio:
+        studio.post("/api/diff", params={"a": "HEAD", "b": "WORKTREE"})
+        deadline = time.monotonic() + 300
+        while (status := studio.get("/api/diff").json())["state"] == "running":
+            assert time.monotonic() < deadline, status
+            time.sleep(0.5)
+    assert status["state"] == "error"
+    assert status["error"].startswith("the base revision HEAD could not be built: ")
+    assert "a_module_that_is_not_installed" in status["error"] and "Traceback" not in status["error"]
+
+
+def test_source_folders_skips_folders_that_only_older_revisions_have(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     folders = source_folders(tmp_path, ("src", "vendored/src"))
     assert tmp_path / "src" in folders
@@ -226,8 +250,74 @@ def test_bom_comes_with_the_scene_and_as_csv(client):
     data = client.get("/api/assembly/slide").json()
     sub = tree["children"][0]["path"]
     assert set(data["boms"]) == {"", *(n["path"] for n in _walk(tree) if n["path"])}
-    response = client.get("/api/assembly/slide/bom.csv", params={"path": sub})
+    response = client.get("/api/assembly/slide/download/bom", params={"path": sub})
     assert response.headers["content-disposition"] == f'attachment; filename="{sub.rpartition("/")[2]}-bom.csv"'
     rows = response.text.splitlines()
     assert rows[0] == ",".join(data["boms"][sub]["columns"]) and len(rows) == len(data["boms"][sub]["lines"]) + 1
-    assert client.get("/api/assembly/slide/bom.csv", params={"path": "nope"}).status_code == 404
+    assert client.get("/api/assembly/slide/download/bom", params={"path": "nope"}).status_code == 404
+
+
+def _step(response, tmp_path):
+    assert response.status_code == 200, response.text
+    path = tmp_path / "download.step"
+    path.write_bytes(response.content)
+    return read_step(path)
+
+
+def _filename(response):
+    return response.headers["content-disposition"].partition("filename=")[2].strip('"')
+
+
+def test_the_project_lists_the_download_formats(client):
+    menus = client.get("/api/project").json()["downloads"]
+    assert [f["key"] for f in menus["part"]] == ["stl", "step"]
+    assert [f["key"] for f in menus["assembly"]] == ["step", "bom"]
+    assert all(f["label"] and f["hint"] for menu in menus.values() for f in menu)
+
+
+def test_part_as_step(client, tmp_path):
+    plate = next(p for p in client.get("/api/project").json()["parts"] if p["name"] == "plate")
+    response = client.get(f"/api/part/{plate['id']}/download/step")
+    assert _filename(response) == "plate.step"
+    part = _step(response, tmp_path)
+    assert (part.name, part.solids, part.children) == ("plate", 1, [])
+    assert part.volume == pytest.approx(40 * 20 * 2)
+    assert client.get(f"/api/part/{plate['id']}/download/nope").status_code == 404
+    assert client.get("/api/part/nope/download/step").status_code == 404
+
+
+def test_assembly_as_step_has_every_part_where_the_parameters_put_it(client, tmp_path):
+    slide = next(a for a in client.get("/api/project").json()["assemblies"] if a["name"] == "slide")
+    (parameter, *_) = slide["parameters"]
+    sled_x = []
+    for value in parameter["range"]:
+        params = {"values": json.dumps({parameter["name"]: value})}
+        response = client.get("/api/assembly/slide/download/step", params=params)
+        assert _filename(response) == "slide.step"
+        root = _step(response, tmp_path)
+        scene_root = client.get("/api/assembly/slide", params=params).json()["root"]
+        parts = [n for n in _walk(scene_root) if n["kind"] == "part"]
+        assert sorted(n.name for n in root.walk() if n.solids) == sorted(n["name"] for n in parts)
+        sled_x.append(next(n for n in root.children if n.name == "sled").placement[0][3])
+        sled = next(n for n in scene_root["children"] if n["name"] == "sled")
+        assert sled_x[-1] == pytest.approx(sled["placement"][0][3])
+    assert sled_x[0] != pytest.approx(sled_x[1])
+    assert response.text.count("MANIFOLD_SOLID_BREP") < len(parts)  # the two screws share one shape
+    assert client.get("/api/assembly/slide/download/nope").status_code == 404
+    assert client.get("/api/assembly/nope/download/step").status_code == 404
+
+
+def test_sub_assembly_as_step(client, tmp_path):
+    response = client.get("/api/assembly/slide/download/step", params={"path": "sled"})
+    assert _filename(response) == "sled_assembly.step"  # sled.step is the part of that name
+    root = _step(response, tmp_path)
+    assert root.name == "sled"
+    assert {"cover", "screw_0", "screw_1"} <= {n.name for n in root.children}
+    for path in ("nope", "rail"):  # no such instance; a part
+        assert client.get("/api/assembly/slide/download/step", params={"path": path}).status_code == 404
+
+
+@pytest.mark.parametrize("name", ["Mutter M3 × 8 “lang”.step", 'plate 1/4".step', "крышка.step"])
+def test_a_file_name_that_a_header_cannot_hold_is_encoded(name):
+    header = _download(b"", name, "model/step").headers["content-disposition"]
+    assert unquote(header.removeprefix("attachment; filename*=UTF-8''")) == name

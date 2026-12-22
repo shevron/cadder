@@ -1,5 +1,6 @@
 """``cadder init`` writes a working project: its checks, commands and own tests pass."""
 
+import json
 import os
 import subprocess
 import sys
@@ -23,11 +24,24 @@ def test_init_writes_a_project_that_passes_its_own_tests(tmp_path: Path) -> None
     names = {path.relative_to(project).as_posix() for path in written}
     assert {"pyproject.toml", ".gitignore", ".claude/settings.json", "src/widget/project.py"} <= names
     assert not any("__PACKAGE__" in path.read_text() or path.name.endswith(".tmpl") for path in written)
+    assert "AGENTS.md" in names and "CLAUDE.md" not in names  # with a CLAUDE.md, Claude Code skips AGENTS.md
     assert "src/widget/__main__.py" not in names  # `cadder` is the project's command line
 
     config = tomllib.loads((project / "pyproject.toml").read_text())
     assert config["tool"]["cadder"]["project"] == "widget.project:PROJECT"
     assert config["tool"]["uv"]["sources"]["cadder"]["editable"] is True
+
+    part = subprocess.run(
+        [sys.executable, "-m", "cadder", "part", "bracket", "--json"],
+        cwd=project,
+        env=_env(project),
+        capture_output=True,
+        text=True,
+    )
+    assert part.returncode == 0, part.stderr
+    notes = json.loads(part.stdout)["notes"]
+    assert {"fem", "design"} <= notes.keys()  # what the plugin's sub-agents read
+    assert all((project / path).is_file() for path in notes.values())
 
     check = subprocess.run(
         [sys.executable, "-m", "cadder", "check"], cwd=project, env=_env(project), capture_output=True, text=True
@@ -48,7 +62,7 @@ def test_init_writes_a_project_that_passes_its_own_tests(tmp_path: Path) -> None
         capture_output=True,
         text=True,
     )
-    assert types.returncode == 0, types.stdout  # pythonscad's types come from cadder's pythonscad-stubs
+    assert types.returncode == 0, types.stdout  # cadder.cad's types come from cadder itself
     lint = subprocess.run(
         [sys.executable, "-m", "ruff", "check", "--no-cache", "."], cwd=project, capture_output=True, text=True
     )

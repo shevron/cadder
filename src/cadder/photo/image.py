@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
 
 #: A color image as OpenCV uses it: rows × columns × BGR.
 BGR = npt.NDArray[np.uint8]
@@ -52,8 +53,6 @@ class PhotoInfo:
 def _open(path: Path) -> Image.Image:
     """Open a photo with Pillow (HEIC too), turned upright by its EXIF orientation."""
     if path.suffix.lower() in (".heic", ".heif"):
-        from pillow_heif import register_heif_opener
-
         register_heif_opener()
     image = Image.open(path)
     return ImageOps.exif_transpose(image)

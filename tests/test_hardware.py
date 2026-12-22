@@ -1,6 +1,7 @@
 """Hardware parts: named by their spec, compared by it, and their handles follow the convention."""
 
 import dataclasses
+import math
 
 import pytest
 
@@ -11,19 +12,26 @@ from cadder.hardware import (
     AngleBar,
     Bearing,
     C14Inlet,
+    ConstantForceSpring,
+    CornerBracket,
     CountersunkScrew,
     EccentricSpacer,
     EndstopBoard,
     FlatBar,
+    FurnitureFoot,
     Gt2Belt,
     Gt2Idler,
     Gt2Pulley,
     Hardware,
+    HexBolt,
     HexNut,
     Hinge,
+    LargeWasher,
+    LevelingFoot,
     LowHeadScrew,
     Nema17,
     RectTube,
+    RotaryDamper,
     RoundTube,
     Scs10uu,
     ServoFt90m,
@@ -38,11 +46,14 @@ from cadder.hardware import (
     VSlot,
     VWheel,
     Washer,
+    WoodTNut,
     Xt60Female,
     steps_per_mm,
+    stock_length,
+    through_nut_length,
 )
 from cadder.part import CutPiece, PartKind
-from cadder.testing import bounding_box, handle_problems, volume
+from cadder.testing import bounding_box, handle_problems, shell_count, volume
 
 PARTS: dict[str, Hardware] = {
     "endstop_board": EndstopBoard(),
@@ -52,8 +63,15 @@ PARTS: dict[str, Hardware] = {
     "shcs": SocketHeadScrew(3, 12),
     "low_head_screw": LowHeadScrew(5, 25),
     "countersunk_screw": CountersunkScrew(3, 10, 6),
+    "hex_bolt": HexBolt(8, 30),
+    "large_washer": LargeWasher(8),
+    "wood_t_nut": WoodTNut(),
+    "corner_bracket": CornerBracket(),
+    "furniture_foot": FurnitureFoot(30, 15),
     "hex_nut": HexNut(5),
+    "hex_nut_m10": HexNut(10),
     "washer": Washer(5),
+    "washer_m10": Washer(10),
     "t_nut": TNut(5),
     "spring": Spring(8, 6, 10),
     "bearing": B608,
@@ -79,6 +97,9 @@ PARTS: dict[str, Hardware] = {
     "hinge_leaf": Hinge(40, 40, 150, 3, 10).moving_leaf(),
     "swivel_pulley": SwivelPulley(50, 4, 70),
     "tubular_motor": TubularMotor(45, 540, 20, manual_override=True),
+    "constant_force_spring": ConstantForceSpring(40, 20, 0.25, 28, 800),
+    "rotary_damper": RotaryDamper(0.1, 20, 14, 6, 8),
+    "leveling_foot": LevelingFoot(8, 25, 24, 18, 5000),
 }
 
 
@@ -241,3 +262,78 @@ def test_a_tubular_motor_runs_its_body_from_the_head_with_the_crank_eye_outside(
     assert "crank" not in TubularMotor(45, 540, 20).standard_handles()
     with pytest.raises(ValueError):
         TubularMotor(45, 10, 20)
+
+
+def test_a_constant_force_spring_coils_its_extension_on_its_drum_and_pays_out_from_its_side():
+    spring = ConstantForceSpring(40, 20, 0.25, 28, 800)
+    assert spring.name == "Constant Force Spring F40 W20 T0.25 D28 L800"
+    # the strip's extension and 1.5 turns on the drum, wound as an annulus of the strip's thickness
+    wound = 800 + 1.5 * math.pi * 28
+    assert math.pi * (spring.outer_dia**2 - 28**2) / 4 == pytest.approx(wound * 0.25)
+    low, high = bounding_box(spring.solid())
+    assert (low[2], high[2]) == pytest.approx((-10, 10), abs=0.1)
+    assert high[0] == pytest.approx(spring.outer_dia / 2, abs=0.1)
+    strip = spring.handle("strip")
+    assert strip.origin == pytest.approx((spring.outer_dia / 2, 0, 0))
+    assert strip.z == pytest.approx((0, 1, 0))
+    with pytest.raises(ValueError):
+        ConstantForceSpring(40, 20, 0.5, 28, 800)  # a drum under 100 strip thicknesses
+
+
+def test_a_rotary_damper_stands_on_its_mount_with_its_shaft_up():
+    damper = RotaryDamper(0.1, 20, 14, 6, 8)
+    low, high = bounding_box(damper.solid())
+    assert (low[2], high[2]) == pytest.approx((0, 22), abs=0.1)
+    assert damper.handle("shaft").origin == pytest.approx((0, 0, 22))
+    with pytest.raises(ValueError):
+        RotaryDamper(0.1, 6, 14, 6, 8)  # the shaft as thick as the body
+
+
+def test_a_leveling_foot_stands_on_its_pad_with_its_stud_up():
+    foot = LevelingFoot(8, 25, 24, 18, 5000)
+    assert foot.name == "Levelling Foot M8x25 D24 H18"
+    low, high = bounding_box(foot.solid())
+    assert (low[2], high[2]) == pytest.approx((0, 43), abs=0.1)
+    assert (low[0], high[0]) == pytest.approx((-12, 12), abs=0.2)
+    assert foot.handle("stud").origin == pytest.approx((0, 0, 18))
+    with pytest.raises(ValueError):
+        LevelingFoot(8, 25, 6, 18, 5000)  # a pad narrower than its stud
+
+
+def test_name_description_and_handles_follow_the_spec():
+    """They are Component fields set from the spec: a copy with another spec gets its own."""
+    screw = SocketHeadScrew(5, 42)
+    longer = dataclasses.replace(screw, length=50)
+    assert longer.name != screw.name and longer.description != screw.description
+    assert longer.handle("tip").origin[2] == pytest.approx(-50)
+    with pytest.raises(TypeError, match="init=False"):
+        dataclasses.replace(screw, name="other")
+    assert hash(screw) == hash(SocketHeadScrew(5, 42))
+
+
+@pytest.mark.parametrize("name", PARTS)
+def test_every_hardware_solid_is_one_piece(name):
+    assert shell_count(PARTS[name].solid()) == 1
+
+
+@pytest.mark.parametrize("spec", [(8, 25, 24, 18, 5000), (12, 30, 50, 30, 9000), (10, 40, 40, 22, 1000)])
+def test_a_leveling_foot_is_one_piece_whatever_its_size(spec):
+    # the ball's polar facet lies below its nominal top by more than 0.01 mm when the ball is large
+    assert shell_count(LevelingFoot(*spec).solid()) == 1
+
+
+def test_stock_length_rounds_up_to_what_is_sold() -> None:
+    """The next length that is sold, never a shorter one, and none over the maximum."""
+    assert [stock_length(x) for x in (29.5, 30, 30.1, 66, 75)] == [30, 30, 35, 70, 80]
+    with pytest.raises(ValueError, match="No stock length from 31"):
+        stock_length(31, maximum=34)
+    with pytest.raises(ValueError, match="or more"):
+        stock_length(500)
+
+
+def test_a_bolt_through_a_nut_is_long_enough() -> None:
+    """The grip, the nut and one thread past it, rounded up."""
+    minimum = through_nut_length(8, grip=36)
+    assert minimum == pytest.approx(36 + 6.8 + 1.25)
+    assert HexBolt.at_least(8, minimum) == HexBolt(8, 45)
+    assert SocketHeadScrew.at_least(3, 11, grade="A2") == SocketHeadScrew(3, 12, "A2")

@@ -14,7 +14,6 @@ import csv
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import groupby
 from pathlib import Path
 
 from cadder.assembly.model import AssemblyModel
@@ -33,6 +32,29 @@ class CutRow:
     def group(self) -> tuple[str, str]:
         """What it is cut from: stock and material."""
         return self.piece.stock, self.piece.material
+
+
+def stock_groups(rows: Sequence[CutRow]) -> dict[tuple[str, str], list[CutRow]]:
+    """The rows by the stock they are cut from, and its material. Parts of one stock where only some
+    name a material (the plywood of a panel that is checked by FEM, and one that is not) are one
+    stock: the ones without go with the one material the others name. Where the others name several
+    materials, they stay apart. Longest first within a stock."""
+    found: dict[tuple[str, str], list[CutRow]] = {}
+    for row in rows:
+        found.setdefault(row.group, []).append(row)
+    named: dict[str, set[str]] = {}
+    for stock, material in found:
+        if material:
+            named.setdefault(stock, set()).add(material)
+    merged: dict[tuple[str, str], list[CutRow]] = {}
+    for (stock, material), members in found.items():
+        alone = len(named.get(stock, ())) == 1
+        key = (stock, next(iter(named[stock]))) if not material and alone else (stock, material)
+        merged.setdefault(key, []).extend(members)
+    return {
+        key: sorted(members, key=lambda row: (-row.piece.length_mm, -(row.piece.width_mm or 0), row.part))
+        for key, members in merged.items()
+    }
 
 
 def cut_list(model: AssemblyModel) -> list[CutRow]:
@@ -57,8 +79,7 @@ def cut_list_text(rows: Sequence[CutRow]) -> str:
         return "No cut parts.\n"
     width = max(len(row.part) for row in rows)
     blocks = []
-    for (stock, material), group in groupby(rows, key=lambda row: row.group):
-        members = list(group)
+    for (stock, material), members in stock_groups(rows).items():
         heading = stock + (f" ({material})" if material else "") + f": {_total(members)}"
         lines = [f"  {row.count:>3} × {row.part:<{width}}  {row.piece.size}" for row in members]
         blocks.append("\n".join([heading, *lines]))

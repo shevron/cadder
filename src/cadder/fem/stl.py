@@ -1,4 +1,4 @@
-"""STL cleaning for the mesher: PythonSCAD leaves slivers that gmsh and CalculiX choke on."""
+"""STL cleaning for the mesher: mesh booleans leave slivers that gmsh and CalculiX choke on."""
 
 import re
 from collections.abc import Sequence
@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+import manifold3d
 import numpy as np
 from numpy.typing import NDArray
 
@@ -175,8 +176,6 @@ def collapse_needles(source: Path, dest: Path, tolerance: float = COLLAPSE_TOL) 
     and so triangles a few millimeters long and a few nanometers high. Their area is above
     :data:`MIN_DOUBLE_AREA`, but gmsh fails to rebuild a surface containing them.
     """
-    import manifold3d  # the fem extra's: imported only when meshing needs it
-
     points, triangles = read_triangles(source)
     solid = manifold3d.Manifold(
         manifold3d.Mesh(vert_properties=points.astype(np.float32), tri_verts=triangles.astype(np.uint32))

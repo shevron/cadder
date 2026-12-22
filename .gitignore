@@ -8,7 +8,7 @@ __pycache__/
 .mypy_cache/
 build/
 dist/
-# cadder studio: the front end's packages and its build (make studio), RFC G12
+# cadder studio: the front end's packages and its build (make studio)
 studio-app/node_modules/
 src/cadder/studio/static/
 # Output of the fixture project when it is run by hand

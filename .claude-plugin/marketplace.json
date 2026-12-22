@@ -10,7 +10,7 @@
     {
       "name": "cadder",
       "source": "./claude",
-      "description": "Sub-agents and skills for cadder projects: the independent FEM analyst and the cadder project guide"
+      "description": "Sub-agents and skills for cadder projects: the independent FEM analyst, the design reviewer and the cadder project guide"
     }
   ]
 }

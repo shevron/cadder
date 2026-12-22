@@ -1,0 +1,55 @@
+# cadder studio
+
+`cadder studio` shows the project in a browser: its assemblies and parts in 3D, their information, checks
+and downloads, and what changed between two revisions. It never edits the project.
+
+```bash
+cadder studio                       # http://127.0.0.1:8766/, opened in the browser
+cadder studio --port 9000 --no-open
+```
+
+It needs the `studio` extra, and its page built once with `make studio` in the cadder checkout (Node.js).
+
+## Browse
+
+- **The tree** lists each assembly once, in the tree of the top-level assembly that holds it, and the
+  parts. The page opens on the project's `root_assembly`, or else on the first top-level one. The filter
+  narrows the tree, and **List hardware** adds the bought parts that are otherwise left out.
+- **Select** by clicking a part in the view or in the tree. Clicking it again selects its parent;
+  clicking empty space, the whole assembly.
+- **Hide** a part with the eye on its row or with <kbd>H</kbd>. **Show all** brings everything back.
+- **Parameters** are sliders: the assembly's joint positions and build options.
+- **Tools** at the bottom: fit the view, a section along X, Y or Z, the selection's handles and
+  connections, edges, **Ghost** (fades everything but the selection) and **Isolate** (shows only the
+  selection).
+- **The address** holds the view, the selection and the parameters, so a link opens the same thing.
+
+When the project's sources change, the page offers **Reload**, which keeps the selection and the
+parameters.
+
+## Details
+
+| Selected | Shown |
+|---|---|
+| A part | Size, handles, material and print data, connections, its FEM verdict |
+| An assembly | Problems, bill of materials, print plates |
+| A sub-assembly | Problems, bill of materials |
+
+**Show on its own** opens a part without its assembly.
+
+**FEM.** A part with a material shows its recorded verdict, whether it is stale, the latest result's
+criteria and pictures, and **Run the check** ([more](fem.md#running-a-check)).
+
+**Download.** A part as STL (as printed) or STEP; an assembly or sub-assembly as one STEP file or as its
+BOM in CSV.
+
+**Print plates.** **Lay out print plates** packs the assembly's printed parts on beds and offers the STLs.
+The bed, the largest print height and the gap are in Settings (the cog), kept in the browser; the defaults
+are the project's. The command for it is [`cadder plates`](bom-and-cut-plans.md#print-plates).
+
+## Changes
+
+The **Changes** tab is the [design diff](diff.md): pick two revisions and compare them. The Browse tree then
+marks the changed parts, assemblies and instances.
+
+How the studio is built is in its [design](../design/studio.md).

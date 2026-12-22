@@ -1,3 +1,5 @@
+# A script of its own that only draws with VTK.
+# ruff: noqa: TID253
 """Renders one load case with VTK, in a subprocess (the project's Python with the ``fem`` extra,
 or FreeCAD's): standard library and VTK only.
 

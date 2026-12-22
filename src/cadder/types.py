@@ -6,6 +6,9 @@ from typing import Literal
 Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
 
+#: Held or free along each axis (x, y, z)
+Axes = tuple[bool, bool, bool]
+
 #: A handle: a 4×4 transformation matrix marking a position and orientation on a part.
 Matrix = list[list[float]]
 

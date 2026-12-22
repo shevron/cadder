@@ -1,3 +1,6 @@
 # A minimal cadder project for cadder's own tests.
 [tool.cadder]
 project = "demo.project:PROJECT"
+
+[tool.cadder.docs]
+params = "demo.params"

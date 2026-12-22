@@ -1,10 +1,12 @@
-# Common development commands for cadder itself. Setup: README "Development".
+# Common development commands for cadder itself. Setup: CONTRIBUTING.md.
 
 .DEFAULT_GOAL := help
-.PHONY: help develop clean check typecheck format lint test test-cpsk-core freecad-addon studio studio-run
+.PHONY: help develop clean check typecheck format lint test test-cpsk-core docs-site cli-reference freecad-addon studio studio-run
 
 PYTHON_VERSION := $(shell cat .python-version)
 UV_RUN := uv run --all-extras
+# processes `make test` spreads the tests over (0: all in one)
+TEST_WORKERS ?= 4
 FREECAD_PYTHON ?= $(or $(CADDER_FREECAD_BIN_DIR),/Applications/FreeCAD.app/Contents/Resources/bin)/python
 FREECAD_MOD ?= $(HOME)/Library/Application Support/FreeCAD/v1-1/Mod
 
@@ -35,12 +37,19 @@ format:  ## Re-format the code (ruff format)
 lint:  ## Run ruff linting and apply its automatic fixes
 	$(UV_RUN) ruff check --fix .
 
-test:  ## Run the tests (pytest, on the fixture project)
-	$(UV_RUN) python -m pytest
+test:  ## Run the tests (pytest, on the fixture project; TEST_WORKERS=0: not in parallel)
+	$(UV_RUN) python -m pytest -n $(TEST_WORKERS) --dist worksteal
 
 test-cpsk-core:  ## Run cpsk_core's tests on FreeCAD's Python 3.11 (FREECAD_PYTHON=...), the oldest it supports
 	PYTHONPATH=src uv run --no-project --python "$(FREECAD_PYTHON)" --with pytest \
 		python -m pytest tests/test_cpsk_core.py --noconftest -p no:cacheprovider
+
+docs-site:  ## Build the documentation site, warnings as errors (docs -> build/docs-site/index.html)
+	$(UV_RUN) --group site sphinx-build --fail-on-warning --keep-going --quiet --jobs auto \
+		--doctree-dir build/docs-site-doctrees docs build/docs-site
+
+cli-reference:  ## Write docs/reference/cli.md from the commands' help
+	$(UV_RUN) python docs/cli_reference.py
 
 freecad-addon:  ## Link the CPSK FreeCAD addon into FreeCAD's Mod folder (FREECAD_MOD=...); restart FreeCAD after
 	mkdir -p "$(FREECAD_MOD)"

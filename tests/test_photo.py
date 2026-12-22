@@ -6,20 +6,25 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 cv2 = pytest.importorskip("cv2")
 
 from cadder.photo.check import camera_pose, check  # noqa: E402
-from cadder.photo.features import overlay, read, table  # noqa: E402
+from cadder.photo.features import FeatureFile, overlay, read, table  # noqa: E402
 from cadder.photo.image import info  # noqa: E402
-from cadder.photo.measure import Scale, crop, edges, holes  # noqa: E402
+from cadder.photo.measure import Scale, crop, edges, holes, outline  # noqa: E402
+from cadder.photo.stereo import height_scan  # noqa: E402
 from cadder.photo.target import (  # noqa: E402
     Board,
+    Camera,
     Rectification,
+    calibrate,
     detect,
     make_target,
     rectify,
     target_page,
+    triangulate,
 )
 
 BOARD = Board()
@@ -91,8 +96,10 @@ def test_rectify_recovers_the_camera(rect: Rectification) -> None:
 
 
 def test_sidecar_round_trips(photo: Path, rect: Rectification) -> None:
-    again = Rectification.load(photo.parent / "part.rect.json")
-    assert again == rect
+    sidecar = photo.parent / "part.rect.json"
+    again = Rectification.load(sidecar)
+    assert again.to_json() == rect.to_json() == sidecar.read_text()
+    assert again.region == rect.region and again.board == rect.board  # tuples and the board come back
     assert (photo.parent / again.source).resolve() == photo.resolve()
 
 
@@ -138,16 +145,13 @@ def test_parallax_correction_round_trips(rect: Rectification) -> None:
 
 
 def test_triangulate_finds_the_height(rect: Rectification) -> None:
-    from dataclasses import replace
-
-    from cadder.photo.target import triangulate
-
     truth = np.array([[60.0, 70.0, 8.0]])
     # a second camera, 60 mm to the side: same intrinsics, pose from moving the center
     _, rvec, _ = _pose()
     rotation, _ = cv2.Rodrigues(rvec)
     other_center = BOARD.flip_frame((CAMERA + np.array([60.0, -20.0, 0.0]))[None, :])[0]
-    other = replace(rect, rvec=rect.rvec, tvec=(-rotation @ other_center).tolist())
+    other = Rectification.from_json(rect.to_json())
+    other.tvec = (-rotation @ other_center).tolist()
     views = [(v, v.to_plane(v.project(truth), 0.0)[0]) for v in (rect, other)]
     point, miss = triangulate(views)
     assert np.allclose(point, truth[0], atol=1e-6)
@@ -171,8 +175,6 @@ def _render(path: Path, center: np.ndarray, angles: tuple[float, float, float]) 
 
 
 def test_calibrate_from_several_views(tmp_path: Path) -> None:
-    from cadder.photo.target import Camera, calibrate
-
     views = [
         _render(tmp_path / "a.png", CAMERA, (12, -5, 0)),
         _render(tmp_path / "b.png", CAMERA + np.array([60.0, -40.0, -60.0]), (25, 10, 0.3)),
@@ -190,8 +192,6 @@ def test_calibrate_from_several_views(tmp_path: Path) -> None:
 
 
 def test_outline_fits_a_rotated_board_despite_an_overhang() -> None:
-    from cadder.photo.measure import outline
-
     image = np.full((900, 1200, 3), 235, np.uint8)  # pixel mode: 1 unit = 1 px
     center, size, angle = (600.0, 450.0), (500.0, 380.0), 7.0
     corners = cv2.boxPoints((center, size, angle))
@@ -208,8 +208,6 @@ def test_outline_fits_a_rotated_board_despite_an_overhang() -> None:
 
 
 def test_height_scan_finds_a_raised_face(tmp_path: Path) -> None:
-    from cadder.photo.stereo import height_scan
-
     rng = np.random.default_rng(1)
     texture = cv2.GaussianBlur(rng.integers(0, 255, (300, 300)).astype(np.uint8), (0, 0), 2)
     texture = cv2.cvtColor(texture, cv2.COLOR_GRAY2BGR)
@@ -244,8 +242,6 @@ def test_height_scan_finds_a_raised_face(tmp_path: Path) -> None:
 
 
 def test_overlay_on_another_photo_cropped(photo: Path, rect: Rectification) -> None:
-    from cadder.photo.features import FeatureFile
-
     feature_file = FeatureFile(
         path=photo.parent / "f.json",
         features=[{"name": "hole", "kind": "circle", "center": [*HOLE, 0], "d": 6, "source": "photo"}],
@@ -284,8 +280,6 @@ def test_crop_has_the_requested_size(photo: Path, rect: Rectification) -> None:
 
 
 def test_exif_focal_length(tmp_path: Path) -> None:
-    from PIL import Image
-
     image = Image.new("RGB", (400, 300))
     exif = Image.Exif()
     exif[271] = "maker"

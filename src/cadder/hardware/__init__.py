@@ -1,5 +1,6 @@
 """Vendor parts: fasteners, bearings, belts, motors (steppers, servos, tubular motors), V-slot,
-linear motion, switches, connectors, hinges, rope pulleys and metal stock. Dimensions in mm.
+angle brackets and feet, linear motion, switches, connectors, hinges, rope pulleys, mechanisms (constant-force springs,
+rotary dampers, levelling feet) and metal stock. Dimensions in mm.
 
 Each part is a :class:`~cadder.hardware.model.Hardware` class whose fields are its spec
 (``SocketHeadScrew(5, 42)``, ``Bearing(8, 22, 7, "608")``): ``part.solid()`` is its model and
@@ -17,17 +18,26 @@ from cadder.hardware.electrical import C14_INLET_SPEC, XT60_SPEC, C14Inlet, Xt60
 from cadder.hardware.fasteners import (
     M3,
     M5,
+    M8,
+    STOCK_LENGTHS,
     CountersunkScrew,
+    HexBolt,
     HexNut,
+    LargeWasher,
     LowHeadScrew,
     SocketHeadScrew,
     Spring,
     TNut,
     Washer,
+    WoodTNut,
     metric,
+    stock_length,
+    through_nut_length,
 )
+from cadder.hardware.fixings import CornerBracket, FurnitureFoot
 from cadder.hardware.hinges import Hinge, HingeLeaf
 from cadder.hardware.linear_motion import SCS10UU_SPEC, SK10_SPEC, Scs10uu, Shaft, Sk10
+from cadder.hardware.mechanisms import ConstantForceSpring, LevelingFoot, RotaryDamper
 from cadder.hardware.model import Hardware
 from cadder.hardware.motors import (
     FT90M_SPEC,
@@ -69,30 +79,39 @@ __all__ = [
     "LM10UU",
     "M3",
     "M5",
+    "M8",
     "NEMA17_SPEC",
     "PULLEY_SPEC",
     "SCS10UU_SPEC",
     "SK10_SPEC",
+    "STOCK_LENGTHS",
     "VSLOT_SPEC",
     "VWHEEL_SPEC",
     "XT60_SPEC",
     "AngleBar",
     "Bearing",
     "C14Inlet",
+    "ConstantForceSpring",
+    "CornerBracket",
     "CountersunkScrew",
     "EccentricSpacer",
     "EndstopBoard",
     "FlatBar",
+    "FurnitureFoot",
     "Gt2Belt",
     "Gt2Idler",
     "Gt2Pulley",
     "Hardware",
+    "HexBolt",
     "HexNut",
     "Hinge",
     "HingeLeaf",
+    "LargeWasher",
+    "LevelingFoot",
     "LowHeadScrew",
     "Nema17",
     "RectTube",
+    "RotaryDamper",
     "RoundTube",
     "Scs10uu",
     "ServoFt90m",
@@ -108,6 +127,7 @@ __all__ = [
     "VSlot",
     "VWheel",
     "Washer",
+    "WoodTNut",
     "Xt60Female",
     "along_x",
     "angle_section",
@@ -117,5 +137,7 @@ __all__ = [
     "rect_tube_section",
     "round_tube_section",
     "steps_per_mm",
+    "stock_length",
+    "through_nut_length",
     "xt60_body_section",
 ]  # fmt: skip

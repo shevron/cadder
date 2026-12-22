@@ -3,14 +3,13 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pythonscad import cylinder
-
+from cadder.cad import cylinder
 from cadder.component import HandleSet
 from cadder.hardware.model import Hardware, end_faces
 from cadder.naming import num, slug
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 
 @dataclass(frozen=True)
@@ -45,8 +44,8 @@ class Bearing(Hardware):
         return (slug(self.spec),)
 
     def build(self) -> Solid:
-        body = cylinder(d=self.outer_dia, h=self.width, fn=48)
-        bore = cylinder(d=self.bore, h=self.width + 2, fn=32).translate([0, 0, -1])
+        body = cylinder(d=self.outer_dia, h=self.width)
+        bore = cylinder(d=self.bore, h=self.width + 2).translate([0, 0, -1])
         return (body - bore).color("LightSteelBlue")
 
     def standard_handles(self) -> dict[str, HandleSet]:

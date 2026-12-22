@@ -6,8 +6,8 @@ draft). Draw and edit a sketch in FreeCAD, export it, and load it in cadder with
 `load_sketch("part.cpsk", params={...})`; or import a hand-written `.cpsk` file into FreeCAD to
 check it visually.
 
-Requires FreeCAD 1.1 (tested with 1.1.3 on macOS). Design and decisions D1–D9:
-[plugin plan](../../docs/cpsk/freecad-plugin-plan.md).
+Requires FreeCAD 1.1 (tested with 1.1.3 on macOS). Design and rules D1–D9:
+[`docs/design/cpsk.md`](../../docs/design/cpsk.md#the-freecad-addon).
 
 ## Install
 
@@ -71,7 +71,7 @@ length, Snell's law, internal alignment, …); constraint names that are not CPS
 are reserved words; expressions with other functions, conditionals, spreadsheet or other
 objects' references, or other units.
 
-Import refuses documents whose units are not millimetres and degrees (plan D8), and a variable
+Import refuses documents whose units are not millimetres and degrees (D8), and a variable
 that uses a constraint value while constraints use variables (FreeCAD rejects that circular
 dependency between the VarSet and the sketch).
 

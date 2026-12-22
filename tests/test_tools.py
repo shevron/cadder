@@ -2,6 +2,8 @@
 
 import pytest
 
+from cadder import cli
+from cadder.cli import main
 from cadder.tools import find_ccx
 
 
@@ -45,11 +47,8 @@ def test_a_missing_explicit_ccx_is_an_error(no_tools, monkeypatch):
 
 
 def test_fem_setup_runs_outside_any_project(no_tools, monkeypatch):
-    import cadder.fem.install
-    from cadder.cli import main
-
     installed = []
-    monkeypatch.setattr(cadder.fem.install, "install_calculix", lambda force, log: installed.append(force))
+    monkeypatch.setattr(cli, "install_calculix", lambda force, log: installed.append(force))
     monkeypatch.chdir(no_tools)  # no pyproject.toml here or above
     monkeypatch.setattr("sys.argv", ["cadder", "fem-setup", "--force"])
     with pytest.raises(SystemExit) as exited:

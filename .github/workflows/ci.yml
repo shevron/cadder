@@ -1,4 +1,4 @@
-# `make check` and `make test` on every pull request and on every push to master.
+# `make check`, `make docs-site` and `make test` on every pull request and on every push to master.
 name: CI
 
 on:
@@ -29,6 +29,19 @@ jobs:
           enable-cache: true
       - run: make check
 
+  docs-site:
+    name: make docs-site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v10.4.2  # publishes no major-version tag
+        with:
+          enable-cache: true
+      - run: make docs-site
+
   test:
     name: make test
     runs-on: ubuntu-latest
@@ -40,12 +53,14 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2  # publishes no major-version tag
         with:
           enable-cache: true
-      # gmsh's wheel links to X11 and GLU; VTK renders the FEM pictures off screen (OSMesa)
+      # gmsh's wheel links to X11 and GLU; VTK renders the FEM pictures off screen (OSMesa); Pango
+      # is what WeasyPrint prints the booklet's PDF with
       - name: Install system libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgl1 libegl1 libosmesa6
+            libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgl1 libegl1 libosmesa6 \
+            libpango-1.0-0 libpangoft2-1.0-0
       # CalculiX, as `cadder fem-setup` installs it (~/.cache/cadder/tools)
       - uses: actions/cache@v6
         with:

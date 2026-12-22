@@ -1,7 +1,5 @@
 """CPSK formulas: units, parsing and evaluation (spec §4, §10)."""
 
-from __future__ import annotations
-
 import math
 import re
 from collections.abc import Callable, Iterator
@@ -97,7 +95,7 @@ class Unary:
     """``+x`` or ``-x``."""
 
     operator: str
-    operand: Node
+    operand: "Node"
 
 
 @dataclass(frozen=True)
@@ -105,8 +103,8 @@ class Binary:
     """``x op y`` for ``+ - * / ^``."""
 
     operator: str
-    left: Node
-    right: Node
+    left: "Node"
+    right: "Node"
 
 
 @dataclass(frozen=True)
@@ -114,7 +112,7 @@ class Call:
     """A function call."""
 
     function: str
-    args: tuple[Node, ...]
+    args: tuple["Node", ...]
 
 
 Node: TypeAlias = Number | Name | Unary | Binary | Call

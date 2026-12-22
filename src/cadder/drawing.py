@@ -11,6 +11,7 @@ import itertools
 from collections.abc import Iterable, Sequence
 from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 #: Font of all text
 FONT = "Helvetica, Arial, sans-serif"
@@ -197,7 +198,7 @@ class SvgDrawing:
         turn = f' transform="rotate({-angle:g} {x:g} {y:g})"' if angle else ""
         self.raw(
             f'<text x="{x:g}" y="{y:g}" font-size="{size:g}" text-anchor="{anchor}" '
-            f'font-family="{FONT}" fill="{INK}"{turn}>{text}</text>'
+            f'font-family="{FONT}" fill="{INK}"{turn}>{escape(text)}</text>'
         )
 
     def to_svg(self) -> str:
@@ -209,22 +210,29 @@ class SvgDrawing:
         )
 
 
-def write_pdf(path: Path, pages: Sequence[SvgDrawing]) -> None:
-    """Write drawings as the pages of a PDF, each page the size of its sheet, so printing at
-    100 % keeps the drawing's scale. The same drawings give the same bytes."""
+def pdf_bytes(pages: Sequence[SvgDrawing]) -> bytes:
+    """Drawings as the pages of a PDF, each page the size of its sheet, so printing at 100 % keeps
+    the drawing's scale. The same drawings give the same bytes."""
     from reportlab.graphics import renderPDF
     from reportlab.pdfgen.canvas import Canvas
     from svglib.svglib import svg2rlg
 
-    canvas = Canvas(str(path), invariant=1)
+    buffer = BytesIO()
+    canvas = Canvas(buffer, invariant=1)
     for page in pages:
         graphic = svg2rlg(BytesIO(page.to_svg().encode()))
         if graphic is None:
-            raise ValueError(f"cannot convert a drawing for {path.name}")
+            raise ValueError("cannot convert a drawing to PDF")
         canvas.setPageSize((graphic.width, graphic.height))
         renderPDF.draw(graphic, canvas, 0, 0)
         canvas.showPage()
     canvas.save()
+    return buffer.getvalue()
+
+
+def write_pdf(path: Path, pages: Sequence[SvgDrawing]) -> None:
+    """Write drawings as the pages of a PDF (:func:`pdf_bytes`)."""
+    path.write_bytes(pdf_bytes(pages))
 
 
 def markdown_table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> str:

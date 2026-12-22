@@ -18,25 +18,31 @@ frame (:attr:`MaterialPart.frame`): its output frame (the STL) or the installed 
 frame, where it sits in assemblies and loads are easiest to state).
 """
 
+import contextlib
 import dataclasses
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING, ClassVar, Self
+from typing import ClassVar, Literal, Self
 
 import numpy as np
 
+from cadder import cad
+from cadder.cad import Solid
 from cadder.component import Component, transform_handles
 from cadder.geometry import lever_couple
 from cadder.handles import compose, mirror_matrix
 from cadder.materials import Material, PrintProfile
+from cadder.miters import NO_MITER, Miter, end_miters
 from cadder.naming import CUST, VEND, BomInfo, check_ipn, humanize, slug
-from cadder.regions import Region
-from cadder.types import Frame, Matrix, Vec3
+from cadder.outlines import Outline, sheet_outline
+from cadder.regions import Cylinder, Region
+from cadder.types import Axes, Frame, Matrix, Vec3
 
-if TYPE_CHECKING:
-    from pythonscad import Solid
+#: The solid of every part built so far: equal parts (the screws of one size, however many instances
+#: an assembly has) are one solid, built and meshed once
+_SOLIDS: dict[Component, Solid] = {}
 
 #: Safety factor on strength when a part doesn't state one: deliberately large while the
 #: material values are assumed.
@@ -92,6 +98,20 @@ class CutPiece:
     material: str  #: "" if the part names none
     length_mm: float  #: a cut part's length; a sheet part's longer side
     width_mm: float | None = None  #: a sheet part's shorter side (None: cut to length)
+    #: a sheet part's longer side is its x side in the output frame, which is along the grain
+    #: (:meth:`Part.cut_piece`); False: the grain runs along the shorter side
+    lengthwise: bool = True
+    #: how a cut part's two ends lean from a square cut (:mod:`cadder.miters`); its ``length_mm``
+    #: is long point to long point, the length of bar it takes
+    start_miter: Miter = NO_MITER
+    end_miter: Miter = NO_MITER
+    #: a sheet part's true shape if it is not a rectangle (:mod:`cadder.outlines`); ``length_mm`` and
+    #: ``width_mm`` are then its bounding rectangle
+    outline: Outline | None = None
+    #: a cut part's cross section, its two sides (smaller first; (0, 0): not known), which says how
+    #: wide a strip it is when it is ripped from a board (:class:`~cadder.cutplan.SheetSpec`); not
+    #: part of what makes two cut pieces equal
+    section_mm: tuple[float, float] = field(default=(0.0, 0.0), compare=False)
 
     @property
     def size(self) -> str:
@@ -125,18 +145,29 @@ class Acceleration:
     vector: Vec3
 
 
+def axes_label(axes: Axes) -> str:
+    """The axes marked in ``axes``, e.g. ``yz``."""
+    return "".join(name for name, marked in zip("xyz", axes, strict=True) if marked)
+
+
 @dataclass(frozen=True)
 class RigidBody:
     """A stiff body fastened to the part, such as a motor screwed to its plate: the mesh nodes on
     its ``seats`` (the clamped areas, e.g. :func:`cadder.regions.clamp_zone`) move with it as one
     rigid body. Its loads (:class:`RigidLoad`) act on it, and its limits
     (:class:`RigidShiftLimit`, :class:`RigidTiltLimit`) judge its motion, at ``reference``: the
-    point that matters, such as a pulley's belt center."""
+    point that matters, such as a pulley's belt center.
+
+    With ``held`` (x, y, z) the body is held at its reference along the marked axes, free to turn
+    about it: a pin or a ball joint. A hinge's leaf held at its pin, a cable's eye held along the
+    cable: the part is held through the body's seats, without the couples a support on the part's
+    faces would carry."""
 
     name: str
     seats: tuple[Region, ...]
     reference: Vec3
     description: str
+    held: Axes = field(default=(False, False, False), metadata={OMIT_DEFAULT: True})
 
 
 @dataclass(frozen=True)
@@ -197,12 +228,19 @@ class Support:
     stretching under it; a real seat or screw gives a little. A seat of thickness ``t`` (or, for
     a large block, the width of the bearing) in a material of modulus ``E`` across its face has a
     stiffness of about ``E / t``; a screw, about its slip modulus (N/mm) over the patch's area.
+
+    With ``radial`` the support is a pin in a hole (``"outward"``: the pin pushes the hole's wall
+    away from the axis) or a bore round a pin (``"inward"``): on a :class:`~cadder.regions.Cylinder`
+    region, the faces are held only along the radius through each node, and only pushed
+    (push-only, as with ``pushes``). Frictionless: the part slides along the axis and turns about
+    it freely, so the support carries no moment about the axis and puts no peak at the edge of a
+    held patch. It holds nothing along the axis; another support must. ``constrain`` stays as is.
     """
 
     name: str
     region: Region
     description: str
-    constrain: tuple[bool, bool, bool] = (True, True, True)
+    constrain: Axes = (True, True, True)
     pushes: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
     preload: Vec3 | None = field(default=None, metadata={OMIT_DEFAULT: True})
     #: a push-only support's play (mm): the part touches its base only after moving this far toward
@@ -210,9 +248,24 @@ class Support:
     clearance_mm: float = field(default=0.0, metadata={OMIT_DEFAULT: True})
     #: the support's stiffness (N/mm³: pressure per mm the part moves); 0 is rigid
     stiffness_n_mm3: float = field(default=0.0, metadata={OMIT_DEFAULT: True})
+    #: a radial, push-only, frictionless support on a cylinder: a pin in a hole (``"outward"``) or a
+    #: bore round a pin (``"inward"``)
+    radial: Literal["outward", "inward"] | None = field(default=None, metadata={OMIT_DEFAULT: True})
 
     def __post_init__(self) -> None:
-        """A push-only support pushes, and a preload acts, along one of the constrained axes."""
+        """A push-only support pushes, and a preload acts, along one of the constrained axes; a
+        radial one is on a cylinder and is nothing else."""
+        if self.radial is not None:
+            plain_support = Support(self.name, self.region, self.description)
+            if (
+                self.radial not in ("outward", "inward")
+                or not isinstance(self.region, Cylinder)
+                or dataclasses.replace(self, radial=None) != plain_support
+            ):
+                raise ValueError(
+                    f"support {self.name}: radial is 'outward' or 'inward', on a Cylinder region, with no constrain, "
+                    "pushes, preload, clearance or stiffness"
+                )
         if self.pushes is not None:
             axis = push_axis(self.pushes)
             if axis is None or not self.constrain[axis]:
@@ -230,6 +283,11 @@ class Support:
                     f"support {self.name}: preload must be a force along a constrained axis, not on a push-only "
                     f"support, got {self.preload}"
                 )
+
+    @property
+    def push_only(self) -> bool:
+        """It only pushes the part (``pushes`` or ``radial``): the check finds where it stays in contact."""
+        return self.pushes is not None or self.radial is not None
 
 
 def force_axis(force: Vec3) -> int | None:
@@ -337,8 +395,8 @@ class FemSpec:
         names = [c.name for c in self.load_cases]
         if not names or len(set(names)) != len(names):
             raise ValueError("load case names must be unique and there must be at least one")
-        if not self.supports:
-            raise ValueError("a part needs at least one support")
+        if not self.supports and not any(any(b.held) for b in self.rigid_bodies):
+            raise ValueError("a part needs at least one support (or a held rigid body)")
         known = set(names)
         for limit in self.displacement_limits:
             if limit.limit_mm <= 0 or not set(limit.load_cases) <= known:
@@ -368,7 +426,9 @@ class FemSpec:
         for limit in self.displacement_limits:
             along = f"along {limit.direction}" if limit.direction else "magnitude"
             lines.append(f"  limit {limit.name}: {limit.limit_mm:g} mm {along}")
-        lines += [f"  rigid body {b.name} (reference {b.reference}): {b.description}" for b in self.rigid_bodies]
+        for body in self.rigid_bodies:
+            held = f", held along {axes_label(body.held)}" if any(body.held) else ""
+            lines.append(f"  rigid body {body.name} (reference {body.reference}{held}): {body.description}")
         lines += [f"  limit {r.name}: {r.limit:g} {r.unit} of rigid body {r.body}" for r in self.rigid_limits]
         return lines
 
@@ -405,7 +465,8 @@ class Part(Component):
 
     #: makes the geometry in the model frame (``None``: the subclass overrides :meth:`build`)
     builder: Callable[[], Solid] | None = None
-    #: turns the model frame onto the print bed or cutting sheet (``None``: it already is)
+    #: turns the model frame onto the print bed or cutting sheet (``None``: it already is); not
+    #: compared: it places the part rather than defining it, and a list would make it unhashable
     print_pose: Matrix | None = field(default=None, compare=False)
     #: how it comes to be: what lists it (STL, plates, cut list, bill of materials) and checks it
     kind: PartKind = PartKind.PRINTED
@@ -461,7 +522,14 @@ class Part(Component):
         return new solids, but setting attributes on it would change every later call's."""
         cached: Solid | None = self.__dict__.get("_solid")
         if cached is None:
-            cached = self.build()
+            try:
+                cached = _SOLIDS.get(self)
+            except TypeError:  # a field that cannot be hashed: only this instance keeps its solid
+                cached = None
+            if cached is None:
+                cached = self.build()
+                with contextlib.suppress(TypeError):
+                    _SOLIDS[self] = cached
             object.__setattr__(self, "_solid", cached)
         return cached
 
@@ -508,15 +576,34 @@ class Part(Component):
     def cut_piece(self) -> CutPiece:
         """The part on the cut list, measured on its output geometry (:meth:`print_solid`, which
         should lie along the axes): a cut part's length is its longest side, a sheet part's
-        outline its two longest sides and its thickness the shortest."""
+        outline its two longest sides and its thickness the shortest. The sides are the solid's
+        own exact bounding box (a round sheet, or one with holes, is not measured on its facets: the
+        B-rep of a boolean result is built for it, and if that fails the mesh is measured).
+
+        A sheet part's x axis in the output frame is the grain direction (the cutting sheet's
+        long side), so ``lengthwise`` says whether its longer side is along the grain; a sheet part that is
+        not a rectangle also gives its ``outline``. A cut part's
+        ends are checked for miters (:func:`cadder.miters.end_miters`): its length is then the
+        longest side of the piece, long point to long point."""
         if not self.kind.cut:
             raise ValueError(f"part {self.name} is {self.kind}, not cut: it is on no cut list")
-        points, _ = self.print_solid().mesh()
-        extent = np.ptp(np.asarray(points, dtype=float), axis=0) if points else np.zeros(3)
-        small, middle, large = sorted(float(v) for v in extent)
+
+        size_x, size_y, size_z = (float(v) for v in cad.exact_size(self.print_solid()))
+        small, middle, large = sorted((size_x, size_y, size_z))
         if self.kind is PartKind.SHEET:
-            return CutPiece(self.stock or f"Sheet {_mm(small)} mm", self._cut_material(), large, middle)
-        return CutPiece(self.stock or f"Section {_mm(middle)} × {_mm(small)}", self._cut_material(), large)
+            lengthwise = size_x >= size_y - 1e-6  # a square sheet part may go either way
+            points, faces = self.print_solid().mesh(triangulate=True)
+            thin = min(range(3), key=lambda index: (size_x, size_y, size_z)[index])
+            outline = sheet_outline(points, faces, thin)
+            name = self.stock or f"Sheet {_mm(small)} mm"
+            return CutPiece(name, self._cut_material(), large, middle, lengthwise=lengthwise, outline=outline)
+        axis = max(range(3), key=lambda index: (size_x, size_y, size_z)[index])
+        points, faces = self.print_solid().mesh(triangulate=True)
+        start, end = end_miters(points, faces, axis)
+        name = self.stock or f"Section {_mm(middle)} × {_mm(small)}"
+        return CutPiece(
+            name, self._cut_material(), large, start_miter=start, end_miter=end, section_mm=(small, middle)
+        )
 
     def _cut_material(self) -> str:
         """The material the cut list names."""

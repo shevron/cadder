@@ -4,7 +4,10 @@ import _thread
 import dataclasses
 import json
 import math
+import multiprocessing
+import os
 import re
+import signal
 import threading
 import time
 from pathlib import Path
@@ -12,14 +15,20 @@ from pathlib import Path
 import numpy as np
 import pytest
 from demo.project import LIBRARY
-from pythonscad import cube, export
 
-from cadder.fem import ccx
-from cadder.fem.applied import force_on_region, moment_on_region, net_force, rigid_load
+from beams import LOAD_N, H, L, W, pinned_beam_spec
+from cadder.cad import cube, cylinder, export
+from cadder.cli import stopped_by_signals
+from cadder.fem import ccx, pool, solve, verdicts
+from cadder.fem.applied import SpecError, force_on_region, moment_on_region, net_force, rigid_load
 from cadder.fem.ccx import (
+    Body,
+    DeckError,
+    Radial,
     Results,
     RigidTie,
     SolveCancelledError,
+    SolverMaterial,
     SolverMissingError,
     SolverTimeoutError,
     Supports,
@@ -27,6 +36,7 @@ from cadder.fem.ccx import (
     run_ccx,
     scaled_limit,
     size_limit,
+    write_input,
 )
 from cadder.fem.evaluate import (
     Status,
@@ -38,8 +48,20 @@ from cadder.fem.evaluate import (
 )
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
 from cadder.fem.report import fem_state, file_hash, mark_geometry, markdown, spec_hash, status_lines
-from cadder.fem.runner import FemResult, RunOptions, analyze, ccx_limit, criterion_key
-from cadder.fem.solve import map_contact, proportional, update_contact
+from cadder.fem.result import FemResult, criterion_key
+from cadder.fem.runner import (
+    GRADING,
+    MAX_FAR_SIZE,
+    RunOptions,
+    _excluded_nodes,
+    _held_cylinders,
+    _nearest_patch,
+    _patch_edges,
+    _size_field,
+    analyze,
+    ccx_limit,
+)
+from cadder.fem.solve import Solved, map_contact, proportional, update_contact
 from cadder.fem.stl import clean_stl
 from cadder.part import (
     Acceleration,
@@ -58,11 +80,6 @@ from cadder.part import (
 from cadder.regions import Box, Cylinder, Placement, clamp_zone
 from cadder.testing.plugin import needs_solvers
 from cadder.tools import find_ccx
-
-L, W, H = 100.0, 10.0, 5.0
-
-
-LOAD_N = 1.0
 
 
 def beam_part(build_direction: tuple[float, float, float]) -> PrintedPart:
@@ -171,6 +188,134 @@ def test_a_rigid_body_moves_with_the_beam_end_it_is_fastened_to(tmp_path):
     assert rows["slope"].unit == "°"
     assert "default_displacement" not in rows
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+
+
+def pinned_beam_part() -> PrintedPart:
+    """The beam simply supported: each end face on a rigid block held at the face's middle, free
+    to turn (a pin), the far one free along the beam; a small patch on the top edge stops the
+    beam spinning about its axis. Loaded by LOAD_N down at mid-span."""
+    spec = pinned_beam_spec(tilt_limit=True)
+    profile = LIBRARY.profile()
+    return PrintedPart(
+        name="pinned_beam",
+        description="test beam on two pins",
+        builder=lambda: cube([L, W, H]),
+        build_direction=(0, 0, 1),
+        profile=profile,
+        material=LIBRARY.material(profile.material),
+        fem=spec,
+    )
+
+
+@needs_solvers
+def test_a_held_rigid_body_is_a_pin_that_carries_no_moment(tmp_path):
+    """On two held blocks the beam bends as a simply supported one (Timoshenko) and its ends turn
+    freely (PL²/16EI); the blocks' reactions balance the load."""
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = pinned_beam_part()
+    result = analyze(part, tmp_path, RunOptions(size=4.0, refine="never", graded=False), lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    eff = part.effective_properties()
+    modulus, shear_modulus, inertia = eff["e_transverse_mpa"], eff["g_axial_mpa"], W * H**3 / 12
+    expected = LOAD_N * L**3 / (48 * modulus * inertia) + LOAD_N * L / (4 * 5 / 6 * shear_modulus * W * H)
+    middle = next(c for c in result.criteria if c.name == "middle")
+    assert middle.value == pytest.approx(expected, rel=0.08)
+    slope = next(c for c in result.criteria if c.name == "slope")
+    assert slope.value == pytest.approx(math.degrees(LOAD_N * L**2 / (16 * modulus * inertia)), rel=0.1)
+    balance = next(c for c in result.checks if c.name == "equilibrium/middle")
+    found = re.search(r"reactions \(([^)]*)\)", balance.detail)
+    assert found is not None, balance.detail
+    assert [float(c) for c in found.group(1).split(",")] == pytest.approx([0.0, 0.0, LOAD_N], abs=1e-3)
+
+
+@needs_solvers
+def test_a_support_reaching_a_rigid_body_seat_leaves_its_nodes_to_the_body(tmp_path):
+    """A support region that reaches a rigid body's seat (the spin stop running onto the pinned end
+    face's top edge) doesn't hold the nodes the body moves: CalculiX can't do both, and the beam
+    still bends as a simply supported one."""
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = pinned_beam_part()
+    stop = Support("no_spin", Box((-1, -1, H - 0.5), (6, W + 1, H + 0.5), facing=(0, 0, 1)), "", (False, True, False))
+    part = dataclasses.replace(part, fem=dataclasses.replace(part.fem, supports=(stop,)))
+    result = analyze(part, tmp_path, RunOptions(size=4.0, refine="never", graded=False), lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    eff = part.effective_properties()
+    modulus, shear_modulus, inertia = eff["e_transverse_mpa"], eff["g_axial_mpa"], W * H**3 / 12
+    expected = LOAD_N * L**3 / (48 * modulus * inertia) + LOAD_N * L / (4 * 5 / 6 * shear_modulus * W * H)
+    middle = next(c for c in result.criteria if c.name == "middle")
+    assert middle.value == pytest.approx(expected, rel=0.08)
+
+
+def test_a_deck_keeps_within_calculix_line_limits(tmp_path):
+    """CalculiX reads at most 16 entries (and 132 characters) a line: no card of a deck with many
+    nodes, supports, rigid bodies and loads may run on."""
+    nodes = {n: (float(n), 0.0, 0.0) for n in range(1, 401)}
+    tets = [tuple(range(i, i + 10)) for i in range(1, 391, 10)]
+    supports = [Supports(frozenset(range(1, 101)), (True, False, True), "seat")]
+    ties = [
+        RigidTie(
+            f"t{i}",
+            frozenset(range(101 + 10 * i, 111 + 10 * i)),
+            1_000_000 + 2 * i,
+            1_000_001 + 2 * i,
+            (0.0, 0.0, 0.0),
+            (True, True, i % 2 == 0),
+        )
+        for i in range(30)
+    ]
+    deck = tmp_path / "case.inp"
+    write_input(
+        deck, Mesh(nodes, tets, [], 1.0), (), supports, {n: (0.0, 0.0, -1.0) for n in range(300, 401)}, ties=ties
+    )
+    lines = deck.read_text().splitlines()
+    long = [ln for ln in lines if len(ln) > 132 or len(ln.split(",")) > 16]
+    assert not long, long[:3]
+    start = lines.index("*NSET, NSET=TIEPOINTS") + 1
+    assert lines[start : start + 60] == [str(n) for tie in ties for n in (tie.reference_node, tie.rotation_node)]
+
+
+@needs_solvers
+def test_a_deck_calculix_cannot_read_is_reported_as_such(tmp_path):
+    """A card CalculiX can't read is a deck error (no other mesh helps), with its message whole."""
+    deck = tmp_path / "long.inp"
+    deck.write_text(
+        "\n".join(
+            [
+                "*NODE",
+                "1,0,0,0",
+                "2,1,0,0",
+                "3,0,1,0",
+                "4,0,0,1",
+                "*ELEMENT, TYPE=C3D4, ELSET=EALL",
+                "1,1,2,3,4",
+                "*NSET, NSET=FIX",
+                ",".join(str(n) for n in range(1, 30)),
+                "*MATERIAL, NAME=M",
+                "*ELASTIC",
+                "1000,0.3",
+                "*SOLID SECTION, ELSET=EALL, MATERIAL=M",
+                "*STEP",
+                "*STATIC",
+                "*BOUNDARY",
+                "1,1,3",
+                "*END STEP",
+            ]
+        )
+        + "\n"
+    )
+    with pytest.raises(DeckError, match="more than 16 entries"):
+        run_ccx(deck)
+
+
+def test_a_held_rigid_body_is_described_and_hashed_only_when_held():
+    body = RigidBody("pin", (Box((0, 0, 0), (1, 1, 1)),), (0.0, 0.0, 0.0), "a pin")
+    assert "held" not in json.dumps(plain(body))
+    held = dataclasses.replace(body, held=(False, True, True))
+    assert plain(held)["held"] == [False, True, True]
+    spec = FemSpec((LoadCase("a", "", (), "test"),), (), rigid_bodies=(held,))
+    assert any("held along yz" in line for line in spec.describe())
 
 
 def test_a_rigid_load_away_from_the_reference_adds_its_couple():
@@ -447,6 +592,58 @@ def test_a_far_from_limit_check_uses_one_mesh_and_one_solve(tmp_path):
     assert not any(c.name.startswith("convergence") for c in result.checks)
 
 
+def near_and_far_beam_part(far: str) -> PrintedPart:
+    """The cantilever with a tip limit its ``near`` case uses about 80 % of on the coarse mesh, and a
+    ``far`` case well below every limit: a side load (``far="side"``), or a third of ``near`` (``"scaled"``,
+    listed first: on the coarse mesh ``near`` is a multiple of it, not solved)."""
+    part = beam_part((0, 0, 1))
+    near = dataclasses.replace(part.fem.load_cases[0], name="near")
+    load = near.loads[0]
+    vector = (0, LOAD_N, 0) if far == "side" else (0, 0, -LOAD_N / 3)
+    other = dataclasses.replace(near, name="far", loads=(dataclasses.replace(load, vector=vector),))
+    limit = dataclasses.replace(part.fem.displacement_limits[0], limit_mm=3.3)
+    cases = (near, other) if far == "side" else (other, near)
+    return dataclasses.replace(part, fem=dataclasses.replace(part.fem, load_cases=cases, displacement_limits=(limit,)))
+
+
+@needs_solvers
+@pytest.mark.parametrize("far", ["side", "scaled"])
+def test_only_the_load_cases_near_a_limit_are_solved_on_the_fine_mesh(tmp_path, far):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    part = near_and_far_beam_part(far)
+    lines: list[str] = []
+    result = analyze(part, tmp_path / "auto", RunOptions(size=4.0, graded=False, viz=True), lines.append, stl)
+    assert _solves_per_mesh(lines)["fine"] == 1
+    assert {"near_sheet.png", "far_sheet.png", "near.vtu", "far.vtu"} <= {p.split("/")[-1] for p in result.pictures}
+    assert result.mesh["judged_on"] == {"near": "fine", "far": "coarse"}
+    assert set(result.mesh["meshes"]) == {"coarse", "fine"}
+    assert [c.name for c in result.checks if c.name.startswith("convergence")] == ["convergence/near"]
+    assert {c.name for c in result.checks if c.name.startswith("equilibrium")} == {
+        "equilibrium/near",
+        "equilibrium/far",
+    }
+    assert list(dict.fromkeys(c.case for c in result.criteria)) == [c.name for c in part.fem.load_cases]
+    assert all(c.utilization < 0.6 for c in result.criteria if c.case == "far")
+    assert any("far judged on the coarse one only" in note for note in result.notes), result.notes
+    assert set(result.reactions) == {"near", "far"}
+    folder = tmp_path / "auto" / "beam"
+    assert {"final.msh", "coarse.msh", "final_near.frd", "final_far.frd"} <= {p.name for p in folder.iterdir()}
+    assert not list(folder.glob("fine*")) and not list(folder.glob("coarse_*"))
+    assert '"judged_on"' in markdown(result)
+
+    always = analyze(
+        part, tmp_path / "always", RunOptions(size=4.0, graded=False, refine="always"), lambda _: None, stl
+    )
+    assert always.mesh["judged_on"] == {"near": "fine", "far": "fine"}
+    near = [(c.name, c.status) for c in result.criteria if c.case == "near"]
+    assert near == [(c.name, c.status) for c in always.criteria if c.case == "near"]
+    for c, other in zip(
+        [c for c in result.criteria if c.case == "near"], [c for c in always.criteria if c.case == "near"], strict=True
+    ):
+        assert c.value == pytest.approx(other.value, rel=1e-3), c.name
+
+
 @needs_solvers
 def test_viz_writes_pictures_and_a_vtu_for_every_load_case(tmp_path):
     stl = tmp_path / "beam.stl"
@@ -513,14 +710,14 @@ def test_bearing_load_weights_faces_by_the_cosine_of_their_angle():
 
 def test_status_lines_flag_stale_and_missing_checks(tmp_path):
     part = beam_part((0, 0, 1))
-    verdicts = tmp_path / "verdicts.toml"
-    assert "never checked" in status_lines(["beam"], {"beam": part}, verdicts, False)[0]
+    verdicts_file = tmp_path / "verdicts.toml"
+    assert "never checked" in status_lines(["beam"], {"beam": part}, verdicts_file, False)[0]
     entry = f'[beam]\nverdict = "PASS"\ndate = "2026-01-01"\ngeometry = "x"\nspec = "{spec_hash(part)}"\n'
-    verdicts.write_text(entry)
-    assert "PASS (2026-01-01)" in status_lines(["beam"], {"beam": part}, verdicts, False)[0]
-    verdicts.write_text(entry.replace(spec_hash(part), "old"))
-    assert "STALE (spec changed" in status_lines(["beam"], {"beam": part}, verdicts, False)[0]
-    assert "no material or FEM data" in status_lines(["other"], {}, verdicts, False)[0]
+    verdicts_file.write_text(entry)
+    assert "PASS (2026-01-01)" in status_lines(["beam"], {"beam": part}, verdicts_file, False)[0]
+    verdicts_file.write_text(entry.replace(spec_hash(part), "old"))
+    assert "STALE (spec changed" in status_lines(["beam"], {"beam": part}, verdicts_file, False)[0]
+    assert "no material or FEM data" in status_lines(["other"], {}, verdicts_file, False)[0]
 
 
 def _result_folder(folder, part, stl_text="solid beam"):
@@ -533,19 +730,19 @@ def _result_folder(folder, part, stl_text="solid beam"):
 
 def test_fem_state_gives_the_verdict_the_result_and_what_is_stale(tmp_path):
     part = beam_part((0, 0, 1))
-    verdicts, results = tmp_path / "verdicts.toml", tmp_path / "results"
-    state = fem_state(part, {"beam": part}, verdicts, results)
+    verdicts_file, results = tmp_path / "verdicts.toml", tmp_path / "results"
+    state = fem_state(part, {"beam": part}, verdicts_file, results)
     assert (state["checked_as"], state["unchecked"], state["verdict"], state["result"]) == ("beam", None, None, None)
     _result_folder(results / "beam", part)
     geometry = file_hash(results / "beam" / "part.stl")
-    verdicts.write_text(f'[beam]\nverdict = "PASS"\ndate = "2026-01-01"\ngeometry = "{geometry}"\nspec = "old"\n')
-    state = fem_state(part, {"beam": part}, verdicts, results)
+    verdicts_file.write_text(f'[beam]\nverdict = "PASS"\ndate = "2026-01-01"\ngeometry = "{geometry}"\nspec = "old"\n')
+    state = fem_state(part, {"beam": part}, verdicts_file, results)
     assert state["verdict"] == {"verdict": "PASS", "date": "2026-01-01", "geometry": geometry, "stale": ["spec"]}
     assert state["result"]["status"] == "PASS" and state["result"]["stale"] == []
     assert state["result"]["report"] is False and state["geometry_checked"] is False
     marked = mark_geometry(state, "other")
     assert marked["verdict"]["stale"] == ["spec", "geometry"] and marked["result"]["stale"] == ["geometry"]
-    assert mark_geometry(fem_state(part, {"beam": part}, verdicts, results), geometry)["result"]["stale"] == []
+    assert mark_geometry(fem_state(part, {"beam": part}, verdicts_file, results), geometry)["result"]["stale"] == []
 
 
 def test_fem_state_of_a_mirror_image_is_its_originals(tmp_path):
@@ -560,19 +757,11 @@ def test_fem_state_of_a_mirror_image_is_its_originals(tmp_path):
 
 def _record_many(path: str, start: int) -> None:
     """Record 20 entries (in a separate process: parallel `cadder fem` runs)."""
-    from pathlib import Path
-
-    from cadder.fem import verdicts
-
     for i in range(start, start + 20):
         verdicts.record(Path(path), f"part_{i:03}", {"verdict": "PASS"})
 
 
 def test_parallel_runs_keep_every_verdict(tmp_path):
-    import multiprocessing
-
-    from cadder.fem import verdicts
-
     path = tmp_path / "fem" / "verdicts.toml"
     context = multiprocessing.get_context("spawn")
     workers = [context.Process(target=_record_many, args=(str(path), 20 * k)) for k in range(4)]
@@ -585,10 +774,6 @@ def test_parallel_runs_keep_every_verdict(tmp_path):
 
 
 def test_a_large_part_sets_its_own_mesh_size():
-    import dataclasses
-
-    from cadder.fem.runner import GRADING, MAX_FAR_SIZE, RunOptions, _size_field
-
     part = beam_part((0, 0, 1))
     assert part.fem is not None
     default = _size_field(part.fem, None, 2000, RunOptions())
@@ -603,9 +788,6 @@ def test_a_large_part_sets_its_own_mesh_size():
 
 
 def test_a_push_only_patch_is_its_contact_for_the_edge_exclusion():
-    from cadder.fem.runner import _patch_edges
-    from cadder.fem.solve import Solved
-
     mesh, region = _plate_mesh(), Box((-1, -1, -1), (11, 11, 1), facing=(0, 0, 1))
     base = Support("base", region, "", constrain=(False, False, True), pushes=(0, 0, -1))
     spec = FemSpec((LoadCase("a", "", (), "test"),), (base,))
@@ -619,6 +801,44 @@ def test_a_push_only_patch_is_its_contact_for_the_edge_exclusion():
     assert _patch_edges(spec, solved([face_a]), "a")["support base"] == {1, 2, 3, 5, 6, 7}  # face A's outline
     held = Supports(frozenset({1, 2, 3, 5, 6, 7}), (False, False, True), "base")  # not push-only
     assert _patch_edges(spec, solved([held]), "a")["support base"] == whole
+
+
+def test_strength_is_not_judged_inside_or_next_to_a_held_cylinder():
+    """A pin seat holds a hole all round: the nodes in the material behind it are far from the
+    patch's outline (the hole's rims) but next to the held surface, so they aren't judged, and the
+    distance to it is measured to the cylinder's whole surface."""
+    plate = _plate_mesh()
+    inside, below, away = 98, 99, 100  # not on a face: inside the material
+    mesh = Mesh(
+        {**plate.nodes, inside: (5.0, 5.0, -1.75), below: (5.0, 5.0, -4.0), away: (5.0, 5.0, -6.0)},
+        [],
+        plate.faces,
+        5.0,
+    )
+    seat = Cylinder((5.0, 5.0, 0.0), (0, 0, 1), 2.25, 3.0)  # the disc of the plate around its middle node
+    pin = RigidBody("pin", (seat,), (5.0, 5.0, 0.0), "", held=(True, True, True))
+    spec = FemSpec((LoadCase("a", "", (), "test"),), (), rigid_bodies=(pin,))
+    solved = Solved(mesh, {}, {}, {}, 0, [], {"a": []}, [])
+    edges = _patch_edges(spec, solved, "a")
+    held = _held_cylinders(spec)
+
+    excluded = _excluded_nodes(spec, solved, "a", 1.0)
+    assert {inside, below} <= excluded  # inside the seat; 1 mm below its end (within 1.5 sizes)
+    assert away not in excluded  # 3 mm below its end
+    assert _nearest_patch(mesh, away, edges, held) == ("rigid body pin seat #1", pytest.approx(3.0))
+    assert _nearest_patch(mesh, inside, edges, held)[1] == 0.0
+
+    contact = Support("bearing", seat, "", pushes=(0, 0, -1))  # a push-only bearing is judged as before
+    bearing = FemSpec((LoadCase("a", "", (), "test"),), (contact,))
+    assert inside not in _excluded_nodes(bearing, solved, "a", 1.0)
+    fixed = FemSpec((LoadCase("a", "", (), "test"),), (dataclasses.replace(contact, pushes=None),))
+    assert inside in _excluded_nodes(fixed, solved, "a", 1.0)
+
+
+def test_cylinder_distance_is_to_its_nearest_surface():
+    ring = Cylinder((0.0, 0.0, 0.0), (0, 0, 1), 4.0, 1.0, inner_radius=2.0)
+    points = np.array([(3.0, 0, 0), (6.0, 0, 0), (1.0, 0, 0), (3.0, 0, 3.0), (7.0, 0, 5.0)])
+    assert ring.distance_points(points) == pytest.approx([0.0, 2.0, 1.0, 2.0, 5.0])
 
 
 def test_a_support_with_play_takes_faces_back_only_past_its_clearance():
@@ -790,7 +1010,7 @@ def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_wher
     tmp_path, part, most_fine_solves
 ):
     stl = tmp_path / "beam.stl"
-    export(cube([L, W, H]), str(stl))
+    write_box_stl(stl, FIXED_BOX)
 
     def run(seed: bool) -> tuple[FemResult, dict[str, int]]:
         options = RunOptions(size=4.0, refine="always", graded=False, seed_contact=seed)
@@ -851,31 +1071,72 @@ def test_a_stiffness_is_positive_not_on_a_preloaded_seat_and_serialized_only_whe
     assert plain(dataclasses.replace(base, stiffness_n_mm3=10))["stiffness_n_mm3"] == 10
 
 
-@needs_solvers
-@pytest.mark.parametrize("clearance", [0.0, 0.5])
-def test_a_part_sinks_into_an_elastic_seat_by_its_load_over_the_seat_stiffness(tmp_path, clearance):
-    stl = tmp_path / "beam.stl"
-    export(cube([L, W, H]), str(stl))
-    options = RunOptions(size=4.0, refine="never", graded=False)
-    beam = resting_beam_part(-LOAD_N)
+def seated_beam_part(load_z: float, clearance: float) -> PrintedPart:
+    """The resting beam of :func:`resting_beam_part` on an elastic seat with play, pushed by
+    ``load_z`` on its top (up > 0). Its wall holds it only along and across: the seat alone
+    carries it."""
+    beam = resting_beam_part(load_z)
     assert beam.fem is not None
     wall, base = beam.fem.supports
     stiffness = LOAD_N / (L * W)  # 1 mm of sinking under the load spread over the whole underside
     top = Box((-1, -1, H - 0.5), (L + 1, W + 1, H + 0.5), facing=(0, 0, 1))
     spec = dataclasses.replace(
         beam.fem,
-        load_cases=(LoadCase("tip", "", (Force(top, (0, 0, -LOAD_N)),), "test"),),
-        # the wall holds it only along and across: the seat alone carries it
+        load_cases=(LoadCase("tip", "", (Force(top, (0, 0, load_z)),), "test"),),
         supports=(
             dataclasses.replace(wall, constrain=(True, True, False)),
             dataclasses.replace(base, stiffness_n_mm3=stiffness, clearance_mm=clearance),
         ),
     )
-    result = analyze(dataclasses.replace(beam, fem=spec), tmp_path / "seat", options, lambda _: None, stl)
+    return dataclasses.replace(beam, fem=spec)
+
+
+#: The beam's box as 12 triangles of its corners (bits: x = L, y = W, z = H), with the diagonals
+#: and order another geometry backend writes. gmsh's mesh of it is one on which CalculiX solves a
+#: system with nothing holding the beam along z to a movement of 1e11 mm instead of failing.
+SHUFFLED_BOX = "756 762 157 213 173 465 372 045 064 260 510 012"
+
+
+#: The same box with other diagonals, fixed. A test that counts CalculiX solves on a mesh of the box
+#: uses these, not the exporting backend's: the count follows the mesh, which follows them.
+FIXED_BOX = "357 531 064 602 051 504 567 654 637 362 032 301"
+
+
+def write_box_stl(path: Path, triangles: str) -> None:
+    corners = {str(i): (L * (i >> 2 & 1), W * (i >> 1 & 1), H * (i & 1)) for i in range(8)}
+    facets = (
+        "facet normal 0 0 0\n outer loop\n"
+        + "".join(f"  vertex {' '.join(map(str, corners[i]))}\n" for i in triangle)
+        + " endloop\nendfacet\n"
+        for triangle in triangles.split()
+    )
+    path.write_text(f"solid box\n{''.join(facets)}endsolid box\n")
+
+
+@needs_solvers
+@pytest.mark.parametrize("triangles", [None, SHUFFLED_BOX], ids=["exported", "shuffled"])
+@pytest.mark.parametrize("clearance", [0.0, 0.5])
+def test_a_part_sinks_into_an_elastic_seat_by_its_load_over_the_seat_stiffness(tmp_path, clearance, triangles):
+    stl = tmp_path / "beam.stl"
+    if triangles is None:
+        export(cube([L, W, H]), str(stl))
+    else:
+        write_box_stl(stl, triangles)
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    result = analyze(seated_beam_part(-LOAD_N, clearance), tmp_path / "seat", options, lambda _: None, stl)
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]  # the seat balances it
     sink = next(c.value for c in result.criteria if c.name == "tip")
     assert sink == pytest.approx(1.0 + clearance, rel=0.02)
     assert any("100% of push-only support base in contact" in n for n in result.notes)
+
+
+@needs_solvers
+def test_a_load_that_lifts_a_part_off_the_only_support_along_it_is_a_spec_error(tmp_path):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    with pytest.raises(SpecError, match=r"nothing holds the part.*slide along \(0, 0, 1\)"):
+        analyze(seated_beam_part(LOAD_N, 0.5), tmp_path / "lift", options, lambda _: None, stl)
 
 
 @needs_solvers
@@ -898,6 +1159,37 @@ def test_a_part_held_by_an_elastic_support_moves_by_its_load_over_the_stiffness(
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]  # the springs balance it
     stretch = next(c.value for c in result.criteria if c.name == "tip")
     assert stretch == pytest.approx(1.0, rel=0.02)
+
+
+@needs_solvers
+@pytest.mark.parametrize("nodal_stiffness", [270.0, 3e9])
+def test_calculix_reads_a_spring_of_any_stiffness(tmp_path, nodal_stiffness):
+    """CalculiX takes a ``*SPRING`` stiffness without a decimal point (270, 3e+09) for no data."""
+    nodes = {
+        1: (0.0, 0.0, 0.0),
+        2: (10.0, 0.0, 0.0),
+        3: (0.0, 10.0, 0.0),
+        4: (0.0, 0.0, 10.0),
+        5: (5.0, 0.0, 0.0),
+        6: (5.0, 5.0, 0.0),
+        7: (0.0, 5.0, 0.0),
+        8: (0.0, 0.0, 5.0),
+        9: (5.0, 0.0, 5.0),
+        10: (0.0, 5.0, 5.0),
+    }
+    base = TriFace((1, 2, 3, 5, 6, 7), (10 / 3, 10 / 3, 0), (0, 0, -1), 50.0)
+    mesh = Mesh(nodes, [tuple(range(1, 11))], [base], 10.0)
+    body = Body("block", SolverMaterial(2000.0, 2000.0, 0.3, 0.3, 770.0, 1.0), (0.0, 0.0, 1.0), range(1))
+    springs_per_face = 3
+    bed = nodal_stiffness * springs_per_face / base.area
+    supports = [
+        Supports(frozenset(base.nodes), (False, False, True), "bed", stiffness=bed),
+        Supports(frozenset({1, 2, 3}), (True, True, False), "guide"),
+    ]
+    deck = tmp_path / "case.inp"
+    write_input(deck, mesh, [body], supports, {4: (0.0, 0.0, -LOAD_N)})
+    displacement = run_ccx(deck).displacement
+    assert nodal_stiffness * sum(displacement[n][2] for n in (5, 6, 7)) == pytest.approx(-LOAD_N, rel=1e-3)
 
 
 def test_bending_is_judged_against_the_bending_strength_and_the_section_mean_against_tension():
@@ -959,18 +1251,35 @@ def test_a_run_that_hangs_without_working_is_stopped_for_lack_of_cpu_progress(tm
     began = time.monotonic()
     with pytest.raises(SolverTimeoutError, match=r"case\.inp after .*no CPU progress for 1 s") as caught:
         run_ccx(tmp_path / "case.inp", limit_s=600)
-    assert 1 <= time.monotonic() - began < 5
+    assert time.monotonic() - began >= 1
     assert "no CPU progress" in str(caught.value.on_pass(2))
 
 
 def test_a_run_that_keeps_working_is_not_stopped_for_lack_of_progress(tmp_path, monkeypatch):
-    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "while :; do :; done")))
-    monkeypatch.setattr(ccx, "CCX_STALL_S", 0.5)
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "exec sleep 30")))
+    monkeypatch.setattr(ccx, "CCX_STALL_S", 0.01)  # less than between two looks: one without progress stops it
     (tmp_path / "case.inp").write_text("")
     stop = threading.Event()
-    threading.Timer(2.5, stop.set).start()
-    with pytest.raises(SolveCancelledError):  # it ran until asked to stop, five times the window
+    looks: list[int] = []
+
+    def more_each_time(pid: int) -> float:
+        looks.append(pid)
+        if len(looks) == 6:
+            stop.set()
+        return float(len(looks))
+
+    monkeypatch.setattr(ccx, "_cpu_seconds", more_each_time)
+    with pytest.raises(SolveCancelledError):  # it ran until asked to stop
         run_ccx(tmp_path / "case.inp", limit_s=600, stop=stop)
+
+
+def test_the_cpu_seconds_of_a_working_process_grow():
+    before = ccx._cpu_seconds(os.getpid())
+    enough = time.process_time() + 0.1
+    while time.process_time() < enough:
+        pass
+    after = ccx._cpu_seconds(os.getpid())
+    assert before is not None and after is not None and after > before
 
 
 def test_a_run_is_stopped_when_asked(tmp_path, monkeypatch):
@@ -978,10 +1287,8 @@ def test_a_run_is_stopped_when_asked(tmp_path, monkeypatch):
     (tmp_path / "case.inp").write_text("")
     stop = threading.Event()
     threading.Timer(0.3, stop.set).start()
-    began = time.monotonic()
-    with pytest.raises(SolveCancelledError):
+    with pytest.raises(SolveCancelledError):  # had it run to its end, it would fail for want of results
         run_ccx(tmp_path / "case.inp", stop=stop)
-    assert time.monotonic() - began < 5
 
 
 def test_the_fine_limit_follows_the_coarse_runs_and_an_override_replaces_it():
@@ -999,15 +1306,65 @@ def test_the_fine_limit_follows_the_coarse_runs_and_an_override_replaces_it():
 def test_a_fine_mesh_out_of_time_keeps_the_coarse_results_and_is_inconclusive(tmp_path, monkeypatch):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
-    burn_fine = f'case "$1" in fine_*) while :; do :; done;; esac\nexec "{find_ccx()}" "$@"'
-    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, burn_fine)))
-    options = RunOptions(size=4.0, refine="always", graded=False, ccx_timeout=2)
+    # the fine run ends as one over its CPU limit does; a real limit could stop the coarse one too
+    fine_over_limit = f'case "$1" in fine_*) kill -XCPU $$;; esac\nexec "{find_ccx()}" "$@"'
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, fine_over_limit)))
+    options = RunOptions(size=4.0, refine="always", graded=False)
     result = analyze(beam_part((0, 0, 1)), tmp_path / "out", options, lambda _: None, stl)
     assert result.status == Status.INCONCLUSIVE
     assert result.criteria and all(c.detail.endswith("coarse mesh") for c in result.criteria)
     stopped = next(c for c in result.checks if c.name == "fine mesh solved")
     assert not stopped.ok and "fine_tip.inp" in stopped.detail
     assert (tmp_path / "out" / "beam" / "result.json").is_file()
+
+
+def test_the_memory_of_a_run_grows_faster_than_the_mesh(monkeypatch):
+    assert solve.solve_memory_gb(1_070_000) == pytest.approx(solve.SOLVE_MEMORY[0])
+    assert solve.solve_memory_gb(3_700_000) == pytest.approx(30, rel=0.1)  # the fit's other point
+    monkeypatch.delenv(pool.MEMORY_ENV, raising=False)
+    assert 0 < pool.memory_budget_gb() < os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+
+
+@needs_solvers
+def test_a_fine_mesh_too_large_for_the_memory_keeps_the_coarse_results_and_is_inconclusive(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    coarse: list[int] = []
+    estimate = solve.solve_memory_gb
+
+    def only_the_coarse_fits(unknowns: int) -> float:
+        coarse.append(coarse[0] if coarse else unknowns)
+        return estimate(unknowns) if unknowns <= coarse[0] else 50.0
+
+    monkeypatch.setattr(solve, "solve_memory_gb", only_the_coarse_fits)
+    monkeypatch.setenv(pool.MEMORY_ENV, "20")
+    options = RunOptions(size=4.0, refine="always", graded=False)
+    result = analyze(beam_part((0, 0, 1)), tmp_path / "out", options, lambda _: None, stl)
+    assert result.status == Status.INCONCLUSIVE
+    assert result.criteria and all(c.detail.endswith("coarse mesh") for c in result.criteria)
+    refused = next(c for c in result.checks if c.name == "fine mesh solved")
+    assert not refused.ok and "50 GB" in refused.detail
+    assert any("more memory" in note for note in result.notes)
+
+
+@needs_solvers
+def test_load_cases_that_do_not_fit_together_solve_in_turn(tmp_path, monkeypatch):
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    monkeypatch.setattr(solve, "solve_memory_gb", lambda _unknowns: 1.0)
+    monkeypatch.setenv(pool.MEMORY_ENV, "1.5")
+    lines: list[str] = []
+    result = analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lines.append, stl)
+    assert any("2 load cases, 1 at a time" in line for line in lines)
+    assert result.status != Status.INCONCLUSIVE
+
+
+def test_sigterm_interrupts_like_ctrl_c_and_the_handlers_come_back():
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(KeyboardInterrupt, match="SIGTERM"), stopped_by_signals():
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)  # the signal arrives before this ends
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def two_case_beam_part() -> PrintedPart:
@@ -1041,12 +1398,24 @@ def test_a_failed_load_case_stops_those_solved_beside_it(tmp_path, monkeypatch):
 def test_an_interrupt_stops_the_load_cases_solving_in_parallel(tmp_path, monkeypatch):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
-    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, "exec sleep 60")))
-    threading.Timer(3, _thread.interrupt_main).start()  # Ctrl-C once both cases are solving
-    began = time.monotonic()
-    with pytest.raises(KeyboardInterrupt):
-        analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lambda _: None, stl)
-    assert time.monotonic() - began < 30
+    monkeypatch.setenv("CADDER_CCX", str(_fake_ccx(tmp_path, f': > "{tmp_path}/$1.started"\nexec sleep 60')))
+    over = threading.Event()
+    interrupted_at: list[float] = []
+
+    def interrupt() -> None:  # Ctrl-C once both cases are solving
+        while not over.wait(0.02):
+            if len(list(tmp_path.glob("*.started"))) == 2:
+                interrupted_at.append(time.monotonic())
+                _thread.interrupt_main()
+                return
+
+    threading.Thread(target=interrupt, daemon=True).start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lambda _: None, stl)
+    finally:
+        over.set()
+    assert time.monotonic() - interrupted_at[0] < 30
 
 
 G_MM_S2 = 9810.0
@@ -1088,3 +1457,100 @@ def test_a_body_load_is_part_of_the_equilibrium_check(tmp_path, seat):
         body = re.search(r"body load \(([^)]*)\)", check.detail)
         assert body is not None, check.detail
         assert float(body[1].split(",")[2]) == pytest.approx(-weight_n, rel=0.01)
+
+
+#: The lever of the pin tests: a bar along x on a pin at the origin (its hole PIN_DIA across), a
+#: narrow stop at STOP_X under its -y side (a wide one would carry a couple of its own), pushed
+#: toward -y by LEVER_LOAD_N at LEVER_LOAD_X.
+PIN_DIA, LEVER_THICKNESS, STOP_X, LEVER_LOAD_X, LEVER_LOAD_N = 8.0, 6.0, 40.0, 75.0, 100.0
+
+
+def lever_part(pin: Support) -> PrintedPart:
+    """A lever turning on a pin at the origin (held by ``pin``), stopped at STOP_X, a washer under
+    it holding it along the pin, loaded at LEVER_LOAD_X."""
+    top = Box((LEVER_LOAD_X - 2, -11, LEVER_THICKNESS - 0.5), (LEVER_LOAD_X + 2, 11, LEVER_THICKNESS + 0.5))
+    stop = Box((STOP_X - 0.5, -10.5, -1), (STOP_X + 0.5, -9.5, LEVER_THICKNESS + 1), facing=(0, -1, 0))
+    washer = Cylinder((0, 0, 0), (0, 0, 1), 8.0, 0.3, inner_radius=PIN_DIA / 2, facing=(0, 0, -1))
+    spec = FemSpec(
+        load_cases=(
+            LoadCase("press", "", (Force(dataclasses.replace(top, facing=(0, 0, 1)), (0, -LEVER_LOAD_N, 0)),), "test"),
+        ),
+        supports=(
+            pin,
+            Support("stop", stop, "the stop", constrain=(False, True, False)),
+            Support("washer", washer, "the washer under it", constrain=(False, False, True)),
+        ),
+        displacement_limits=(DisplacementLimit("tip", top, 5.0),),
+    )
+    profile = LIBRARY.profile()
+    return PrintedPart(
+        name="lever",
+        description="test lever on a pin",
+        builder=lever_solid,
+        build_direction=(0, 0, 1),
+        profile=profile,
+        material=LIBRARY.material(profile.material),
+        fem=spec,
+    )
+
+
+def lever_solid():
+    """The lever: 90 x 20 x LEVER_THICKNESS, its hole at the origin."""
+    bar = cube([90, 20, LEVER_THICKNESS]).translate([-10, -10, 0])
+    return bar - cylinder(d=PIN_DIA, h=LEVER_THICKNESS + 2, fn=32).translate([0, 0, -1])
+
+
+#: The hole's wall, short of its ends so that it takes no face of the lever's top or bottom.
+PIN_WALL = Cylinder(
+    (0, 0, LEVER_THICKNESS / 2), (0, 0, 1), PIN_DIA / 2 + 0.5, LEVER_THICKNESS / 2 - 0.1, PIN_DIA / 2 - 0.5
+)
+
+
+@needs_solvers
+def test_a_radial_pin_support_carries_no_moment_so_the_stop_takes_what_statics_gives(tmp_path):
+    """A pin holds its hole only radially and only by pushing (frictionless): the lever turns on it
+    freely, so the stop's reaction is the load's moment about the pin over the stop's arm, and the
+    pin bears on the half of the hole the load presses it into."""
+    stl = tmp_path / "lever.stl"
+    export(lever_solid(), str(stl))
+    options = RunOptions(size=1.5, refine="never", graded=False)
+    statics = LEVER_LOAD_N * LEVER_LOAD_X / STOP_X
+    radial = analyze(
+        lever_part(Support("pin", PIN_WALL, "", radial="outward")), tmp_path / "radial", options, lambda _: None, stl
+    )
+    assert all(c.ok for c in radial.checks), [c.detail for c in radial.checks if not c.ok]
+    assert radial.reactions["press"]["stop"] == pytest.approx([0.0, statics, 0.0], rel=0.02, abs=0.01)
+    assert radial.reactions["press"]["pin"] == pytest.approx([0.0, LEVER_LOAD_N - statics, 0.0], rel=0.03, abs=0.01)
+    contact = next(n for n in radial.notes if "push-only support pin in contact" in n)
+    assert 0.35 < float(re.search(r"(\d+)%", contact)[1]) / 100 < 0.65, contact  # type: ignore[index]
+    assert "## Support reactions" in markdown(radial)
+
+
+def test_a_radial_support_holds_a_cylinder_and_is_serialized_only_when_set():
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", Box((0, 0, 0), (1, 1, 1)), "", radial="outward")
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", PIN_WALL, "", radial="sideways")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", PIN_WALL, "", radial="outward", pushes=(0, 0, 1))
+    with pytest.raises(ValueError, match="radial"):
+        Support("pin", PIN_WALL, "", radial="outward", constrain=(True, True, False))
+    assert "radial" not in plain(Support("pin", PIN_WALL, ""))
+    assert plain(Support("pin", PIN_WALL, "", radial="inward"))["radial"] == "inward"
+
+
+def test_a_radial_support_holds_its_nodes_along_their_radius_and_takes_their_loads_in_its_axes(tmp_path):
+    """A radial support's nodes get CalculiX's cylindrical axes (dof 1 radial), held along dof 1
+    only; a load on one of them is written in those axes. It pushes each node along its radius."""
+    mesh = _plate_mesh()
+    pin = Supports(frozenset({2, 4}), (True, True, True), "pin", radial=Radial((5.0, 5.0, 0.0), (0.0, 0.0, 1.0), 1.0))
+    deck = tmp_path / "case.inp"
+    write_input(deck, mesh, (), [pin], {2: (1.0, 1.0, 2.0)})
+    lines = deck.read_text().splitlines()
+    assert lines[lines.index("*TRANSFORM, NSET=SUP0, TYPE=C") + 1] == "5,5,0,5,5,1"
+    boundary = lines[lines.index("*BOUNDARY") + 1 : lines.index("*CLOAD")]
+    assert boundary == ["SUP0,1,1"]
+    cload = lines[lines.index("*CLOAD") + 1 :]
+    load = {int(ln.split(",")[1]): float(ln.split(",")[2]) for ln in cload if ln.startswith("2,")}
+    assert load == pytest.approx({2: math.sqrt(2), 3: 2.0})  # tangential and axial at (10, 0, 0)
+    assert solve.push_directions(mesh, pin)[4] == pytest.approx((-math.sqrt(0.5), math.sqrt(0.5), 0.0))

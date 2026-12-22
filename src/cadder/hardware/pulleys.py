@@ -8,8 +8,7 @@ door). The rope leaves along the swivel axis, away from the mount, offset by the
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pythonscad import cylinder
-
+from cadder.cad import cylinder
 from cadder.component import HandleSet
 from cadder.geometry import box
 from cadder.handles import Handle, face_handle
@@ -17,10 +16,7 @@ from cadder.hardware.model import UP, Hardware
 from cadder.naming import num
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
-
-#: Facets of the round parts.
-PULLEY_FN = 32
+    from cadder.cad import Solid
 
 
 @dataclass(frozen=True)
@@ -66,7 +62,7 @@ class SwivelPulley(Hardware):
 
     def build(self) -> Solid:
         radius, width = self.sheave_dia / 2, self.width
-        sheave = cylinder(d=self.sheave_dia, h=width, center=True, fn=PULLEY_FN).rotate([0, 90, 0])
+        sheave = cylinder(d=self.sheave_dia, h=width, center=True).rotate([0, 90, 0])
         sheave = sheave.translate([0, 0, -self.length])
         cheek = 2.0
         cheeks = [
@@ -81,10 +77,10 @@ class SwivelPulley(Hardware):
             radius * 0.6,
             -self.length + radius + cheek,
         )
-        shank = cylinder(d=self.rope_dia * 2, h=self.length - radius - cheek, fn=PULLEY_FN).translate(
+        shank = cylinder(d=self.rope_dia * 2, h=self.length - radius - cheek).translate(
             [0, 0, -self.length + radius + cheek]
         )
-        mount = cylinder(d=self.rope_dia * 4, h=cheek, fn=PULLEY_FN).translate([0, 0, -cheek])
+        mount = cylinder(d=self.rope_dia * 4, h=cheek).translate([0, 0, -cheek])
         return (sheave | cheeks[0] | cheeks[1] | yoke | shank | mount).color("Silver")
 
     def standard_handles(self) -> dict[str, HandleSet]:

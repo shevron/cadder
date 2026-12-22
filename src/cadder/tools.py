@@ -39,7 +39,7 @@ def find_tool(name: str) -> Path:
     if found and name != "python":
         return Path(found)
     raise RuntimeError(
-        f"{name} not found in {freecad_bin_dir()}. Install FreeCAD 1.x or set CADDER_FREECAD_BIN_DIR "
+        f"{name} not found in {freecad_bin_dir()}. Install FreeCAD (26.3 is tested) or set CADDER_FREECAD_BIN_DIR "
         "to the folder holding it."
     )
 

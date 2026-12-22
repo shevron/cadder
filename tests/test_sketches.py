@@ -68,12 +68,6 @@ def test_sketch_units_origin_and_holes(tmp_path):
     assert high == pytest.approx([35, 25])
 
 
-def test_curve_facets_follow_fn():
-    coarse = load_sketch(SKETCH_DIR / "vslot_2020.svg")
-    fine = load_sketch(SKETCH_DIR / "vslot_2020.svg", fn=64)
-    assert sum(map(len, fine.mesh())) > sum(map(len, coarse.mesh()))
-
-
 def test_teardrop_covers_the_hole_and_peaks_at_45_degrees():
     """As wide as the hole, with the roof's point where two 45° lines off the circle meet."""
     d = 6

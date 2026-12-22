@@ -1,0 +1,72 @@
+# Cut plans
+
+`cadder cutplan` says how much stock to buy and how to cut it: which piece comes from which bar or
+sheet, in what order, and where the saw goes (C19). Code: `cadder.cutplan`, on the pieces that
+`cadder.cutlist` lists. The cut list stays a cheap listing with no optimization.
+
+## Layers
+
+```
+cut_list(model) ─┐
+Project.stock ───┼─► plan() ─► CutPlan ─► text · CSV · JSON · PDF
+inventory ───────┘
+```
+
+| Module | Does |
+|---|---|
+| `spec` | The stock catalog: sizes sold, kerf, trim, grain, prices (`BarSpec`, `SheetSpec`) |
+| `inventory` | The file of leftovers from earlier jobs |
+| `bars`, `interlock`, `sheets` | The packers |
+| `plan`, `model` | Rows and catalog in, a `CutPlan` of plain frozen data out |
+| `report`, `draw` | The plan as text, CSV, data and PDF |
+
+- **The logic does no I/O.** Every output is a function of the plan that returns text, bytes or a dict;
+  only the writers and the command line touch files. A web page can use the same functions.
+- **The JSON is a contract** (`plan_dict`, with a `schema` number): it holds all that is needed to draw
+  a board.
+- **Problems are data.** Stock with no spec or a piece that fits nothing is in `CutPlan.problems`, with
+  the rest still planned; the command then exits 1. Nothing is guessed for missing stock.
+- **The same input gives the same plan.** The search is seeded, and `effort` counts restarts, not
+  seconds, or the plan would depend on the machine.
+
+Lengths are whole units of 0.01 mm inside the packers, so no comparison needs a tolerance.
+
+## Bars
+
+A piece takes its length plus one kerf, and a bar holds its usable length plus one kerf, since the last
+cut may not exist. Up to 12 pieces are packed exactly by branch and bound; more by first-fit and best-fit
+decreasing with seeded restarts, improved by moves and swaps.
+
+**Miters.** The angles of a bar's ends are read from the part's mesh (`cadder.miters`). With
+`BarSpec(interlock=True)` neighbors with parallel faces share one cut and nest into each other. What a
+piece takes then depends on its neighbor, so sizes no longer add up and `interlock` has a packer of its
+own.
+
+## Sheets
+
+Pieces are cut by **guillotine cuts** only: each cut goes right through the piece of sheet it divides,
+as on a table saw or a track saw. That also gives the order of the cuts (`cut_tree`): rips before
+crosscuts. `strips` limits it further, to rips over the whole sheet, then crosscuts, then trims.
+
+- **Why not `rectpack`,** which lays out print plates: it can't keep one piece from turning, and has no
+  kerf or cut tree.
+- **Kerf:** every piece and the sheet are made one kerf larger, so pieces tile without gaps.
+- **Grain** runs along x of a part's output frame, the frame that `print_pose` turns onto the sheet.
+- **Shape:** a piece is packed as its rectangle and drawn in its true outline (`cadder.outlines`).
+
+## What is a good plan
+
+In order: the lowest cost (by price, else by the amount bought), then the fewest cuts, then the free
+space gathered into large offcuts. Leftovers and stock on hand are used before anything is bought.
+Everything adds up exactly: bought = pieces + kerf + kept offcuts + waste.
+
+Stock that is *sold* is in the project's code; leftovers change with each job, so they are in a file,
+and only `--update-inventory` changes it.
+
+## Not in scope
+
+Nesting of free outlines, toolpaths, edge banding, vendors' prices.
+
+## Open proposals
+
+[The cut plan in the studio](../rfc/cutplan-studio.md).

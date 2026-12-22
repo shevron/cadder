@@ -1,0 +1,4 @@
+# cadder's booklet theme owns the whole page: Sphinx's own themes break the page flow in print
+[theme]
+inherit = "none"
+stylesheets = ["booklet.css"]

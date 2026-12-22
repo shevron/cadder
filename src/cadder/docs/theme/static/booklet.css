@@ -1,0 +1,64 @@
+/* cadder's booklet. Paper, margins and colors come from booklet-settings.css. Pictures have
+   fixed sizes, and nothing that holds one is a flex box: WeasyPrint breaks those. */
+@page {
+  @bottom-left { content: string(booklet); font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 8pt; color: #666; }
+  @bottom-right { content: counter(page); font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 9pt; color: #666; }
+}
+@page :first {
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 11pt; line-height: 1.4;
+  color: var(--text); background: var(--background);
+}
+.cover { break-after: page; padding-top: 30mm; }
+.cover-title { string-set: booklet content(); font-size: 36pt; line-height: 1.1; margin: 0 0 6mm; }
+.cover-subtitle { font-size: 16pt; margin: 0; }
+h1, h2, h3 { color: var(--accent); break-after: avoid; }
+main h1 { break-before: page; font-size: 20pt; margin: 0 0 6mm; border-bottom: 3px solid var(--accent); padding-bottom: 2mm; }
+h2 { font-size: 15pt; margin: 6mm 0 3mm; }
+h3 { font-size: 12pt; margin: 4mm 0 2mm; }
+/* Sphinx's empty anchor before each included file: in the flow, it takes a page of its own */
+span[id^="document-"] { position: absolute; }
+/* a --- in the text starts a new page */
+hr { break-before: page; border: 0; margin: 0; }
+.cadder-picture { display: block; margin: 3mm auto; max-width: 100%; object-fit: contain; break-inside: avoid; }
+/* pictures side by side: ::::{container} row, each with its :width: */
+.row { break-inside: avoid; text-align: center; }
+.row .cadder-picture { display: inline-block; vertical-align: top; margin: 3mm 1mm; }
+table { border-collapse: collapse; width: 100%; font-size: 10pt; margin: 3mm 0; }
+td, th { border-bottom: 1px solid #bbb; padding: 1.5mm 2mm; text-align: left; vertical-align: top; }
+tr { break-inside: avoid; }
+td p, th p { margin: 0; }
+.admonition { border: 2px solid var(--text); border-radius: 2mm; padding: 2mm 4mm; margin: 4mm 0; break-inside: avoid; }
+.admonition-title { font-weight: 700; margin: 0 0 1mm; }
+li { margin-bottom: 1.5mm; }
+pre { font-size: 8.5pt; line-height: 1.3; white-space: pre-wrap; }
+a { color: inherit; }
+.contents a { text-decoration: none; }
+/* a step or a module starts a page, unless it follows its part's heading */
+main { counter-reset: step; }
+.cadder-step, .cadder-module { break-before: page; }
+h1 + .cadder-step, h1 + .cadder-module { break-before: auto; }
+.cadder-step { counter-increment: step; }
+.cadder-step-number { font-size: 56pt; font-weight: 800; line-height: 1; margin: 0; }
+.cadder-step-number::before { content: counter(step); }
+.cadder-step-title { font-size: 14pt; font-weight: 700; margin: 2mm 0 0; clear: both; }
+.cadder-hardware-box { float: right; margin: -16mm 0 0 4mm; list-style: none; padding: 2mm 4mm; border: 2px solid var(--text); border-radius: 3mm; font-weight: 700; text-align: right; }
+.cadder-hardware-box li, .cadder-hardware-box p { margin: 0; }
+.cadder-module-title { font-size: 15pt; font-weight: 700; margin: 0 0 2mm; break-after: avoid; }
+.cadder-letter { display: inline-block; min-width: 6mm; height: 6mm; border: 1.5px solid var(--text); border-radius: 3mm; text-align: center; font-weight: 700; font-size: 9pt; line-height: 5mm; }
+/* a grid of cells side by side, not a flex box */
+.cadder-grid { text-align: center; }
+.cadder-cell { display: inline-block; vertical-align: top; border: 1.5px solid var(--text); border-radius: 3mm; margin: 1mm; padding: 1mm; break-inside: avoid; }
+.cadder-cell p { margin: 0 0 1mm; font-size: 10pt; }
+.cadder-cell .cadder-picture { margin: 0 auto; }
+@media print {
+  .contents a::after { content: leader(".") target-counter(attr(href), page); }
+}
+@media screen {
+  body { max-width: 210mm; margin: 0 auto; padding: 8mm; }
+  .cover { padding-top: 0; }
+}

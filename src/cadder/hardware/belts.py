@@ -8,15 +8,14 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pythonscad import cube, cylinder
-
+from cadder.cad import cube, cylinder
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import DOWN, UP, Hardware, axial_handle, end_faces
 from cadder.naming import num, num_up
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 
 @dataclass(frozen=True)
@@ -113,12 +112,12 @@ class Gt2Pulley(Hardware):
     def build(self) -> Solid:
         spec = PULLEY_SPEC
         body = (
-            cylinder(d=spec.hub_dia, h=spec.hub_length, fn=32)
-            | cylinder(d=spec.flange_dia, h=1, fn=32).translate([0, 0, spec.hub_length])
-            | cylinder(d=spec.outer_dia, h=spec.length - spec.hub_length, fn=40).translate([0, 0, spec.hub_length])
-            | cylinder(d=spec.flange_dia, h=1, fn=32).translate([0, 0, spec.length - 1])
+            cylinder(d=spec.hub_dia, h=spec.hub_length)
+            | cylinder(d=spec.flange_dia, h=1).translate([0, 0, spec.hub_length])
+            | cylinder(d=spec.outer_dia, h=spec.length - spec.hub_length).translate([0, 0, spec.hub_length])
+            | cylinder(d=spec.flange_dia, h=1).translate([0, 0, spec.length - 1])
         )
-        bore = cylinder(d=spec.bore, h=spec.length + 2, fn=20).translate([0, 0, -1])
+        bore = cylinder(d=spec.bore, h=spec.length + 2).translate([0, 0, -1])
         return (body - bore).color("Gold")
 
     def standard_handles(self) -> dict[str, HandleSet]:
@@ -142,12 +141,12 @@ class Gt2Idler(Hardware):
         return ("GT2", "IDL", f"{IDLER_SPEC.teeth}T", f"B{num(IDLER_SPEC.bore)}")
 
     def build(self) -> Solid:
-        body = cylinder(d=IDLER_SPEC.pitch_dia - 0.5, h=IDLER_SPEC.width, center=True, fn=40)
+        body = cylinder(d=IDLER_SPEC.pitch_dia - 0.5, h=IDLER_SPEC.width, center=True)
         for sz in (-1, 1):
-            body |= cylinder(d=IDLER_SPEC.flange_dia, h=1, center=True, fn=40).translate(
+            body |= cylinder(d=IDLER_SPEC.flange_dia, h=1, center=True).translate(
                 [0, 0, sz * (IDLER_SPEC.width / 2 - 0.5)]
             )
-        bore = cylinder(d=IDLER_SPEC.bore, h=IDLER_SPEC.width + 2, center=True, fn=20)
+        bore = cylinder(d=IDLER_SPEC.bore, h=IDLER_SPEC.width + 2, center=True)
         return (body - bore).color("Gold")
 
     def standard_handles(self) -> dict[str, HandleSet]:

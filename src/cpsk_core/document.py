@@ -6,8 +6,6 @@ writer produces the canonical layout described in :meth:`Document.write`. The co
 (:mod:`cpsk_core.reader`) turns a document into a :class:`cpsk_core.model.Sketch`.
 """
 
-from __future__ import annotations
-
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -27,20 +25,28 @@ QName: TypeAlias = tuple[str | None, str]
 """An attribute name: (namespace or ``None`` for an unqualified attribute, local name)."""
 
 
-@dataclass
+@dataclass(eq=False)
 class Comment:
-    """An XML comment, kept in its place."""
+    """An XML comment, kept in its place.
+
+    Mutable, like the rest of the tree (see :class:`Element`); compared by identity.
+    """
 
     text: str
 
 
-@dataclass
+@dataclass(eq=False)
 class Element:
-    """An element: CPSK (in :data:`NAMESPACE`) or an extension (any other namespace)."""
+    """An element: CPSK (in :data:`NAMESPACE`) or an extension (any other namespace).
+
+    A node of a document tree that is edited in place, so it is mutable and compared by identity
+    (``eq=False``): two equal-looking nodes are still different places in a document, and value
+    equality would compare whole subtrees.
+    """
 
     name: str
     attrs: dict[QName, str] = field(default_factory=dict)
-    children: list[Node] = field(default_factory=list)
+    children: list["Node"] = field(default_factory=list)
     text: str = ""
     namespace: str | None = NAMESPACE
     line: int | None = None
@@ -62,24 +68,24 @@ class Element:
         else:
             self.attrs[(None, name)] = value
 
-    def elements(self, name: str | None = None) -> Iterator[Element]:
+    def elements(self, name: str | None = None) -> Iterator["Element"]:
         """The CPSK child elements, optionally only those called ``name``."""
         for child in self.children:
             if isinstance(child, Element) and child.ours and (name is None or child.name == name):
                 yield child
 
-    def descendants(self) -> Iterator[Element]:
+    def descendants(self) -> Iterator["Element"]:
         """Every element below this one, extensions included, in document order."""
         for child in self.children:
             if isinstance(child, Element):
                 yield child
                 yield from child.descendants()
 
-    def first(self, name: str) -> Element | None:
+    def first(self, name: str) -> "Element | None":
         """The first CPSK child element called ``name``."""
         return next(self.elements(name), None)
 
-    def append(self, child: Element) -> Element:
+    def append(self, child: "Element") -> "Element":
         """Add a child at the end; returns it."""
         self.children.append(child)
         return child
@@ -88,9 +94,13 @@ class Element:
 Node: TypeAlias = Element | Comment
 
 
-@dataclass
+@dataclass(eq=False)
 class Document:
-    """A CPSK document: the ``<sketch>`` element and the comments before it."""
+    """A CPSK document: the ``<sketch>`` element and the comments before it.
+
+    Mutable and compared by identity, like its elements (see :class:`Element`); compare
+    :meth:`write` output to compare contents.
+    """
 
     root: Element
     prolog: list[Comment] = field(default_factory=list)
@@ -98,7 +108,7 @@ class Document:
     """Namespace URI → prefix, as declared in the source; used when writing extensions."""
 
     @classmethod
-    def new(cls, *, version: str = "0.1", unit_length: str | None = None, unit_angle: str | None = None) -> Document:
+    def new(cls, *, version: str = "0.1", unit_length: str | None = None, unit_angle: str | None = None) -> "Document":
         """An empty document."""
         root = Element("sketch")
         root.set("version", version)

@@ -3,7 +3,7 @@
 Without FreeCAD: expression translation both ways, the mapping of every case in
 ``cpsk_freecad/`` from plain data, and round trips through the plugin's plain data. With FreeCAD
 (``freecadcmd``; skipped otherwise): every case is built and solved in FreeCAD and exported, and
-``cadder.cpsk`` must solve each export to FreeCAD's geometry (plan §8, cross-solver check); each
+``cadder.cpsk`` must solve each export to FreeCAD's geometry (a cross-solver check); each
 export is imported into FreeCAD and exported again, which must give the same file (R5, D4).
 """
 

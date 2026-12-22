@@ -1,6 +1,8 @@
-"""Geometry helpers: teardrop holes between two points."""
+"""Geometry helpers: teardrop holes between two points, and what importing the module loads."""
 
 import math
+import subprocess
+import sys
 
 import pytest
 
@@ -35,3 +37,10 @@ def test_teardrop_runs_between_the_ends_with_its_tip_toward_tip(axis, tip):
 def test_teardrop_tip_must_cross_the_axis():
     with pytest.raises(ValueError, match="across the x axis"):
         teardrop_between(DIA, "x", 0, 10, (0, 0, 0), (1, 0, 0))
+
+
+def test_geometry_does_not_load_the_cpsk_solver() -> None:
+    """Only parts built from a .cpsk sketch need the solver and its native extension."""
+    code = "import sys, cadder.geometry; print('planegcs' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"

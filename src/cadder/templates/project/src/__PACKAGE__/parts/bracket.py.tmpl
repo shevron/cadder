@@ -6,24 +6,23 @@ layers run along the bend).
 
 from typing import TYPE_CHECKING
 
-from cadder.geometry import FN_HOLE
+from cadder.cad import cube, cylinder
 from cadder.handles import Handle, face_handle, handle
 from cadder.part import DisplacementLimit, FemSpec, Force, LoadCase, PrintedPart, Support
 from cadder.regions import Box
-from pythonscad import cube, cylinder
 
 from __PACKAGE__.materials import DEFAULT_MATERIAL, DEFAULT_PRINT
 from __PACKAGE__.params import BRACKET
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 
 def bracket_installed() -> Solid:
     """The bracket as installed: foot on z = 0 along +x, wall at x = 0 rising along +z."""
     foot = cube([BRACKET.foot_length, BRACKET.width, BRACKET.thickness])
     wall = cube([BRACKET.thickness, BRACKET.width, BRACKET.wall_height])
-    hole = cylinder(d=BRACKET.screw_hole_dia, h=BRACKET.thickness + 2, fn=FN_HOLE).translate(
+    hole = cylinder(d=BRACKET.screw_hole_dia, h=BRACKET.thickness + 2).translate(
         [BRACKET.foot_length - BRACKET.screw_edge, BRACKET.width / 2, -1]
     )
     return (foot | wall) - hole

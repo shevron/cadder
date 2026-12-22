@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 from demo.project import PROJECT
-from pythonscad import cube
 from typer.testing import CliRunner
 
 from cadder.bom import BomError, bom, bom_csv
+from cadder.cad import cube
 from cadder.checks import DesignError
 from cadder.cli import make_app
 from cadder.ledger import IpnLedger, managed

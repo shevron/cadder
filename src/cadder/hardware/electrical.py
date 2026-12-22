@@ -8,15 +8,14 @@ flange's front face, the body along -y (toward the wires).
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pythonscad import circle, cube, cylinder, hull, linear_extrude, polygon, square, union
-
+from cadder.cad import circle, cube, cylinder, hull, linear_extrude, polygon, square, union
 from cadder.component import HandleSet
 from cadder.geometry import box
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import Hardware
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 
 @dataclass(frozen=True)
@@ -109,7 +108,7 @@ class C14Inlet(Hardware):
         )
         flange = linear_extrude(outline, height=spec.flange_thickness)
         for x, y in spec.hole_xy:
-            flange = flange - cylinder(d=spec.hole_dia, h=spec.flange_thickness + 2, fn=16).translate([x, y, -1])
+            flange = flange - cylinder(d=spec.hole_dia, h=spec.flange_thickness + 2).translate([x, y, -1])
         body = cube([*spec.cutout, spec.body_height]).translate(
             [-spec.cutout[0] / 2, -spec.cutout[1] / 2, -spec.body_height]
         )
@@ -133,9 +132,7 @@ class C14Inlet(Hardware):
 def xt60_body_section(width: float, height: float, radius: float) -> Solid:
     """2D outline of the XT60E-F's body (or its cutout), centered: ``width`` along x, the two
     corners of the +x narrow side rounded."""
-    corners = union(
-        *(circle(r=radius, fn=32).translate([width / 2 - radius, s * (height / 2 - radius)]) for s in (-1, 1))
-    )
+    corners = union(*(circle(r=radius).translate([width / 2 - radius, s * (height / 2 - radius)]) for s in (-1, 1)))
     return hull(union(square([width - radius, height]).translate([-width / 2, -height / 2]), corners))
 
 
@@ -169,8 +166,8 @@ class Xt60Female(Hardware):
         flange = box(-flange_w / 2, -t, -flange_h / 2, flange_w / 2, 0, flange_h / 2)
         sink = (spec.countersink_dia - spec.hole_dia) / 2
         for x in (-spec.hole_spacing / 2, spec.hole_spacing / 2):
-            hole = cylinder(d=spec.hole_dia, h=t + 2, fn=16).translate([0, 0, -1]) | cylinder(
-                d1=spec.hole_dia, d2=spec.countersink_dia + 0.02, h=sink + 0.01, fn=24
+            hole = cylinder(d=spec.hole_dia, h=t + 2).translate([0, 0, -1]) | cylinder(
+                d1=spec.hole_dia, d2=spec.countersink_dia + 0.02, h=sink + 0.01
             ).translate([0, 0, t - sink])
             flange = flange - hole.rotate([-90, 0, 0]).translate([x, -t, 0])
         body_w, body_h = spec.body

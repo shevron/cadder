@@ -1,91 +1,135 @@
-# Contributing
+# Contributing to cadder
 
-How work is done on cadder and on CAD projects built on it, by humans and AI agents alike. A
-project's own README adds its hard rules, design constraints and documentation layout, and may
-tighten anything here; it does not repeat it. How code is written is in
+How to work on cadder itself, for people and AI agents alike. Work on a project built *with* cadder is
+described in the [working process](docs/guide/working-process.md); how code is written, in both, is in
 [`CODING_STANDARDS.md`](CODING_STANDARDS.md).
 
-**Contents:** 1 Working process · 2 Code and CAD changes · 3 FEM checks · 4 Measuring parts ·
-5 Documentation · 6 Licensing
+**Contents:** [Setup](#setup) · [Workflow](#workflow) · [Tests](#tests) ·
+[Solver and modeling changes](#solver-and-modeling-changes) · [The Claude Code plugin](#the-claude-code-plugin) ·
+[Documentation](#documentation) · [RFCs and decisions](#rfcs-and-decisions) · [Licensing](#licensing)
 
----
+## Setup
 
-## 1. Working process
+You need [pyenv](https://github.com/pyenv/pyenv), [uv](https://docs.astral.sh/uv/) and, for the studio's page,
+Node.js. On macOS, `brew install eigen boost pango`: `planegcs` (the CPSK solver) has no macOS wheels and is
+built from source with Eigen and Boost, and WeasyPrint prints booklets with Pango.
 
-- Do **one task at a time** and check its "done when" criterion (a project keeps its tasks in
-  its own status file; cadder in its GitHub issues).
-- Before designing around an unknown dimension or fact, **measure or check it** instead of
-  guessing (§4). Mark any assumed value clearly as `ASSUMED` in code and as *assumed* in docs.
-- **Don't silently change a decision.** cadder's decisions are in
-  [`docs/decisions.md`](docs/decisions.md), a project's in its own log. To change one, propose
-  it, explain the trade-off, and update the log once it is agreed.
+```bash
+make develop                         # .venv on pyenv's Python 3.14, all extras, CalculiX
+make docs-site                       # the documentation as a site, in build/docs-site
+make check test                      # strict types, lint, dependencies (deptry), tests (on the fixture project)
+make test-cpsk-core                  # cpsk_core's tests on FreeCAD's Python 3.11
+make freecad-addon                   # link the CPSK addon into FreeCAD's Mod folder
+make studio                          # build the studio's page (needs Node.js)
+make studio-run                      # the studio on the fixture project
+cd studio-app && npm run dev         # the page with hot reload, its API proxied to a running `cadder studio`
+```
+
+| Folder | Holds |
+|---|---|
+| `src/cadder/` | The framework; its layers are in the [design overview](docs/design/overview.md#layers) |
+| `src/cpsk_core/` | The CPSK format, standard library only |
+| `studio-app/` | The page of cadder studio and of the diff report |
+| `freecad-addon/` | The CPSK addon for FreeCAD |
+| `claude/` | The Claude Code plugin |
+| `tests/` | Tests, and the fixture project (`tests/fixture`, package `demo`) |
+| `docs/` | Guide, reference, design, decisions, RFCs |
+
+## Workflow
+
+- **Tasks are GitHub issues.** Do one at a time and check its "done when" criterion.
+- **cadder is generic: never import a project or write about one** in code, tests or docs (C1). A change that
+  a project needs is made generic here first, committed with its test, and then used in the project.
+- **Every change gets a test.** `make check` and `make test` pass before it is handed over.
+- **A change that a user sees** updates its [guide](docs/guide/README.md) and the
+  [reference](docs/reference/README.md); a new building block goes in
+  [Setting up a project](docs/guide/project-setup.md#building-blocks).
+- **Check the projects you develop with.** They install cadder editable: run `make check test` there too.
 - When comparing options, give a short table of trade-offs and a recommendation.
-- When a change to cadder comes out of work on a project, make it generic first (§2), commit
-  it in the cadder repository with its test, then use it in the project.
 
-## 2. Code and CAD changes
+## Tests
 
-Follow [`CODING_STANDARDS.md`](CODING_STANDARDS.md) for every change.
+The tests run on the fixture project, never on a real one; extend it when a feature needs it. What is worth
+testing is in the [coding standards](CODING_STANDARDS.md#7-testing).
 
-**cadder itself:** `make check` and `make test` pass (they run on the fixture project). A new
-building block gets a test and a line in the README's table. Check that the projects you
-develop with still pass (`make check test` there; they install cadder editable).
+The tests that need FreeCAD (`tests/test_freecad.py`, `tests/test_cpsk_freecad.py`) are skipped where it is
+not installed, in the regular CI included. After changing `cadder.freecad` or the CPSK addon run them here
+(`CADDER_FREECAD_BIN_DIR=.../FreeCAD.app/Contents/Resources/bin`) or start the `FreeCAD tests` workflow
+(Actions, on demand).
 
-**Before handing over a CAD change in a project:**
-- `make check` and `make test` pass; `cadder stl` regenerates the STLs and `cadder render` the
-  renders (needs the PythonSCAD app).
-- If geometry changed on purpose, review the STLs and renders, and **look at the change from all
-  sides**: `cadder render --inspect NAMES` (rear, side and top views as well as the normal one)
-  and open the PNGs. Passing tests don't catch features that look wrong.
-- `cadder diff` shows what changed between revisions; changes you didn't intend show up there.
-- **FEM check** for structural parts (§3).
+## Solver and modeling changes
 
-## 3. FEM checks
+A change to the FEM solver or model (supports, contacts, materials, meshing) starts from a **written problem
+statement** and a **failing or missing test**. The statement says what the model gets wrong: the part, the
+result, the physical behavior that is missing, and the check that would show it is fixed. Expose the limit
+and fix its cause; don't work around it. The design work of the project that met it stays in that project.
 
-Structural printed parts are checked by FEM against their planned loads and allowed deflections
-(method: [`docs/fem.md`](docs/fem.md); a project describes its own modeling choices in its notes,
-`Project.notes["fem"]`).
+The reasoning is in the [design of the FEM checks](docs/design/fem.md#principles).
 
-- **When:** a new structural part, or a significant change to one: anything that affects the load
-  path (thickness, ribs, holes, fillets, material, print profile or orientation), or its FEM spec.
-- **Define the part as a `PrintedPart`** (registered in the project's parts registry): print
-  profile and material, build direction, the geometry in its model frame (`builder`) and the
-  `print_pose` that turns it onto the bed, the analysis frame (`frame="installed"` for loads stated
-  in the model frame), load cases, supports and displacement limits. Mark every assumed number
-  `assumed` and give its `source`. New assumed values and changed limits are decisions: propose
-  them to the project's owner (§1).
-- **The author doesn't judge their own design (C6):** ask the **`cadder:fem-analyst`** sub-agent
-  (from cadder's Claude Code plugin, see the README) with the part name and what changed. It runs
-  `cadder fem NAME --viz`, looks at the pictures and returns a verdict, an interpretation and
-  suggested changes. It never edits CAD or specs, and the answer is never adjusted to make a part
-  pass: loads, limits and safety factors change only with the owner's agreement. Start a fresh
-  sub-agent for each design iteration; the report already compares with the previous run.
-- **Several parts:** check them in parallel, one process per part (one sub-agent per part, or
-  several `cadder fem NAME` at once), not one `cadder fem A B C` that runs them in turn: the runs
-  stay independent and each records its verdict safely (`docs/fem.md`, Running a check).
-- **After the check:** record the verdict with the task; `fem/verdicts.toml` is updated by the
-  tool and committed. A FAIL is reported with the sub-agent's interpretation and the options
-  (design change, different orientation or profile, changed assumption); it is not silently
-  worked around. `cadder fem-status` lists stale verdicts.
+## The Claude Code plugin
 
-## 4. Measuring parts
+`claude/` is cadder's [Claude Code plugin](docs/guide/project-setup.md#claude-code), listed by
+`.claude-plugin/marketplace.json`: the `cadder:fem-analyst` and `cadder:design-reviewer` sub-agents and the
+`cadder-project` skill, shared by every project built on cadder.
 
-Ask for **caliper readings** (C7). Photos are only for flat hole patterns and positions on one
-flat face ([`docs/photo.md`](docs/photo.md)): one top-down photo on the printed target, measured
-with `cadder photo`. Photo estimates are *assumed* until checked with a caliper. Record measured
-values with where and when they were measured.
+- **Keep them generic.** A project's specifics reach them through `cadder part NAME --json` (including the
+  project's `notes`), never through text in the plugin.
+- **To try a change,** use your checkout as the marketplace, so edits load in place at the next session (or
+  `/reload-plugins`): put
+  `{"extraKnownMarketplaces": {"cadder": {"source": {"source": "directory", "path": "/absolute/path/to/cadder"}}}}`
+  in a project's `.claude/settings.local.json`.
+- **Otherwise** a changed agent definition only loads in a new session, after the plugin is updated
+  (`claude plugin marketplace update cadder`).
+- `claude plugin validate .` checks it.
 
-## 5. Documentation
+`AGENTS.md` holds what is for AI agents only; anything that people need too belongs here. Claude Code reads it
+from version 2.1.277, or 2.1.281 on Amazon Bedrock or with telemetry disabled, and skips it when there is a
+`CLAUDE.md` or `CLAUDE.local.md` in the folder or above it.
 
-- A README holds what rarely changes; anything tied to the progress of the work goes in a status
-  file or issues. Prefer tables for comparisons and decisions.
-- Longer research, procedures and results go in `docs/<topic>.md`, linked from the README.
-- Don't store vendor datasheets or drawings in a repository (copyright); record the values for
-  the specific parts used and note where they came from.
+## Documentation
+
+| Where | Holds |
+|---|---|
+| `README.md` | A short overview: what rarely changes |
+| [`docs/guide/`](docs/guide/README.md) | How to use cadder, a file per topic |
+| [`docs/reference/`](docs/reference/README.md) | The command line, the Python API and the environment variables |
+| [`docs/design/`](docs/design/README.md) | How cadder works, and why: the definitive source on the design |
+| [`docs/decisions.md`](docs/decisions.md) | Which choices were made |
+| [`docs/rfc/`](docs/rfc/README.md) | What is proposed, and the archive |
+
+- **A change that makes a document wrong updates it in the same pull request.**
 - cadder's docs are generic: a project's examples, decisions and data belong in the project.
   cadder's docs may name a project as an example user, never depend on it.
+- US English, metric units. Prefer tables for comparisons.
+- Anything tied to the progress of the work goes in issues.
+- Don't store vendor datasheets or drawings in the repository (copyright); record the values for
+  the specific parts used and note where they came from.
 
-## 6. Licensing
+`tests/test_documentation.py` checks links, indexes, and that the reference is complete and current.
+
+### The documentation site
+
+`make docs-site` builds `docs/` as a site with Sphinx and MyST into `build/docs-site/index.html`. Warnings are
+errors, and CI builds it too. It is not published yet. It has nothing to do with `cadder docs`, which builds the
+booklet of a project.
+
+- **Write for GitHub.** The files are plain Markdown with relative links, no Sphinx directives. What only the site
+  needs is in `docs/conf.py`: it turns links that leave `docs/` into links to GitHub.
+- **The navigation is the index tables.** A new document gets a row in the `README.md` of its folder, with
+  the link in the first column.
+- **The command line reference is generated** from the commands' help. After changing a command, run
+  `make cli-reference` and commit `docs/reference/cli.md`; don't edit that file.
+- **The API reference is built from the docstrings,** which are reStructuredText. A new public module gets a page in
+  `docs/reference/api/` and a row in its [index](docs/reference/api/README.md).
+
+## RFCs and decisions
+
+- A change that needs agreement before it is built starts as an RFC; states, versions and the
+  archive are described in [`docs/rfc/README.md`](docs/rfc/README.md).
+- **Don't silently change a decision** in [`docs/decisions.md`](docs/decisions.md). Propose the change,
+  explain the trade-off, and update the log once it is agreed.
+
+## Licensing
 
 Contributions are accepted under the license that covers the files they change (all of cadder:
 LGPL-3.0-or-later, C8). Don't add third-party code or models without checking that their license

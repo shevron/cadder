@@ -15,8 +15,7 @@ faces meet when it has turned 180°.
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from pythonscad import cylinder
-
+from cadder.cad import cylinder
 from cadder.component import HandleSet
 from cadder.geometry import box
 from cadder.handles import Handle, face_handle
@@ -25,10 +24,7 @@ from cadder.naming import num, slug
 from cadder.part import PartKind
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
-
-#: Facets of the knuckle.
-KNUCKLE_FN = 32
+    from cadder.cad import Solid
 
 
 def _pin_handle() -> Handle:
@@ -89,7 +85,7 @@ class Hinge(Hardware):
 
     def knuckle(self) -> Solid:
         """The knuckle around the pin, on the X axis."""
-        return cylinder(d=self.knuckle_dia, h=self.length, fn=KNUCKLE_FN).rotate([0, 90, 0])
+        return cylinder(d=self.knuckle_dia, h=self.length).rotate([0, 90, 0])
 
     def leaf_solid(self, y0: float, y1: float) -> Solid:
         """A leaf between ``y0`` and ``y1``, behind the front plane."""

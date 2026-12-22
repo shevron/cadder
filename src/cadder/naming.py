@@ -23,6 +23,7 @@ CUST = "CUST"  #: custom, made by the project (followed by its kind: ``PRN``, ``
 #: segments by :attr:`~cadder.hardware.Hardware.CATEGORY`; any other uses its first four letters
 CATEGORY_CODES: dict[str, str] = {
     "fastener": "FAST",
+    "bracket": "BRKT",
     "bearing": "BRNG",
     "linear motion": "LMOT",
     "motor": "MOTR",
@@ -32,6 +33,8 @@ CATEGORY_CODES: dict[str, str] = {
     "electronics": "ELEC",
     "pulley": "PULY",
     "spring": "SPRG",
+    "damper": "DAMP",
+    "foot": "FOOT",
     "hinge": "HNGE",
     "stock": "STCK",
     "tool": "TOOL",

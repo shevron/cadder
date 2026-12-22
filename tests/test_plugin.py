@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from cadder.cad import cube
+from cadder.handles import Handle, handle
 from cadder.part import Part
 from cadder.testing.code_rules import shadowing, shadowing_offenders
 
@@ -16,7 +18,7 @@ FIXTURE = Path(__file__).parent / "fixture"
 BROKEN_PROJECT = """
 from pathlib import Path
 
-from pythonscad import cube
+from cadder.cad import cube
 
 from cadder.part import Part
 from cadder.project import Project
@@ -34,7 +36,7 @@ def run_on_fixture(pytester: pytest.Pytester, *args: str) -> pytest.RunResult:
 
 def test_the_plugin_tests_the_fixture_project(pytester: pytest.Pytester) -> None:
     result = run_on_fixture(pytester, "-v")
-    result.assert_outcomes(passed=40, skipped=1)  # the fixture has no assembly checks
+    result.assert_outcomes(passed=41, skipped=1)  # the fixture has no assembly checks
     result.stdout.fnmatch_lines(
         [
             "*cadder::test_part_is_printable?block? PASSED*",
@@ -103,10 +105,6 @@ def test_the_shadowing_scan_allows_fixtures_and_globals() -> None:
 
 
 def test_print_handles_are_in_the_output_orientation() -> None:
-    from pythonscad import cube
-
-    from cadder.handles import Handle, handle
-
     part = Part(
         name="lying",
         description="Modeled standing, printed on its side",

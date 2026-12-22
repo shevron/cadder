@@ -1,20 +1,25 @@
-"""Measurements on PythonSCAD solids, for a project's tests.
+"""Measurements on solids (:class:`cadder.cad.Solid`), for a project's tests.
 
-Everything works on the solid's mesh, so no STL export is needed.
+Everything works on the solid's mesh, so no STL export is needed. A solid's mesh is extracted once
+and kept (solids are never modified in place), and solids are intersected as manifold3d meshes,
+which is much faster than a boolean of the solids.
 """
 
 import itertools
 import math
 from collections.abc import Iterable, Iterator, Sequence
-from functools import partial
+from dataclasses import dataclass
+from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING
 
+import manifold3d
 import numpy as np
 from numpy.typing import NDArray
 
-if TYPE_CHECKING:
-    from pythonscad import Solid
+from cadder.cad._mesh import MESH_TOLERANCE, component_labels, without_skins
 
+if TYPE_CHECKING:
+    from cadder.cad import Solid
     from cadder.part import Part
 
 Box = tuple[list[float], list[float]]
@@ -31,6 +36,13 @@ HANDLE_DEPTHS = (0.02, 0.5, 1.0, 2.0, 3.0)
 #: Handle checks: rings of probe points around the handle's origin, in its face plane (mm).
 HANDLE_RADII = (0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 11, 15, 20)
 HANDLE_ANGLES = 8
+#: The least volume (mm³) that counts as shared by two solids, above the rounding noise of faces
+#: that only touch.
+OVERLAP = 1e-6
+#: How :func:`touching` moves one solid to find faces within :data:`TOUCH`: not at all, then along each axis.
+_NUDGES = np.vstack([np.zeros(3), TOUCH * np.eye(3), -TOUCH * np.eye(3)])
+#: Points per batch of :func:`contains`, to bound its memory (points × triangles).
+_POINT_BATCH = 64
 
 
 def flatten(items: object) -> Iterator[Solid]:
@@ -42,33 +54,56 @@ def flatten(items: object) -> Iterator[Solid]:
         yield items  # type: ignore[misc]
 
 
+@dataclass(frozen=True)
+class _Mesh:
+    """A 3D solid's triangles, and what is derived from them."""
+
+    points: NDArray[np.float64]  #: (n, 3)
+    triangles: NDArray[np.intp]  #: (m, 3) indices into ``points``, outward-facing
+
+    @cached_property
+    def corners(self) -> NDArray[np.float64]:
+        """The triangles' corners, (m, 3, 3)."""
+        return self.points[self.triangles]
+
+    @cached_property
+    def low(self) -> NDArray[np.float64]:
+        """Lowest corner of the bounding box (infinite for an empty solid, which meets nothing)."""
+        return self.points.min(axis=0, initial=np.inf)
+
+    @cached_property
+    def high(self) -> NDArray[np.float64]:
+        return self.points.max(axis=0, initial=-np.inf)
+
+    @cached_property
+    def manifold(self) -> manifold3d.Manifold:
+        solid = manifold3d.Manifold(
+            manifold3d.Mesh64(vert_properties=self.points, tri_verts=self.triangles.astype(np.uint64))
+        )
+        if solid.status() != manifold3d.Error.NoError:
+            raise ValueError(f"the solid's mesh is not a closed manifold surface ({solid.status()})")
+        return solid
+
+
+@lru_cache(maxsize=1024)
+def _mesh(solid: Solid) -> _Mesh:
+    """The mesh of a 3D solid, extracted once (by identity: every operation on a solid makes a new one)."""
+    points, faces = solid.mesh(triangulate=True)
+    return _Mesh(np.asarray(points, dtype=float).reshape(-1, 3), np.asarray(faces, dtype=np.intp).reshape(-1, 3))
+
+
 def volume(solid: Solid) -> float:
     """Enclosed volume of a 3D solid (mm³)."""
-    points, faces = solid.mesh()
-    total = 0.0
-    for face in faces:
-        ax, ay, az = points[face[0]]
-        for i, j in itertools.pairwise(face[1:]):
-            (bx, by, bz), (cx, cy, cz) = points[i], points[j]
-            total += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
-    return total / 6
+    a, b, c = np.moveaxis(_mesh(solid).corners, 1, 0)
+    return float(np.einsum("ij,ij->", a, np.cross(b, c))) / 6
 
 
 def bounding_box(solid: Solid) -> Box:
     """``(lowest corner, highest corner)`` of a 3D solid."""
-    points, _ = solid.mesh()
-    return (
-        [min(p[i] for p in points) for i in range(3)],
-        [max(p[i] for p in points) for i in range(3)],
-    )
-
-
-def _group_root(parent: list[int], i: int) -> int:
-    """Root of ``i``'s group, with path compression."""
-    while parent[i] != i:
-        parent[i] = parent[parent[i]]
-        i = parent[i]
-    return i
+    mesh = _mesh(solid)
+    if not len(mesh.points):
+        raise ValueError("an empty solid has no bounding box")
+    return mesh.low.tolist(), mesh.high.tolist()
 
 
 def shell_count(solid: Solid) -> int:
@@ -76,26 +111,56 @@ def shell_count(solid: Solid) -> int:
 
     1 for an ordinary one-piece part; more if it has loose pieces or enclosed voids.
     """
-    points, faces = solid.mesh()
-    parent = list(range(len(points)))
+    mesh = _mesh(solid)
+    return len(np.unique(component_labels(mesh.triangles, len(mesh.points))[mesh.triangles]))
 
-    find = partial(_group_root, parent)
 
-    for face in faces:
-        for vertex in face[1:]:
-            parent[find(vertex)] = find(face[0])
-    return len({find(vertex) for face in faces for vertex in face})
+def _shared(a: _Mesh, b: _Mesh) -> float:
+    """The volume two solids share; solids whose boxes don't meet are not intersected."""
+    if np.any(a.low >= b.high) or np.any(b.low >= a.high):
+        return 0.0
+
+    # without the slivers between the facets of surfaces that coincide, as `a & b` drops them
+    return float(without_skins(a.manifold ^ b.manifold, MESH_TOLERANCE).volume())
+
+
+def shared_volumes(solid: Solid, others: Iterable[object]) -> list[float]:
+    """The volume (mm³) ``solid`` shares with each of ``others``: 0 where it is clear of one, or
+    only touches it.
+
+    ``others`` are solids or (nested) lists of them, such as an assembly; there is one value per
+    solid, in the order of :func:`flatten`.
+    """
+    mesh = _mesh(solid)
+    return [_shared(mesh, _mesh(other)) for other in flatten(list(others))]
+
+
+def collisions(items: Iterable[object], min_volume: float = OVERLAP) -> list[tuple[int, int, float]]:
+    """The pairs of an assembly's solids that run into each other: ``(i, j, volume)`` for every
+    pair sharing more than ``min_volume`` mm³, the largest first.
+
+    ``i < j`` are indices into :func:`flatten` of ``items``.
+    """
+    meshes = [_mesh(s) for s in flatten(list(items))]
+    pairs = [(i, j, _shared(a, b)) for (i, a), (j, b) in itertools.combinations(enumerate(meshes), 2)]
+    return sorted((pair for pair in pairs if pair[2] > min_volume), key=lambda pair: pair[2], reverse=True)
 
 
 def touching(a: Solid, b: Solid, box_a: Box | None = None, box_b: Box | None = None) -> bool:
     """True if two solids overlap or have faces within :data:`TOUCH` of each other."""
-    (a_lo, a_hi), (b_lo, b_hi) = box_a or bounding_box(a), box_b or bounding_box(b)
-    if any(a_lo[i] > b_hi[i] + TOUCH or b_lo[i] > a_hi[i] + TOUCH for i in range(3)):
+    first, second = _mesh(a), _mesh(b)
+    a_lo, a_hi = box_a or (first.low, first.high)
+    b_lo, b_hi = box_b or (second.low, second.high)
+    if np.any(np.subtract(a_lo, b_hi) > TOUCH) or np.any(np.subtract(b_lo, a_hi) > TOUCH):
         return False
-    nudges: list[list[float]] = [[0.0, 0.0, 0.0]] + [
-        [sign * TOUCH if axis == i else 0.0 for i in range(3)] for axis in range(3) for sign in (1, -1)
-    ]
-    return any(volume(a & b.translate(nudge)) > 1e-6 for nudge in nudges)
+    return any(_shared(first, _moved(second, nudge)) > OVERLAP for nudge in _NUDGES)
+
+
+def _moved(mesh: _Mesh, by: NDArray[np.float64]) -> _Mesh:
+    """The mesh translated, keeping its manifold (which is not rebuilt for a move)."""
+    moved = _Mesh(mesh.points + by, mesh.triangles)
+    moved.__dict__["manifold"] = mesh.manifold.translate(by)
+    return moved
 
 
 def connected_groups(items: Iterable[object]) -> list[list[int]]:
@@ -104,11 +169,10 @@ def connected_groups(items: Iterable[object]) -> list[list[int]]:
     Returns lists of item indices, largest group first. A fully connected assembly
     gives a single group; anything else floats in mid-air.
     """
-    solids = list(flatten(items))
-    boxes = [bounding_box(s) for s in solids]
+    solids = list(flatten(list(items)))
     group = list(range(len(solids)))
     for i, j in itertools.combinations(range(len(solids)), 2):
-        if group[i] != group[j] and touching(solids[i], solids[j], boxes[i], boxes[j]):
+        if group[i] != group[j] and touching(solids[i], solids[j]):
             group = [group[i] if label == group[j] else label for label in group]
     groups: dict[int, list[int]] = {}
     for index, label in enumerate(group):
@@ -116,31 +180,27 @@ def connected_groups(items: Iterable[object]) -> list[list[int]]:
     return sorted(groups.values(), key=len, reverse=True)
 
 
-def _triangles(solid: Solid) -> NDArray[np.float64]:
-    """The solid's mesh as an (n, 3, 3) array of triangles."""
-    points, faces = solid.mesh()
-    vertices = np.asarray(points, dtype=float)
-    indices = [(face[0], face[k], face[k + 1]) for face in faces for k in range(1, len(face) - 1)]
-    triangles: NDArray[np.float64] = vertices[np.asarray(indices)]
-    return triangles
-
-
 def contains(solid: Solid, points: Sequence[Sequence[float]]) -> list[bool]:
     """Whether each point lies inside the solid's material (ray parity on its mesh)."""
-    tris = _triangles(solid)
-    origins = np.asarray(points, dtype=float)
+    mesh = _mesh(solid)
+    origins = np.asarray(points, dtype=float).reshape(-1, 3)
+    tris = mesh.corners
     a, edge1, edge2 = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
     p = np.cross(_RAY, edge2)
     det = np.einsum("ij,ij->i", edge1, p)
     usable = np.abs(det) > 1e-12
     a, edge1, edge2, p, det = a[usable], edge1[usable], edge2[usable], p[usable], det[usable]
-    t_vec = origins[:, None, :] - a[None, :, :]  # points × triangles × 3
-    u = np.einsum("ptk,tk->pt", t_vec, p) / det
-    q = np.cross(t_vec, edge1[None, :, :])
-    v = np.einsum("k,ptk->pt", _RAY, q) / det
-    t = np.einsum("ptk,tk->pt", q, edge2) / det
-    hits = (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
-    return [bool(n % 2) for n in hits.sum(axis=1)]
+    inside = np.zeros(len(origins), dtype=bool)
+    in_box = np.flatnonzero(np.all((origins >= mesh.low) & (origins <= mesh.high), axis=1))
+    for batch in np.split(in_box, range(_POINT_BATCH, len(in_box), _POINT_BATCH)):
+        t_vec = origins[batch, None, :] - a[None, :, :]  # points × triangles × 3
+        u = np.einsum("ptk,tk->pt", t_vec, p) / det
+        q = np.cross(t_vec, edge1[None, :, :])
+        v = np.einsum("k,ptk->pt", _RAY, q) / det
+        t = np.einsum("ptk,tk->pt", q, edge2) / det
+        hits = (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
+        inside[batch] = hits.sum(axis=1) % 2 == 1
+    return inside.tolist()
 
 
 def handle_problems(part: Part) -> list[str]:

@@ -10,8 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pythonscad import cylinder, linear_extrude
-
+from cadder.cad import cylinder, linear_extrude
 from cadder.component import HandleSet
 from cadder.geometry import load_sketch
 from cadder.handles import Handle, face_handle, handle
@@ -19,7 +18,7 @@ from cadder.hardware.model import Hardware
 from cadder.naming import num, num_up
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 #: The profile sketches live next to this module.
 SKETCH_DIR = Path(__file__).parent
@@ -178,9 +177,9 @@ class VWheel(Hardware):
 
     def build(self) -> Solid:
         inner_dia = VWHEEL_SPEC.outer_dia - 2 * VSLOT_SPEC.groove_depth
-        cone = cylinder(d1=VWHEEL_SPEC.outer_dia, d2=inner_dia, h=VWHEEL_SPEC.width / 2 - 0.5, fn=48)
-        body = cylinder(d=inner_dia, h=VWHEEL_SPEC.width, center=True, fn=48) | cone | cone.mirror([0, 0, 1])
-        bore = cylinder(d=VWHEEL_SPEC.bore, h=VWHEEL_SPEC.width + 2, center=True, fn=24)
+        cone = cylinder(d1=VWHEEL_SPEC.outer_dia, d2=inner_dia, h=VWHEEL_SPEC.width / 2 - 0.5)
+        body = cylinder(d=inner_dia, h=VWHEEL_SPEC.width, center=True) | cone | cone.mirror([0, 0, 1])
+        bore = cylinder(d=VWHEEL_SPEC.bore, h=VWHEEL_SPEC.width + 2, center=True)
         return (body - bore).rotate([90, 0, 0]).color("#202020")
 
     def standard_handles(self) -> dict[str, HandleSet]:
@@ -224,11 +223,11 @@ class EccentricSpacer(Hardware):
     def build(self) -> Solid:
         spec = ECCENTRIC_SPEC
         body = (
-            cylinder(d=spec.boss_dia, h=spec.boss_length, fn=32).translate([0, 0, -spec.boss_length])
+            cylinder(d=spec.boss_dia, h=spec.boss_length).translate([0, 0, -spec.boss_length])
             | cylinder(d=spec.hex_across_corners, h=spec.length, fn=6)
-            | cylinder(d=spec.boss_dia, h=spec.stack, fn=32)
+            | cylinder(d=spec.boss_dia, h=spec.stack)
         )
-        bore = cylinder(d=spec.bore, h=20, fn=20).translate([spec.offset, 0, -5]).rotate([0, 0, self.rot])
+        bore = cylinder(d=spec.bore, h=20).translate([spec.offset, 0, -5]).rotate([0, 0, self.rot])
         return (body - bore).rotate([-90, 0, 0]).color("Gold")
 
     def standard_handles(self) -> dict[str, HandleSet]:

@@ -5,14 +5,13 @@ build-backend = "uv_build"
 [project]
 name = "__PACKAGE__"
 version = "0.1.0"
-description = "Parametric CAD (PythonSCAD) built on cadder"
+description = "Parametric CAD built on cadder"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     # cadder with the design diff, the FEM checks (gmsh, VTK, the CalculiX installer) and cadder
     # studio; add `photo` to measure parts from photos
     "cadder[diff,fem,studio]",
-    "pythonscad>=1.1",
 ]
 
 [dependency-groups]
@@ -39,16 +38,19 @@ target-version = "py314"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "N", "UP", "B", "SIM", "RUF"]
+select = ["E", "W", "F", "I", "N", "UP", "B", "SIM", "RUF", "TID"]
 ignore = ["RUF001", "RUF002", "RUF003"]  # ×, –, → in docstrings and comments
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"build123d".msg = "import geometry from cadder.cad, not from a geometry library"
 
 [tool.ruff.lint.isort]
 known-first-party = ["__PACKAGE__"]
-known-third-party = ["cadder", "pythonscad"]
+known-third-party = ["cadder"]
 
 [tool.mypy]
 python_version = "3.14"
-mypy_path = ["src"]  # pythonscad's types come with cadder (its pythonscad-stubs package)
+mypy_path = ["src"]
 packages = ["__PACKAGE__"]
 strict = true
 

@@ -5,9 +5,9 @@ import io
 
 import pytest
 from demo.project import PROJECT
-from pythonscad import cube
 
-from cadder.bom import COLUMNS, BomError, bom, bom_csv
+from cadder.bom import COLUMNS, BomError, _lines, bom, bom_csv
+from cadder.cad import cube
 from cadder.hardware import B608, Gt2Belt, HexNut, Nema17, ServoFt90m, SocketHeadScrew, TNut, VSlot, Washer
 from cadder.naming import BomInfo, ascii_name, check_ipn, humanize, join, num, num_up, slug
 from cadder.part import Part, PartKind, PurchasedPart
@@ -96,8 +96,6 @@ def test_the_csv_has_the_columns_a_vendor_import_wants():
 
 
 def test_one_ipn_for_two_different_parts_is_an_error():
-    from cadder.bom import _lines
-
     clash = [
         (PurchasedPart(name="a", description="one", builder=lambda: cube(1), bom=BomInfo(ipn="VEND-A")), 1),
         (PurchasedPart(name="b", description="two", builder=lambda: cube(1), bom=BomInfo(ipn="VEND-A")), 1),

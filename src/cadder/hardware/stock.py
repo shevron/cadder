@@ -20,8 +20,7 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from pythonscad import circle, linear_extrude, square
-
+from cadder.cad import circle, linear_extrude, square
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import Hardware
@@ -29,10 +28,7 @@ from cadder.naming import ascii_name, num_up, slug
 from cadder.part import CutPiece, PartKind
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
-
-#: Facets of round tube.
-ROUND_FN = 48
+    from cadder.cad import Solid
 
 
 def rect_tube_section(width: float, height: float, wall: float) -> Solid:
@@ -42,7 +38,7 @@ def rect_tube_section(width: float, height: float, wall: float) -> Solid:
 
 def round_tube_section(outer_dia: float, wall: float) -> Solid:
     """A round tube's section, centered."""
-    return circle(d=outer_dia, fn=ROUND_FN) - circle(d=outer_dia - 2 * wall, fn=ROUND_FN)
+    return circle(d=outer_dia) - circle(d=outer_dia - 2 * wall)
 
 
 def angle_section(leg_x: float, leg_y: float, thickness: float) -> Solid:

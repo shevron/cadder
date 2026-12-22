@@ -5,9 +5,9 @@ template, and the block glued on the plate checked as one (a bonded check)."""
 from collections.abc import Iterator
 from functools import cache
 
-from pythonscad import cube
-
 from cadder.assembly import Assembly, AssemblyBuilder, Bond, BondedCheck, Member
+from cadder.cad import cube
+from cadder.cutplan import BarLength, BarSpec, SheetSize, SheetSpec
 from cadder.drilling import DrilledBoard, Hole
 from cadder.freecad import Body, Component, FreeCadAssembly, Joint
 from cadder.handles import Handle, face_handle, handle
@@ -156,6 +156,10 @@ PROJECT = Project(
     bonded_checks=_bonded_checks,
     freecad_assemblies=lambda: {SLIDE.name: SLIDE},
     drilled_boards=lambda: {"plate": PLATE_HOLES},
+    stock=lambda: {
+        "Sheet 2 mm (steel)": SheetSpec((SheetSize(2000, 1000, price=80),), kerf_mm=2),
+        "Square tube 20×20×2": BarSpec((BarLength(3000, price=12), BarLength(6000, price=20))),
+    },
     design_checks=_checks,
     report=lambda: "block: 20 × 10 × 10",
     notes={"fem": "docs/fem.md"},

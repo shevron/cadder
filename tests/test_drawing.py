@@ -2,6 +2,7 @@
 
 import itertools
 import re
+from xml.etree import ElementTree
 
 import pytest
 
@@ -22,6 +23,15 @@ def test_label_is_centered_text() -> None:
     drawing = SvgDrawing(10, 10)
     drawing.rect(0, 0, 10, 10, "", label="box")
     assert 'text-anchor="middle"' in drawing.elements[1] and ">box</text>" in drawing.elements[1]
+
+
+def test_text_is_escaped_so_that_the_svg_stays_valid_xml() -> None:
+    drawing = SvgDrawing(50, 50)
+    drawing.text(1, 1, "Nut & bolt <M5>")
+    drawing.rect(0, 0, 10, 10, "", label="A&B")
+    root = ElementTree.fromstring(drawing.to_svg())
+    texts = [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]
+    assert texts == ["Nut & bolt <M5>", "A&B"]
 
 
 def test_dashed_stroke_and_scale_bar() -> None:

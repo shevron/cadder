@@ -8,23 +8,30 @@ onto themselves are tried (mirror images are different shapes). A component with
 ``placement`` (one derived from an assembly model) needs no search: the components with the
 same ``shape`` share its mesh in the part's own frame, and its entry has the ``placement``.
 
-The manifest (``version`` 2)::
+By default the shapes are exact: one BREP file per shared shape in ``brep/`` (in the shape's own
+frame) and every component's entry has the ``placement`` that takes it to its place (a congruent
+component's included: the found rotation about the centers, as a placement). With ``brep=False``
+they are STL meshes in ``stl/``, as described above.
+
+The manifest (``version`` 3)::
 
     {"version", "name", "label", "description", "output": "<out>/<name>.FCStd",
-     "components": [{"name", "label", "body", "color", "transparency", "stl",
+     "components": [{"name", "label", "body", "color", "transparency", "brep" | "stl",
                      "center", "rotation" | "placement"}],
      "bodies": [{"name", "root", "grounded"}],
      "joints": [{"kind", "a", "b", "origin", "direction", "label", "limits"}],
      "metadata": {...}}
 
-``placement``: 12 numbers, the rows of the 3×4 rotation and translation that put the mesh (in
+``placement``: 12 numbers, the rows of the 3×4 rotation and translation that put the shape (in
 its own frame) in the assembly; otherwise ``rotation`` (9 integers) about ``center`` puts the
 mesh (centered on its bounding box) in place.
 """
 
 import itertools
 import json
+import os
 import re
+import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
@@ -32,11 +39,15 @@ from functools import reduce
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
+from cadder.cad import Solid, export
 from cadder.freecad.model import Component, FreeCadAssembly
+from cadder.tools import find_tool
 
 Rotation = tuple[tuple[int, ...], ...]
 
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 3
 
 
 def _rotations() -> list[Rotation]:
@@ -132,15 +143,23 @@ def shared_name(first: Component, size: int) -> str:
     return re.sub(r"(_[LR])?(_(top|bottom))?(_?\d+)?$", "", first.name)
 
 
-def export_assembly(assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str], None] = print) -> Path:
-    """Write the assembly's STLs and manifest into ``out_dir/<name>/``; returns the manifest."""
-    from pythonscad import export
+def _united(solid: Solid | Sequence[Solid]) -> Solid:
+    """A component's solid: a list of them (the screws of one joint) is united."""
+    return reduce(lambda a, b: a | b, solid) if isinstance(solid, Sequence) else solid
 
+
+def export_assembly(
+    assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str], None] = print, brep: bool = True
+) -> Path:
+    """Write the assembly's shapes and manifest into ``out_dir/<name>/``; returns the manifest.
+
+    The shapes are BREP files (exact solids; a :class:`~cadder.cad.BooleanError` if OpenCASCADE
+    cannot build one), or STL meshes with ``brep=False``."""
     components, bodies, joints = assembly.resolve()
     folder = out_dir / assembly.name
-    stl_dir = folder / "stl"
-    stl_dir.mkdir(parents=True, exist_ok=True)
-    for old in stl_dir.glob("*.stl"):
+    shape_dir = folder / ("brep" if brep else "stl")
+    shape_dir.mkdir(parents=True, exist_ok=True)
+    for old in [*(folder / "stl").glob("*.stl"), *(folder / "brep").glob("*.brep")]:
         old.unlink()
     by_name = {c.name: c for c in components}
     entries: dict[str, dict[str, Any]] = {
@@ -154,29 +173,35 @@ def export_assembly(assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str
         for c in components
     }
     placed = [c for c in components if c.placement is not None]
-    _export_placed(placed, entries, stl_dir, log)
+    _export_placed(placed, entries, shape_dir, log, brep)
     with tempfile.TemporaryDirectory() as tmp:
-        shapes = {}
+        shapes = {}  # of the components to be compared: their meshes
         for c in components:
             if c.placement is not None:
                 continue
-            solid = c.solid
-            if isinstance(solid, Sequence):
-                solid = reduce(lambda a, b: a | b, solid)
             path = Path(tmp) / f"{c.name}.stl"
-            export(solid, str(path))
+            export(_united(c.solid), str(path))
             shapes[c.name] = _Shape.read(path)
         for members in _congruent_groups(shapes):
             master = members[0][0]
             stl_name = shared_name(by_name[master], len(members))
-            text = (Path(tmp) / f"{master}.stl").read_text()
-            (stl_dir / f"{stl_name}.stl").write_text(text)
+            if brep:
+                export(_united(by_name[master].solid), str(shape_dir / f"{stl_name}.brep"))
+            else:
+                text = (Path(tmp) / f"{master}.stl").read_text()
+                (shape_dir / f"{stl_name}.stl").write_text(text)
             for name, rotation in members:
+                if brep:  # the master's own frame to this one: about the centers, as a placement
+                    turn = np.asarray(rotation, dtype=float)
+                    move = np.asarray(shapes[name].center) - turn @ np.asarray(shapes[master].center)
+                    entries[name]["brep"] = stl_name
+                    entries[name]["placement"] = [float(v) for row in np.column_stack([turn, move]) for v in row]
+                    continue
                 entries[name]["stl"] = stl_name
                 entries[name]["center"] = list(shapes[name].center)
                 entries[name]["rotation"] = [v for row in rotation for v in row]
             shared = f" (x{len(members)}: {', '.join(n for n, _ in members)})"
-            log(f"wrote {stl_name}.stl" + (shared if len(members) > 1 else ""))
+            log(f"wrote {stl_name}.{'brep' if brep else 'stl'}" + (shared if len(members) > 1 else ""))
     manifest = {
         "version": MANIFEST_VERSION,
         "name": assembly.name,
@@ -195,24 +220,23 @@ def export_assembly(assembly: FreeCadAssembly, out_dir: Path, log: Callable[[str
 
 
 def _export_placed(
-    components: Sequence[Component], entries: dict[str, dict[str, Any]], stl_dir: Path, log: Callable[[str], None]
+    components: Sequence[Component],
+    entries: dict[str, dict[str, Any]],
+    shape_dir: Path,
+    log: Callable[[str], None],
+    brep: bool,
 ) -> None:
-    """One STL per ``shape`` of the components with a placement, in the shape's own frame."""
-    from pythonscad import export
-
+    """One file (BREP or STL) per ``shape`` of the components with a placement, in the shape's own frame."""
     by_shape: dict[str, list[Component]] = {}
     for c in components:
         by_shape.setdefault(c.shape or c.name, []).append(c)
     for shape, members in by_shape.items():
-        solid = members[0].solid
-        if isinstance(solid, Sequence):
-            solid = reduce(lambda a, b: a | b, solid)
-        export(solid, str(stl_dir / f"{shape}.stl"))
+        export(_united(members[0].solid), str(shape_dir / f"{shape}.{'brep' if brep else 'stl'}"))
         for c in members:
             assert c.placement is not None
-            entries[c.name]["stl"] = shape
+            entries[c.name]["brep" if brep else "stl"] = shape
             entries[c.name]["placement"] = [float(v) for row in c.placement[:3] for v in row]
-        log(f"wrote {shape}.stl" + (f" (x{len(members)})" if len(members) > 1 else ""))
+        log(f"wrote {shape}.{'brep' if brep else 'stl'}" + (f" (x{len(members)})" if len(members) > 1 else ""))
 
 
 #: The script ``freecadcmd`` runs to build the ``.FCStd``. ``freecadcmd`` runs a script by importing
@@ -223,11 +247,6 @@ BUILD_SCRIPT = "cadder_fcstd_build.py"
 
 def build_assembly(manifest: Path, log: Callable[[str], None] = print) -> Path:
     """Build the ``.FCStd`` from a manifest with FreeCAD's command-line binary; returns it."""
-    import os
-    import subprocess
-
-    from cadder.tools import find_tool
-
     freecadcmd = find_tool("freecadcmd")
     builder = Path(__file__).with_name(BUILD_SCRIPT)
     env = {**os.environ, "CADDER_FREECAD_MANIFEST": str(manifest.resolve())}

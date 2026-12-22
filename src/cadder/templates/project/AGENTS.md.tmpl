@@ -1,0 +1,29 @@
+# Instructions for AI agents working on __PACKAGE__
+
+This is a CAD project built on cadder. **cadder owns the generic rules**: read its
+`CODING_STANDARDS.md` and `docs/guide/working-process.md` (__CADDER_DOCS__) before changing anything. This
+repository adds only what is its own, and wins only on its own topics:
+
+- [`README.md`](README.md): goals, layout, setup and commands.
+- [`CODING_STANDARDS.md`](CODING_STANDARDS.md): this project's additions to cadder's standards.
+
+The `cadder-project` skill and the `cadder:fem-analyst` and `cadder:design-reviewer` sub-agents come
+from cadder's Claude Code plugin (enabled in `.claude/settings.json`). Generic code goes to cadder, never the reverse.
+
+Before handing over a CAD change, follow cadder's working process, including the FEM check
+by `cadder:fem-analyst` for structural parts. Never change loads, limits or safety factors to
+make a part pass without the user's agreement.
+
+Keep the design simple to make (cadder's working process, "Design for making") for the means in
+[`docs/design-brief.md`](docs/design-brief.md). Ask `cadder:design-reviewer` about a proposed design
+before modeling it, and about the whole assembly before parts are made. Its suggestions are the
+user's to accept.
+
+Keep sessions cheap (the `cadder-project` skill has the detail):
+
+- Design for the FEM check: hand-check the load path, compare variants of a dimension in one
+  sweep, make one official check; after two rounds with the same governing criterion and no
+  improvement, report the options to the user. One part per session.
+- If cadder's model is too crude for a part, don't build the fix here: write the problem down and
+  fix it in a separate session in the cadder repository.
+- Run long jobs in the background and wait for the notification; never poll or loop with `sleep`.

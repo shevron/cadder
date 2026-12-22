@@ -5,7 +5,7 @@
 | **Status** | Draft |
 | **Version** | 0.1 |
 | **Date** | 2026-11-23 |
-| **Based on** | [RFC: CPSK](../rfc/parametric-sketch-format.md) |
+| **Based on** | [RFC: CPSK](../rfc/archive/parametric-sketch-format.md) |
 | **Schema** | [`cpsk-0.1.xsd`](cpsk-0.1.xsd) |
 | **Example** | [`examples/plate-with-hole.cpsk`](examples/plate-with-hole.cpsk) |
 | **Implementations** | `cadder.cpsk` (reader, solver, SVG); [FreeCAD addon](../../freecad-addon/CPSK/README.md) (import, export) |

@@ -1,0 +1,115 @@
+# FEM checks
+
+`cadder fem` decides whether a part withstands its loads. This is how it does so; the guide is
+[`docs/guide/fem.md`](../guide/fem.md). Code: `cadder.fem`; the specification is `cadder.part.FemSpec`, with regions
+from `cadder.regions`.
+
+## Principles
+
+- **Expose weak modeling; don't work around it.** When a mesh doesn't converge or a sanity check fails,
+  the verdict is INCONCLUSIVE and the report says why. Then the model or the mesher is improved. No
+  mechanism may hide it.
+- **The author doesn't judge the design** (C6). Results are read by an independent analyst, and loads,
+  limits and safety factors are never changed to make a part pass.
+- **The specification is data on the part:** load cases, supports, limits and rigid bodies, given as
+  regions in space and not as mesh faces. It survives a change of geometry and is part of what a
+  verdict is recorded for.
+
+## From part to verdict
+
+```
+B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → CalculiX per load case
+      → failure index and displacements → second mesh if near a limit → verdict, report, pictures
+```
+
+| Step | Module | Notes |
+|---|---|---|
+| Export | `export`, `cadder.report` | The exact solid, tessellated coarsely in a subprocess. Not the mesh boolean: its needles moved results |
+| Clean | `stl` | Welds vertices and removes slivers |
+| Mobility | `mobility` | Finds a part that can still move before meshing, and says how. CalculiX need not notice a singular system |
+| Mesh | `mesh`, `tetwild` | gmsh with several settings, then with needles collapsed, then fTetWild |
+| Loads and supports | `applied` | Regions become nodal forces and held nodes, by the area they cover |
+| Solve | `solve`, `ccx` | Proportional load cases are scaled, not solved again. Push-only supports are found by repeated solves |
+| Judge | `evaluate` | Transversely isotropic materials (C10): transverse and axial modes, or von Mises |
+| Record | `report`, `summary`, `verdicts` | |
+
+### Meshing
+
+gmsh is preferred because it gives the same mesh each time. fTetWild meshes anything closed, but
+differently on each run, so results near a limit may vary; the report says when it was used.
+
+### Two meshes
+
+A load case with a criterion between 0.6 and 1.6 of its limit is solved again on a mesh 1.6 times
+finer, and the two are compared. Cases further from their limits can't change the verdict and are
+judged on the first mesh. If the two disagree by more than 5 % in compliance the check is
+INCONCLUSIVE.
+
+### Contact
+
+A support may only push (a part resting on a base), have play, be elastic, or be a screw's preload.
+Push-only supports make the problem nonlinear, and cadder solves it itself: faces that would pull are
+released, faces that press are added, and it repeats until nothing changes. A state that leaves the
+part free to move is never solved. The contact found on a coarse mesh starts the search on the finer
+one.
+
+## Verdicts
+
+PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails
+(balance of forces, agreement of the meshes, volume).
+
+`fem/verdicts.toml` is committed. Each entry has the verdict and two hashes: the cleaned STL, and
+everything else the check depends on. If either differs from the part as it is now, the verdict is
+**stale**. Results themselves (`fem/results/`) are git-ignored.
+
+| Run | Result goes to | Records a verdict |
+|---|---|---|
+| `cadder fem NAME` | `fem/results/NAME/` | Yes |
+| `--quick`: one coarse mesh | `fem/results/_quick/NAME/` | No |
+| `--no-record --out DIR`: a diagnosis | `DIR/NAME/` | No |
+
+An official run is refused while the quick run of the same spec and geometry failed a sanity check or
+the solver (`quick`): it would fail the same way, at a higher price.
+
+**Known gap:** the hashes don't include the solver's own version. A change to cadder's FEM model
+doesn't mark verdicts stale, and a change to what is hashed marks them all stale without saying why.
+
+## Several checks at once
+
+CalculiX's direct solver needs memory that grows faster than the mesh, and a run that doesn't fit swaps
+for hours. So memory is **one pool for the whole machine** (C14, `pool`): a check leases what its solves
+are estimated to need, waits its turn, and returns it after each mesh. There is no daemon, only lease
+files under a lock; the lease of a dead process is reclaimed. The pool trusts the estimate and doesn't
+watch the machine's free memory.
+
+With the pool, scheduling is simple: `--stale` and `--changed-since` (`batch`) start every check at once
+as an ordinary `cadder fem NAME`, and the pool holds back what doesn't fit. One failure doesn't stop the
+others.
+
+Each solver run has a limit in **CPU seconds**, so a busy machine doesn't end it early, and a run that
+uses no CPU for ten minutes is stopped as hung.
+
+## Summaries
+
+The solver's log goes to a file. What is printed is a short summary, which is also in `result.json` and
+heads the report. `cadder fem-summary` prints one line per check without running anything. Most readers
+are agents, for whom each line read is a cost; they open the full report only for what the summary
+names.
+
+## Beyond one part
+
+- **`AssemblyCheck`** adds the recorded displacements of several parts and the play between them. It
+  solves nothing.
+- **`BondedCheck`** (C12) solves glued parts in one model. Each member has its own mesh and material,
+  tied on the glued faces with CalculiX's `*TIE`, because an STL doesn't tell which faces two parts
+  share.
+
+## Tools
+
+gmsh, VTK and fTetWild are Python packages (the `fem` extra). `cadder fem-setup` installs CalculiX from
+conda-forge, without conda (C5). FreeCAD's copies are the last resort.
+
+## Open proposals
+
+[Meshing the exact geometry](../rfc/fem-from-brep.md) would remove the STL steps and `*TIE`;
+[a third mesh](../rfc/fem-third-mesh.md) is deferred.

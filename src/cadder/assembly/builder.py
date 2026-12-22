@@ -1,4 +1,4 @@
-"""Defining an assembly (:class:`AssemblyBuilder`) and solving its placements.
+"""Defining an assembly (:class:`Assembly`, :class:`AssemblyBuilder`) and solving its placements.
 
 Solving follows a tree of joints (no constraint solver): grounded instances are placed where
 the definition says; every other instance has one placing connection, and its placement is
@@ -9,19 +9,22 @@ don't line up (a hole pattern that doesn't match).
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from cadder.assembly.model import (
     IDENTITY,
-    Assembly,
     AssemblyModel,
+    AssemblyNode,
     Connection,
     Fixed,
     HandleRef,
     Instance,
     Joint,
+    Parameter,
 )
 from cadder.component import Component
 from cadder.handles import FLIP, Handle, compose, handle, invert, mate_placement, mirror_matrix, right_handed
@@ -29,12 +32,51 @@ from cadder.hardware import HexNut
 from cadder.part import Part
 from cadder.types import Matrix
 
+if TYPE_CHECKING:
+    from cadder.cad import Solid
+
 #: The reflection a mirror-image model is mated through (any one gives the same placement).
 MIRROR: Matrix = mirror_matrix((1, 0, 0))
 #: Redundant connections line up when their origins are this close (mm)...
 POSITION_TOL = 0.02
 #: ...and their axes this close (degrees).
 ANGLE_TOL = 0.1
+
+
+@dataclass(frozen=True, kw_only=True)
+class Assembly(Component):
+    """Parts and sub-assemblies placed together; the name is the registry key and render name.
+
+    ``define(asm, **parameters)`` adds the instances and connects their handles
+    (:class:`AssemblyBuilder`); its exposed handles are the assembly's own, where a parent
+    connects it.
+    """
+
+    define: Callable[..., None]
+    parameters: tuple[Parameter, ...] = ()
+
+    def __post_init__(self) -> None:
+        names = [p.name for p in self.parameters]
+        if len(set(names)) != len(names):
+            raise ValueError(f"assembly {self.name}: parameter names must be unique")
+
+    def model(self, **values: float) -> AssemblyModel:
+        """The assembly built with ``values`` for its parameters (defaults for the others)."""
+        unknown = set(values) - {p.name for p in self.parameters}
+        if unknown:
+            raise TypeError(f"assembly {self.name} has no parameter {', '.join(sorted(unknown))}")
+        settings = {p.name: p.default for p in self.parameters} | values
+        builder = AssemblyBuilder(self)
+        self.define(builder, **settings)
+        return builder.solve(settings)
+
+    def tree(self, **values: float) -> AssemblyNode:
+        """This assembly and its sub-assemblies, and theirs, as a tree (built with ``values``)."""
+        return self.model(**values).assembly_tree()
+
+    def solids(self, **values: float) -> list[Solid]:
+        """The placed, colored solids (a render, a fit check, the design diff)."""
+        return self.model(**values).solids()
 
 
 class InstanceRef:
@@ -196,7 +238,7 @@ class AssemblyBuilder:
         return added
 
     def press_nuts(self, traps: Sequence[HandleRef], name: str, size: float = 3) -> list[HandleRef]:
-        """Hex nuts M``size`` pressed into ``traps`` (``nut_trap`` handles: on the wall each nut
+        """Metric hex nuts of ``size`` mm (5: M5) pressed into ``traps`` (``nut_trap`` handles: on the wall each nut
         bears on, the one toward the screw's head), named ``name`` (``name_0``, ``name_1``... for
         several). Returns the nuts' faces toward the heads: the ``thread`` to :meth:`fasten` into."""
         faces = []
@@ -396,13 +438,6 @@ def _angle(a: np.ndarray, b: np.ndarray) -> float:
 def _slug(name: str) -> str:
     """An instance name from a component's name: ``SHCS M5×42 (ISO 4762)`` → ``shcs_m5_42_iso_4762``."""
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "instance"
-
-
-def build_model(assembly: Assembly, values: Mapping[str, float]) -> AssemblyModel:
-    """Run the assembly's definition with ``values`` and solve it."""
-    builder = AssemblyBuilder(assembly)
-    assembly.define(builder, **values)
-    return builder.solve(values)
 
 
 def handedness_problems(model: AssemblyModel) -> list[str]:

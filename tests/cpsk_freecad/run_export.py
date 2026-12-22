@@ -116,7 +116,7 @@ for case in C + X:
             result["warnings"] = [[d.code, d.message] for d in warnings]
         except CpskExportError as e:
             result["errors"] = [[list(d.ids), d.message] for d in e.diagnostics]
-    except Exception:  # noqa: BLE001: report it to the test
+    except Exception:  # report it to the test
         result["crash"] = traceback.format_exc()
     App.closeDocument(doc.Name)
 

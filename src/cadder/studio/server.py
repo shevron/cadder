@@ -3,16 +3,16 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 
 | Endpoint | Returns |
 |---|---|
-| ``GET /api/project`` | name, parts, assemblies (with parameters) and their trees, settings defaults |
+| ``GET /api/project`` | name, parts, assemblies (with parameters), their trees, settings defaults, download formats |
 | ``GET /api/assembly/{name}?values={json}`` | the tree, placements, connections, BOM, problems |
 | ``GET /api/part/{id}`` | the part's information (handles, size, mass, source) |
 | ``GET /api/part/{id}/fem?geometry=false`` | its FEM state (:func:`cadder.fem.report.fem_state`) |
 | ``GET /api/part/{id}/fem?geometry=true`` | the same with its current geometry compared (an export: seconds; cached) |
 | ``GET /api/part/{id}/mesh`` | its mesh in its model frame (binary, :func:`scene.mesh_bytes`) |
-| ``GET /api/part/{id}/stl`` | its STL as printed (a download) |
+| ``GET /api/part/{id}/download/{format}`` | its file as ``stl`` or ``step`` (:mod:`cadder.studio.downloads`) |
 | ``GET /api/assembly/{name}/plates?values=&bed=220x220&height=200&gap=5`` | its printed parts laid out on beds |
 | ``GET /api/assembly/{name}/plates.zip?...`` | those plates' STLs and ``parts.txt`` (a download) |
-| ``GET /api/assembly/{name}/bom.csv?values=&path=`` | its BOM, or a sub-assembly's at ``path`` (a download) |
+| ``GET /api/assembly/{name}/download/{format}?values=&path=`` | its ``step`` or ``bom`` (or that of a sub-assembly) |
 | ``GET /api/status`` | the worker's generation and whether the sources changed since it started |
 | ``POST /api/reload`` | starts a new worker with the current sources |
 | ``GET /api/revisions`` | what the Changes tab can compare: the working tree, HEAD, branches, commits |
@@ -29,13 +29,18 @@ import contextlib
 import importlib.util
 import json
 import threading
+import webbrowser
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
+import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from watchfiles import awatch
 
 from cadder.diff import source
 from cadder.diff.snapshot import WORKTREE
@@ -43,7 +48,8 @@ from cadder.fem.report import current_geometry_hash, mark_geometry
 from cadder.layout import parse_bed
 from cadder.studio.diffjob import DiffJob
 from cadder.studio.femjob import FemJob
-from cadder.studio.worker import NotFoundError, Worker, WorkerError, source_folders, sources_hash
+from cadder.studio.sources import SOURCE_SUFFIXES, NotFoundError, source_folders, sources_hash
+from cadder.studio.worker import Worker, WorkerError
 
 #: The built front end (``make studio``; not committed)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -51,19 +57,20 @@ STATIC_DIR = Path(__file__).parent / "static"
 FEM_FILES = {".png": "image/png", ".md": "text/plain; charset=utf-8", ".json": "application/json"}
 
 
+@dataclass(eq=False)
 class _State:
-    """What the app keeps between requests."""
+    """What the app keeps between requests. Mutable, since the requests update it; one per app,
+    so it compares by identity."""
 
-    def __init__(self, worker: Worker, folders: list[Path]) -> None:
-        self.worker = worker
-        self.folders = folders
-        self.diff: DiffJob | None = None  #: the Changes tab's latest diff
-        self.fem: FemJob | None = None  #: the latest FEM check started from the page
-        self.fem_folder: Path | None = None  #: where the official FEM results are (asked once)
-        #: current geometry hashes of parts, by part name and sources hash
-        self.geometry: dict[tuple[str, str], str] = {}
-        self.loaded = sources_hash(folders)  #: the sources the worker loads
-        self.changed = False  #: the sources changed since the worker started
+    worker: Worker
+    folders: list[Path]
+    loaded: str  #: hash of the sources the worker loads
+    diff: DiffJob | None = None  #: the Changes tab's latest diff
+    fem: FemJob | None = None  #: the latest FEM check started from the page
+    fem_folder: Path | None = None  #: where the official FEM results are (asked once)
+    #: current geometry hashes of parts, by part name and sources hash
+    geometry: dict[tuple[str, str], str] = field(default_factory=dict)
+    changed: bool = False  #: the sources changed since the worker started
 
 
 def create_app(
@@ -76,7 +83,8 @@ def create_app(
 ) -> FastAPI:
     """The studio app for the project ``spec`` (at ``root``). ``watch``: notice source changes
     (the page then offers a reload)."""
-    state = _State(Worker(spec, root / "build" / "studio" / "meshes"), source_folders(root, source_dirs))
+    folders = source_folders(root, source_dirs)
+    state = _State(Worker(spec, root / "build" / "studio" / "meshes"), folders, sources_hash(folders))
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -124,10 +132,10 @@ def create_app(
         data = ask("plates_zip", name, _values(values), _printer(bed, height, gap))
         return _download(data, f"{name}-plates.zip", "application/zip")
 
-    @app.get("/api/assembly/{name}/bom.csv")
-    def bom_csv(name: str, values: str = "{}", path: str = "") -> Response:
-        data = ask("bom_csv", name, _values(values), path).encode()
-        return _download(data, f"{path.rpartition('/')[2] or name}-bom.csv", "text/csv; charset=utf-8")
+    @app.get("/api/assembly/{name}/download/{key}")
+    def assembly_download(name: str, key: str, values: str = "{}", path: str = "") -> Response:
+        found = ask("assembly_download", name, key, _values(values), path)
+        return _download(found.data, found.filename, found.media_type)
 
     @app.get("/api/part/{part_id}")
     def part(part_id: str) -> Any:
@@ -137,10 +145,10 @@ def create_app(
     def mesh(part_id: str) -> Response:
         return Response(ask("mesh", part_id), media_type="application/octet-stream")
 
-    @app.get("/api/part/{part_id}/stl")
-    def stl(part_id: str) -> Response:
-        filename, data = ask("stl", part_id)
-        return _download(data, filename, "model/stl")
+    @app.get("/api/part/{part_id}/download/{key}")
+    def part_download(part_id: str, key: str) -> Response:
+        found = ask("part_download", part_id, key)
+        return _download(found.data, found.filename, found.media_type)
 
     @app.get("/api/part/{part_id}/fem")
     def fem(part_id: str, geometry: bool = False) -> Any:
@@ -249,15 +257,14 @@ def _printer(bed: str, height: float | None, gap: float) -> tuple[tuple[float, f
 
 def _download(data: bytes, filename: str, media_type: str) -> Response:
     """A file the browser saves as ``filename``."""
-    return Response(data, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+    quoted = quote(filename, safe=" ")
+    plain = quoted == filename  # a header is Latin-1, and a quote would end the name: others are encoded
+    name = f'filename="{filename}"' if plain else f"filename*=UTF-8''{quote(filename, safe='')}"
+    return Response(data, media_type=media_type, headers={"Content-Disposition": f"attachment; {name}"})
 
 
 async def _watch(state: _State) -> None:
     """Flag a source change (the page polls ``/api/status``)."""
-    from watchfiles import awatch
-
-    from cadder.studio.worker import SOURCE_SUFFIXES
-
     folders = [str(folder) for folder in state.folders if folder.is_dir()]
 
     def relevant(_: object, path: str) -> bool:
@@ -271,10 +278,6 @@ async def _watch(state: _State) -> None:
 
 def run(spec: str, root: Path, source_dirs: tuple[str, ...], port: int, open_browser: bool) -> None:
     """Serve the studio on 127.0.0.1:``port`` until interrupted."""
-    import webbrowser
-
-    import uvicorn
-
     if not (STATIC_DIR / "index.html").is_file():
         raise SystemExit(
             "cadder studio's front end isn't built: run `make studio` in the cadder checkout (needs Node.js)"

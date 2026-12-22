@@ -1,6 +1,6 @@
 # FreeCAD conventions for CPSK (phase 0 results)
 
-Phase 0 of the [FreeCAD plugin plan](freecad-plugin-plan.md): FreeCAD's Sketcher conventions,
+Phase 0 of the [FreeCAD plugin plan](../rfc/archive/freecad-plugin-plan.md): FreeCAD's Sketcher conventions,
 checked against the [spec](spec-0.1.md) before writing the plugin. Run on 2026-11-23 with
 FreeCAD 1.1.3 (Python 3.11.14) headless (`freecadcmd`) and `cadder.cpsk` 0.1 (PlaneGCS through
 `planegcs` 0.9.6).
@@ -69,7 +69,7 @@ Arc angles: FreeCAD reports `FirstParameter` in [0, 2π) (e.g. 270° to 360°), 
   length × length value for a length constraint.
 
 Later phases found more FreeCAD behaviour (details in the
-[plan](freecad-plugin-plan.md)'s "as built" notes):
+[plan](../rfc/archive/freecad-plugin-plan.md)'s "as built" notes):
 
 - FreeCAD reads many short names as units or constants in expressions (`t`, `h`, `s`, `g`, `l`,
   `e`, `m`, `min`, `in`, capitals such as `N`): a constraint or variable with such a name cannot

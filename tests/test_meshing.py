@@ -5,13 +5,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
-from pythonscad import cube, cylinder, export
 
 import cadder.fem.mesh
+from cadder.cad import cube, cylinder, export
 from cadder.fem.mesh import (
     ATTEMPTS,
     GMSH,
-    GMSH_COLLAPSED,
     TETWILD,
     Mesh,
     SizeField,
@@ -25,7 +24,7 @@ from cadder.testing.plugin import needs_solvers
 from test_fem import H, L, W, beam_part, expected_tip
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 WIDTH, WALL_Y, PLATE = 20.0, 12.0, 4.0
 #: The radius and facet count of a tangent cove that gmsh fails on (one of each three it is
@@ -67,14 +66,6 @@ def test_collapsing_needles_keeps_the_shape(cove_stl, tmp_path):
 
 
 @needs_solvers
-def test_a_tangent_cove_gmsh_fails_on_is_meshed_after_collapsing_its_needles(cove_stl, tmp_path):
-    mesh = mesh_stl(cove_stl.path, SizeField(2.0, 2.0), tmp_path, "coarse")
-    assert mesh.mesher == GMSH_COLLAPSED  # plain gmsh fails on this STL with every setting
-    assert mesh.min_tet_volume() > 0
-    assert mesh.volume() == pytest.approx(cove_stl.volume_mm3, rel=2e-3)
-
-
-@needs_solvers
 def test_ftetwild_meshes_to_the_size_field_with_outward_faces(cove_stl, tmp_path):
     near, far = 1.0, 2.5
     fine_box = ((-1.0, -1.0, -1.0), (WIDTH + 1, 8.0, PLATE + 1))
@@ -107,6 +98,15 @@ def test_quadratic_tetrahedra_have_their_mid_edge_nodes_in_calculix_order():
         assert mesh.nodes[mid] == pytest.approx(tuple((corners[i] + corners[j]) / 2))
     assert len(mesh.faces) == 4
     assert boundary_volume(mesh) == pytest.approx(1 / 6)
+
+
+def test_a_mesh_is_equal_only_to_itself_and_says_its_size():
+    points = np.array([(0.0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])
+    one, other = (quadratic_mesh(points, np.array([[0, 1, 2, 3]], dtype=np.int32), 1.0) for _ in range(2))
+
+    assert one.nodes == other.nodes and one != other  # no comparing every node
+    assert len({one, other}) == 2
+    assert repr(one) == "Mesh(10 nodes, 1 tets, 4 faces, size 1)"
 
 
 @needs_solvers

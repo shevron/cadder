@@ -211,6 +211,20 @@ def test_descendants_walk_every_element_in_document_order():
     assert list(root.descendants()) == [extension, child, root.children[1]]
 
 
+def test_document_nodes_compare_by_identity():
+    first, second = document.read(EXAMPLE), document.read(EXAMPLE)
+    assert first.write() == second.write()
+    assert first != second and first == first
+    assert first.root != second.root
+    assert cpsk_core.Comment("x") != cpsk_core.Comment("x")
+    point = cpsk_core.element("point", id="p", x=0, y=0)
+    twin = cpsk_core.element("point", id="p", x=0, y=0)
+    parent = cpsk_core.Element("geometry", children=[twin, point])
+    parent.children.remove(point)  # removes this node, not the first equal-looking one
+    assert parent.children == [twin]
+    assert len({point, twin, first, first}) == 3  # hashable, by identity
+
+
 def test_documents_built_in_code_compile():
     built = cpsk_core.Document.new(unit_length="mm")
     geometry = built.container("geometry", create=True)

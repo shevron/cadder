@@ -1,4 +1,4 @@
-"""FreeCAD sketch → CPSK document (plugin plan §4).
+"""FreeCAD sketch → CPSK document (``docs/cpsk/freecad-mapping.md``).
 
 :func:`to_document` maps a :class:`~cpsk_freecad.sketch_data.SketchData` snapshot, so it runs
 without FreeCAD; :func:`export_sketch` snapshots a live sketch and writes the file.
@@ -10,7 +10,7 @@ without FreeCAD; :func:`export_sketch` snapshots a live sketch and writes the fi
   Constraint and variable names renamed on import get their CPSK ids back (D9); kept metadata,
   variable limits and variable order are written back too.
 - Arc angles are written with the start in [-180°, 180°) and the end at start + sweep.
-- Constraints follow plan §4.2 and are placed canonically (spec §11.4). FreeCAD names become
+- Constraints follow that mapping and are placed canonically (spec §11.4). FreeCAD names become
   constraint ids; names that are not valid CPSK identifiers are refused (D5).
 - Expressions are translated (:mod:`cpsk_freecad.expressions`); variables come from the VarSets
   the expressions reference (D2), with all their properties.
@@ -22,8 +22,6 @@ without FreeCAD; :func:`export_sketch` snapshots a live sketch and writes the fi
 
 The document is written in millimetres and degrees (D8).
 """
-
-from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
@@ -52,7 +50,7 @@ from cpsk_freecad.expressions import Path, UnsupportedExpressionError, translate
 from cpsk_freecad.sketch_data import UNDEFINED, Constraint, SketchData, VarSet, snapshot
 
 FREECAD_NAMESPACE = "https://github.com/shevron/cadder/ns/cpsk-freecad"
-"""Extension namespace for FreeCAD-only state (spec §11.3, plan D6)."""
+"""Extension namespace for FreeCAD-only state (spec §11.3, D6)."""
 FREECAD_PREFIX = "freecad"
 
 _DIMENSIONAL = frozenset({"Distance", "DistanceX", "DistanceY", "Radius", "Diameter", "Angle"})

@@ -6,8 +6,6 @@ Units are FreeCAD's: lengths in mm, constraint angles in radians, arc angles and
 in degrees.
 """
 
-from __future__ import annotations
-
 import json
 import math
 from dataclasses import dataclass, field
@@ -78,6 +76,9 @@ class Kept:
 
     Stored as JSON in the sketch's hidden ``CpskData`` property; geometry is keyed by FreeCAD's
     GeometryId there, which survives deleting and adding geometry.
+
+    A dataclass: a mutable record of plain values whose methods only convert it to and from
+    that JSON, and value equality keeps :class:`SketchData` comparable.
     """
 
     ids: dict[int, str] = field(default_factory=dict)
@@ -115,7 +116,7 @@ class Kept:
         )
 
     @classmethod
-    def from_json(cls, text: str, geometry_ids: list[int]) -> Kept:
+    def from_json(cls, text: str, geometry_ids: list[int]) -> "Kept":
         """Read :meth:`to_json` output; ids of geometry that no longer exists are dropped."""
         data = json.loads(text)
         index = {geometry_id: i for i, geometry_id in enumerate(geometry_ids)}
@@ -194,7 +195,7 @@ def snapshot(sketch: Any) -> SketchData:
     )
 
 
-def _kept(sketch: Any) -> Kept:
+def _kept(sketch: Any) -> "Kept":
     text = getattr(sketch, KEPT_PROPERTY, "")
     if not text:
         return Kept()

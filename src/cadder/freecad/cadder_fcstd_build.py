@@ -7,9 +7,10 @@ GUI or display needed::
 
 (``cadder freecad`` does both steps.) The manifest names the output file.
 
-Every component becomes an ``App::Part`` holding its STL mesh, with the part origin at the
-mesh's bounding-box center (or, for a component with a ``placement``, at the mesh's own
-origin). A shape used several times (wheels, motors, ...) is one hidden
+Every component becomes an ``App::Part`` holding its shape: a B-rep solid (``Part::Feature``,
+read from a BREP file; the manifest entry has ``brep``) or an STL mesh (``Mesh::Feature``; with
+the part origin at the mesh's bounding-box center, or, for a component with a ``placement``, at
+the mesh's own origin). A shape used several times (wheels, motors, ...) is one hidden
 master part outside the assembly, and an ``App::Link`` per use stands in for it.
 
 Each rigid body is one ``App::Part`` in the assembly holding its components, so the solver (on
@@ -32,6 +33,7 @@ import zipfile
 
 import FreeCAD as App
 import Mesh
+import Part
 from lxml import etree  # FreeCAD's own Python ships it
 
 sys.path.append(os.path.join(App.getResourceDir(), "Mod", "Assembly"))
@@ -54,16 +56,25 @@ def _load_mesh(stl_dir, stl, center=True):
     return mesh
 
 
-def _make_part(doc, container, name, entry, stl_dir, label):
-    """A part holding the mesh of ``entry``, with its display color and transparency."""
+def _make_part(doc, container, name, entry, folder, label):
+    """A part holding the B-rep solid or the mesh of ``entry``, with its display color and transparency."""
     part = doc.addObject("App::Part", name) if container is doc else container.newObject("App::Part", name)
-    feature = part.newObject("Mesh::Feature", f"{name}_mesh")
-    feature.Mesh = _load_mesh(stl_dir, entry["stl"], center="placement" not in entry)
+    if "brep" in entry:
+        feature = part.newObject("Part::Feature", f"{name}_shape")
+        feature.Shape = Part.read(os.path.join(folder, "brep", f"{entry['brep']}.brep"))
+    else:
+        feature = part.newObject("Mesh::Feature", f"{name}_mesh")
+        feature.Mesh = _load_mesh(os.path.join(folder, "stl"), entry["stl"], center="placement" not in entry)
     part.addProperty("App::PropertyIntegerList", "RGB", label, "Display color (RGB)")
     part.RGB = entry["color"]
     part.addProperty("App::PropertyInteger", "Transparency", label, "Transparency (%)")
     part.Transparency = entry.get("transparency", 0)
     return part
+
+
+def _shape_key(entry):
+    """What components share: the BREP file or the STL (the two kinds never meet in one manifest)."""
+    return f"brep:{entry['brep']}" if "brep" in entry else f"stl:{entry['stl']}"
 
 
 def _placement_of(entry):
@@ -107,7 +118,7 @@ def main():
     path = os.environ["CADDER_FREECAD_MANIFEST"]
     with open(path) as handle:
         manifest = json.load(handle)
-    stl_dir = os.path.join(os.path.dirname(path), "stl")
+    folder = os.path.dirname(path)
     out = manifest["output"]
     label = manifest["label"]
     grounded = next(b["name"] for b in manifest["bodies"] if b["grounded"])
@@ -124,12 +135,12 @@ def main():
     # hidden, and the assembly holds an App::Link to it for each use.
     uses = {}
     for entry in manifest["components"]:
-        uses.setdefault(entry["stl"], []).append(entry)
+        uses.setdefault(_shape_key(entry), []).append(entry)
     parts_group = doc.addObject("App::DocumentObjectGroup", "Parts")
     parts_group.Label = "Parts"
     masters = {
-        stl: _make_part(doc, parts_group, stl, entries[0], stl_dir, label)
-        for stl, entries in uses.items()
+        key: _make_part(doc, parts_group, key.replace(":", "_"), entries[0], folder, label)
+        for key, entries in uses.items()
         if len(entries) > 1
     }
 
@@ -148,11 +159,11 @@ def main():
     for entry in manifest["components"]:
         name = entry["name"]
         container = asm if name in moving else body_parts[entry["body"]]
-        if entry["stl"] in masters:
+        if _shape_key(entry) in masters:
             part = container.newObject("App::Link", name)
-            part.LinkedObject = masters[entry["stl"]]
+            part.LinkedObject = masters[_shape_key(entry)]
         else:
-            part = _make_part(doc, container, name, entry, stl_dir, label)
+            part = _make_part(doc, container, name, entry, folder, label)
         part.Label = entry.get("label", name)
         part.Placement = _placement_of(entry)
         part.addProperty("App::PropertyString", "RigidBody", label, "Rigid body it moves with")
@@ -242,11 +253,11 @@ def assembly_corners(asm):
             if item.TypeId not in ("App::Part", "App::Link"):
                 continue
             source = item.LinkedObject if item.TypeId == "App::Link" else item
-            meshes = [o for o in source.Group if o.TypeId == "Mesh::Feature"]
-            if not meshes:  # a rigid body: its components
+            shapes = [o for o in source.Group if o.TypeId in ("Mesh::Feature", "Part::Feature")]
+            if not shapes:  # a rigid body: its components
                 visit(item.Group, placement * item.Placement)
                 continue
-            box = meshes[0].Mesh.BoundBox
+            box = shapes[0].Mesh.BoundBox if shapes[0].TypeId == "Mesh::Feature" else shapes[0].Shape.BoundBox
             world = placement * item.Placement
             for x in (box.XMin, box.XMax):
                 for y in (box.YMin, box.YMax):
@@ -255,6 +266,14 @@ def assembly_corners(asm):
 
     visit(asm.Group, App.Placement())
     return corners
+
+
+#: The color of the axes, planes and points of the origins (hidden: FreeCAD still wants it)
+DATUM_COLOR = (51, 51, 204)
+
+#: The one-entry color lists (count, then ARGB) FreeCAD's GUI saves for a B-rep's lines and points
+LINE_COLORS = bytes.fromhex("01000000ffbab4ae")
+POINT_COLORS = bytes.fromhex("01000000ff191919")
 
 
 class _ViewProviders:
@@ -267,12 +286,26 @@ class _ViewProviders:
             data.remove(provider)
         self.appearances = {}  # file name -> bytes
 
+    def _color_lists(self, provider):
+        """The line and point color lists of a B-rep's view provider: each in a file of its own."""
+        number = len(self.appearances)
+        for tag, name, data in (
+            ("@LINES@", f"LineColorArray{number}", LINE_COLORS),
+            ("@POINTS@", f"PointColorArray{number}", POINT_COLORS),
+        ):
+            for element in provider.iter("ColorList"):
+                if element.get("file") == tag:
+                    element.set("file", name)
+                    self.appearances[name] = data
+
     def add(self, kind, obj, visible, rgb=None, transparency=0):
         """Add the entry of ``obj``, made from the prototype of its ``kind``."""
         provider = copy.deepcopy(self.prototypes[kind])
         del provider.attrib["template"]
         provider.set("name", obj.Name)
         provider.find('.//Property[@name="Visibility"]/Bool').set("value", str(visible).lower())
+        if provider.find('.//Property[@name="LineColorArray"]') is not None:
+            self._color_lists(provider)
         if rgb is not None:
             name = f"ShapeAppearance{len(self.appearances) + 1000}"
             provider.find('.//Property[@name="ShapeAppearance"]/MaterialList').set("file", name)
@@ -347,16 +380,20 @@ def add_gui_state(path, doc, masters):
     }
     master_objects = list(masters.values())
     for obj in doc.Objects:
-        if obj.TypeId == "Mesh::Feature":
+        if obj.TypeId in ("Mesh::Feature", "Part::Feature"):
             owner = obj.getParentGeoFeatureGroup()
-            kind = "master_mesh" if owner in master_objects else "mesh"
+            kind = ("master_" if owner in master_objects else "") + (
+                "mesh" if obj.TypeId == "Mesh::Feature" else "shape"
+            )
             providers.add(kind, obj, True, tuple(owner.RGB), owner.Transparency)
         elif obj.TypeId == "App::FeaturePython":  # joints (grounded or regular)
             providers.add("ground" if hasattr(obj, "ObjectToGround") else "joint", obj, False)
         elif obj in master_objects:
             providers.add("master", obj, False)
+        elif obj.isDerivedFrom("App::DatumElement"):  # an axis, plane or point of an origin
+            providers.add("datum", obj, False, DATUM_COLOR)
         elif _is_reference(obj):
-            providers.add("hidden", obj, False)
+            providers.add("origin", obj, False)
         elif obj.TypeId in kinds:
             providers.add(kinds[obj.TypeId], obj, kinds[obj.TypeId] != "group")
     data.set("Count", str(len(data)))

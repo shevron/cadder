@@ -1,6 +1,6 @@
 # __PACKAGE__
 
-Parametric CAD in Python ([PythonSCAD](https://pythonscad.org)), built on
+Parametric CAD in Python (exact solids on OpenCASCADE, STEP export), built on
 [cadder](https://github.com/shevron/cadder).
 
 ## Setup
@@ -12,8 +12,8 @@ make develop        # uv sync, then CalculiX for the FEM checks
 make check test     # static checks and tests
 ```
 
-For renders and the interactive preview (`preview.py`, opened in the app), also install the
-PythonSCAD app.
+See the parts and assemblies in `cadder studio`; `cadder render` writes PNGs and `cadder step`
+STEP files.
 
 ## Layout
 
@@ -25,15 +25,21 @@ PythonSCAD app.
 | `src/__PACKAGE__/materials.toml`, `profiles/` | Materials and print profiles |
 | `src/__PACKAGE__/project.py` | `PROJECT`, what cadder's commands use |
 | `docs/fem.md` | The project's FEM modeling notes |
+| `docs/design-brief.md` | How the design is made and what matters most |
 
 ## Commands
 
 `cadder COMMAND`: `check`, `stl`, `render [--inspect]`, `part`, `fem`, `fem-status`, `diff`,
-`plates`, `cutlist`, `studio`, `freecad`, `drilling`; `make` lists the shortcuts.
+`plates`, `cutlist`, `studio`, `freecad`, `drilling`; `make` lists the shortcuts and cadder's
+[reference](https://github.com/shevron/cadder/blob/master/docs/reference/cli.md) all commands.
+
+The instructions for AI agents are in `AGENTS.md`. Claude Code reads it from version 2.1.277 (2.1.281 on Amazon
+Bedrock or with telemetry disabled), if no `CLAUDE.md` is in this folder or above it.
 
 ## Contributing
 
 Code follows cadder's
 [`CODING_STANDARDS.md`](https://github.com/shevron/cadder/blob/master/CODING_STANDARDS.md) and
-the process in its [`CONTRIBUTING.md`](https://github.com/shevron/cadder/blob/master/CONTRIBUTING.md);
+the process is its
+[working process](https://github.com/shevron/cadder/blob/master/docs/guide/working-process.md);
 this project's additions are in [`CODING_STANDARDS.md`](CODING_STANDARDS.md).

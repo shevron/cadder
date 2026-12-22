@@ -6,8 +6,6 @@ the Report view; with the GUI up, a refused import or export is also shown in a 
 the GUI (``freecadcmd``), errors are raised as :class:`cpsk_core.CpskError`.
 """
 
-from __future__ import annotations
-
 import os
 from typing import Any
 
@@ -59,7 +57,7 @@ def _import(doc: Any, filename: str) -> None:
     _report(warnings)
     FreeCAD.Console.PrintMessage(f"CPSK: imported {filename} as {sketch.Label}\n")
     if FreeCAD.GuiUp:
-        import FreeCADGui
+        import FreeCADGui  # noqa: PLC0415 - only there with the GUI up
 
         FreeCADGui.SendMsgToActiveView("ViewFit")
 
@@ -85,8 +83,8 @@ def _fail(message: str) -> None:
 
 
 def _dialog(text: str, details: str) -> None:
-    import FreeCADGui
-    from PySide import QtGui
+    import FreeCADGui  # noqa: PLC0415 - only there with the GUI up
+    from PySide import QtGui  # noqa: PLC0415 - only there with the GUI up
 
     box = QtGui.QMessageBox(FreeCADGui.getMainWindow())
     box.setIcon(QtGui.QMessageBox.Warning)

@@ -2,7 +2,8 @@
 
 A project builds these in plain Python (no FreeCAD needed), or derives one from an assembly
 model (:func:`cadder.freecad.from_model.from_assembly`); :mod:`cadder.freecad.export` writes
-them out and :mod:`cadder.freecad.build` turns them into a FreeCAD 1.x Assembly.
+them out and :mod:`cadder.freecad.build` turns them into a FreeCAD Assembly
+(26.3 is the version this was tried with).
 
 The builder makes each rigid body one part of the FreeCAD assembly, holding its components. The
 explicit :class:`Joint`\\ s give the assembly its motion: between bodies (a slider that carries
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Literal
 from cadder.types import Matrix, Vec3
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 RGB = tuple[int, int, int]
 

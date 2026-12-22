@@ -1,11 +1,11 @@
-"""CPSK document → FreeCAD sketch (plugin plan §4, phase 3).
+"""CPSK document → FreeCAD sketch (``docs/cpsk/freecad-mapping.md``).
 
 :func:`from_document` turns a document into a :class:`~cpsk_freecad.sketch_data.SketchData`
 (the same plain data the exporter reads), so the mapping runs without FreeCAD;
 :func:`import_sketch` creates the sketch and its VarSet from it in a FreeCAD document.
 
 - Primitives become geometry in document order (GeoId = index); constraints are added in
-  document order with FreeCAD's argument forms (plan §4.2, read backwards).
+  document order with FreeCAD's argument forms (the same mapping, read backwards).
 - Variables become properties of one ``App::VarSet`` per imported sketch (D2): ``length`` →
   ``App::PropertyDistance``, ``angle`` → ``App::PropertyAngle``, ``number`` →
   ``App::PropertyFloat``. Formulas other than a plain number become FreeCAD expressions.
@@ -18,13 +18,10 @@
   other than FreeCAD's are not kept.
 """
 
-from __future__ import annotations
-
 import copy
 import dataclasses
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path as FilePath
 from typing import Any
 
@@ -122,9 +119,9 @@ def import_sketch(doc: Any, path: str | FilePath) -> tuple[Any, list[Diagnostic]
 
 def build(sketch: Any, varset: Any, data: SketchData, *, label: str) -> None:
     """Fill a new sketch (and VarSet) from imported data."""
-    import Part  # FreeCAD's modules: only here, so the rest runs without FreeCAD
-    import Sketcher
-    from FreeCAD import Vector
+    import Part  # noqa: PLC0415 - FreeCAD's own module: the rest runs without FreeCAD
+    import Sketcher  # noqa: PLC0415 - FreeCAD's own module: the rest runs without FreeCAD
+    from FreeCAD import Vector  # noqa: PLC0415 - FreeCAD's own module: the rest runs without FreeCAD
 
     sketch.Label = label
     if varset is not None and data.varsets:
@@ -172,11 +169,11 @@ def _store_formulas(kept: Kept, prefix: str, owner: Any) -> None:
 
 def _is_freecad_unit(name: str) -> bool:
     """Whether FreeCAD's expression parser reads ``name`` as a unit or a constant (D9)."""
-    from FreeCAD import Units
+    from FreeCAD import Units  # noqa: PLC0415 - FreeCAD's own module: the rest runs without FreeCAD
 
     try:
         Units.Quantity(name)
-    except Exception:  # noqa: BLE001: FreeCAD raises its own error types
+    except Exception:  # FreeCAD raises its own error types
         return False
     return True
 
@@ -227,23 +224,29 @@ def from_document(
     return _Importer(document, sketch_name, varset_name, is_unit).run()
 
 
-@dataclass
 class _Importer:
-    document: Document
-    sketch_name: str
-    varset_name: str
-    is_unit: Callable[[str], bool]
-    warnings: list[Diagnostic] = field(default_factory=list)
-    errors: list[Diagnostic] = field(default_factory=list)
-    compiled: cpsk.Sketch | None = None
-    names: dict[str, str] = field(default_factory=dict)  # CPSK id → FreeCAD name
-    variables: dict[str, Element] = field(default_factory=dict)  # id → <variable>
+    def __init__(
+        self,
+        document: Document,
+        sketch_name: str,
+        varset_name: str,
+        is_unit: Callable[[str], bool],
+    ) -> None:
+        self.document = document
+        self.sketch_name = sketch_name
+        self.varset_name = varset_name
+        self.is_unit = is_unit
+        self.warnings: list[Diagnostic] = []
+        self.errors: list[Diagnostic] = []
+        self.compiled: cpsk.Sketch | None = None
+        self.names: dict[str, str] = {}  # CPSK id → FreeCAD name
+        self.variables: dict[str, Element] = {}  # id → <variable>
 
     def run(self) -> tuple[SketchData, list[Diagnostic]]:
         root = self.document.root
         for attribute, unit in (("unit-length", "mm"), ("unit-angle", "deg")):
             if (root.get(attribute) or unit) != unit:
-                message = f"only {unit} documents can be imported ({attribute}, plan D8)"
+                message = f"only {unit} documents can be imported ({attribute}, rule D8)"
                 self.errors.append(error(Stage.LOAD, "unit", message, line=root.line))
         if self.errors:
             raise CpskLoadError(self.errors)

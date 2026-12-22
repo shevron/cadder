@@ -12,10 +12,9 @@ FreeCAD assemblies with rigid bodies and joints are :mod:`cadder.freecad`.
 """
 
 from cadder.assembly.bonded import Bond, BondedCheck, Member
-from cadder.assembly.builder import AssemblyBuilder, InstanceRef, handedness_problems, registration_problems
+from cadder.assembly.builder import Assembly, AssemblyBuilder, InstanceRef, handedness_problems, registration_problems
 from cadder.assembly.checks import AssemblyCheck, AssemblyLimit, AssemblyTerm
 from cadder.assembly.model import (
-    Assembly,
     AssemblyModel,
     AssemblyNode,
     Connection,

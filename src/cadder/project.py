@@ -19,10 +19,13 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, overload
 
+from cadder.checks import run_design_checks
+
 if TYPE_CHECKING:
     import typer
 
     from cadder.assembly import Assembly, AssemblyCheck, AssemblyNode, BondedCheck
+    from cadder.cutplan import StockSpec
     from cadder.drilling import DrilledBoard
     from cadder.freecad.model import FreeCadAssembly
     from cadder.ledger import IpnLedger
@@ -73,18 +76,24 @@ DEFAULT_OUTPUTS: Mapping[str, str] = {
     "stl": "stl",
     "plates": "plates",
     "cutlist": "cutlist",
+    "cutplan": "cutplan",
     "bom": "bom",
     "renders": "renders",
     "fem": "fem/results",
     "freecad": "freecad",
+    "step": "step",
     "drilling": "drawings",
     "build": "build",
+    "docs": "build/docs",
 }
 
 
 @dataclass(frozen=True, kw_only=True)
 class Project:
-    """Everything cadder's commands need to know about a project."""
+    """Everything cadder's commands need to know about a project.
+
+    A configuration, so a dataclass: a project declares itself in these fields, and the methods
+    only look things up in them and run the checks they name."""
 
     name: str
     #: ``"package.module:ATTRIBUTE"`` of this object, for subprocesses
@@ -107,6 +116,12 @@ class Project:
     freecad_assemblies: _Registry[FreeCadAssembly] = _Registry(dict)
     #: boards with drilling templates (the ``drilling`` command; ``all`` writes them too)
     drilled_boards: _Registry[DrilledBoard] = _Registry(dict)
+    #: what stock is sold in, by the name the cut list gives it (``"Plywood 18 mm"``, or with
+    #: its material ``"Square tube 20×20×2 (S235)"``): ``SheetSpec`` and ``BarSpec`` (``cutplan``)
+    stock: _Registry[StockSpec] = _Registry(dict)
+    #: the inventory file of leftover stock (:mod:`cadder.cutplan.inventory`), relative to ``root``: cut
+    #: plans use it before they buy, and ``cutplan --update-inventory`` records the offcuts they keep
+    inventory: str | None = None
     #: design rules as ``(ok, message)`` pairs (``check`` and every export run them first)
     design_checks: Callable[[], Iterable[tuple[bool, str]]] | None = None
     #: key numbers printed by ``check``
@@ -119,8 +134,9 @@ class Project:
     params_file: str | None = None
     #: FEM verdicts file, relative to ``root``
     verdicts_file: str = "fem/verdicts.toml"
-    #: the project's own notes by topic (``{"fem": "docs/fem.md"}``), relative to ``root``: shown
-    #: with a part's data (``part --json``) so a reviewer such as the FEM sub-agent finds them
+    #: the project's own notes by topic (``{"fem": "docs/fem.md", "design": "docs/design-brief.md"}``),
+    #: relative to ``root``: shown with a part's data (``part --json``) so the FEM and design review
+    #: sub-agents find them
     notes: Mapping[str, str] = field(default_factory=dict)
     #: the printer's bed (x, y in mm): the default for laying out print plates
     print_bed_mm: tuple[float, float] = (220, 220)
@@ -138,7 +154,11 @@ class Project:
 
     def path(self, output: str) -> Path:
         """Folder of an output kind (a key of :data:`DEFAULT_OUTPUTS`)."""
-        return self.root / self.outputs[output]
+        return self.root / self.outputs.get(output, DEFAULT_OUTPUTS[output])
+
+    def inventory_path(self) -> Path | None:
+        """The inventory file of leftovers, if the project keeps one."""
+        return None if self.inventory is None else self.root / self.inventory
 
     def ledger_path(self) -> Path | None:
         """The IPN ledger file, if the project keeps one."""
@@ -146,7 +166,7 @@ class Project:
 
     def ledger(self) -> IpnLedger | None:
         """The IPN ledger as it is in its file (``None``: the project keeps none)."""
-        from cadder.ledger import IpnLedger
+        from cadder.ledger import IpnLedger  # noqa: PLC0415 - loads OpenCASCADE (0.5 s)
 
         path = self.ledger_path()
         return None if path is None else IpnLedger.load(path)
@@ -187,8 +207,6 @@ class Project:
     def check_design(self) -> None:
         """Run the design rules and the assemblies' checks; raise
         :class:`cadder.checks.DesignError` on a failure."""
-        from cadder.checks import run_design_checks
-
         rules = list(self.design_checks()) if self.design_checks is not None else []
         problems = [*self.assembly_problems(), *self.ledger_problems()]
         run_design_checks([*rules, *((False, problem) for problem in problems)])
@@ -202,7 +220,7 @@ class Project:
         """What the assemblies' checks find at their default parameters: handles of check
         connections that don't line up, joints and parameters out of their limits, printed
         instances that are not registered parts, parts placed as their mirror image."""
-        from cadder.assembly import handedness_problems, registration_problems
+        from cadder.assembly import handedness_problems, registration_problems  # noqa: PLC0415 - loads OpenCASCADE (0.5 s)
 
         parts = self.parts()
         problems = []
@@ -214,7 +232,7 @@ class Project:
 
     def material_parts(self) -> dict[str, MaterialPart]:
         """The parts with a material (the ones an FEM check can run on)."""
-        from cadder.part import MaterialPart
+        from cadder.part import MaterialPart  # noqa: PLC0415 - loads OpenCASCADE (0.5 s)
 
         return {n: p for n, p in self.parts().items() if isinstance(p, MaterialPart)}
 

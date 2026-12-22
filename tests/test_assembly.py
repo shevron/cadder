@@ -4,13 +4,14 @@ import json
 
 import numpy as np
 import pytest
-from demo.project import PROJECT
+from demo.project import PROJECT, TAG
 from demo.slide import COVER, RAIL, SCREW, SLED, SLED_ASSEMBLY, SLIDE_ASSEMBLY, TAB, TAB_RIGHT, cover
-from pythonscad import cube
 
 from cadder.assembly import Assembly, AssemblyBuilder, Fixed, Parameter, Revolute, registration_problems
+from cadder.cad import cube
 from cadder.handles import Handle, face_handle, handle, mate_placement
 from cadder.hardware import metric
+from cadder.hardware.gallery import hardware_gallery
 from cadder.part import Part
 from cadder.testing import bounding_box, connected_groups
 
@@ -427,10 +428,6 @@ def test_press_nuts_seats_a_nut_in_each_trap_and_returns_their_threads():
 
 
 def test_hardware_gallery_builds_with_a_projects_own_parts():
-    from demo.project import TAG
-
-    from cadder.hardware.gallery import hardware_gallery
-
     model = hardware_gallery(extra=[TAG]).model()
     assert model.problems() == []
     assert TAG in {placed.part for placed in model.walk()}

@@ -5,28 +5,35 @@ build-backend = "uv_build"  # finds src/cadder itself; ships every file in it (S
 [project]
 name = "cadder"
 version = "0.1.0"
-description = "Framework for software-driven CAD projects on PythonSCAD: parts, assemblies, FEM, diff, FreeCAD"
+description = "Framework for software-driven CAD projects in Python: parts, assemblies, STEP, FEM, diff, FreeCAD"
 readme = "README.md"
 license = "LGPL-3.0-or-later"
 license-files = ["LICENSE", "LICENSES/*.txt"]
 requires-python = ">=3.14"
 dependencies = [
+    "build123d>=0.14",  # the geometry backend: OpenCASCADE (cadder.cad)
+    "cadquery-ocp-novtk>=8.0",
+    "manifold3d>=3.0",  # hulls of 3D solids, mesh repair
     "numpy>=2",
+    "ocpsvg>=0.7",  # SVG outlines as OpenCASCADE faces (cadder.cad)
     "planegcs>=0.9.6",  # FreeCAD's sketch solver (CPSK); macOS builds it from source: brew install eigen boost
-    "pythonscad>=1.1",
     "rectpack>=0.2.2",
     "reportlab>=5.1.2",
     "svglib>=2.4.0",
     "typer>=0.29.2",
+    "vtk>=9.7",  # renders
 ]
 
 [tool.uv.build-backend]
-module-name = ["cadder", "cpsk_core", "pythonscad-stubs"]
+module-name = ["cadder", "cpsk_core"]
 
 [project.optional-dependencies]
 diff = ["manifold3d>=3.0"]
 # cadder.fem: the mesher, the picture renderer and the installer of CalculiX (``cadder fem-setup``)
 fem = ["gmsh>=4.15", "manifold3d>=3.0", "py-rattler>=0.29", "pytetwild>=0.4.2", "vtk>=9.7"]
+# cadder.docs (``cadder docs``: booklets as HTML and PDF; WeasyPrint needs Pango) and the arrows
+# and letters cadder.illustrate draws into PNGs
+docs = ["docutils>=0.21", "myst-parser>=5", "pillow>=11", "pyyaml>=6", "sphinx>=9", "weasyprint>=70"]
 photo = ["opencv-python-headless>=4.10", "pillow>=11", "pillow-heif>=0.20"]  # cadder.photo
 # cadder studio (``cadder studio``): the web app's server, and the watcher of the sources
 studio = [
@@ -40,9 +47,15 @@ dev = [
     "deptry>=0.23",
     "httpx2>=2.17",  # FastAPI's test client (studio's tests)
     "mypy>=1.10",
+    "types-docutils>=0.21",
+    "types-pyyaml>=6",
     "pytest>=8",
+    "pytest-xdist>=3.6",  # `make test` in parallel
     "ruff>=0.6",
 ]
+
+# the documentation site (`make docs-site`), beside the docs extra: its theme
+site = ["furo>=2025.12.19"]
 
 [project.scripts]
 cadder = "cadder.cli:main"
@@ -56,29 +69,37 @@ python-preference = "only-system"  # use the pyenv interpreter (.python-version)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["freecad-addon/CPSK"]  # the FreeCAD addon's package, tested without FreeCAD
+pythonpath = ["freecad-addon/CPSK", "docs"]  # the FreeCAD addon's package, tested without FreeCAD; cli_reference
 addopts = "-ra"
 
 [tool.ruff]
 line-length = 119
 target-version = "py314"
 src = ["src", "tests", "freecad-addon/CPSK"]
-# cpsk_core runs in FreeCAD's Python too (plan D1): keep it to Python 3.11 syntax
+# cpsk_core runs in FreeCAD's Python too (D1 in docs/design/cpsk.md): keep it to Python 3.11 syntax
 per-file-target-version = { "src/cpsk_core/**" = "py311", "tests/test_cpsk_core.py" = "py311", "tests/cpsk_freecad/**" = "py311", "freecad-addon/**" = "py311", "tests/test_cpsk_freecad.py" = "py311" }
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "N", "UP", "B", "SIM", "RUF", "TID"]
+extend-select = ["PLC0415"]  # no local imports (CODING_STANDARDS.md §2); an exception says why
 ignore = [
     "RUF001", "RUF002", "RUF003",  # ×, –, → and box-drawing characters in docstrings/comments
 ]
 
 # cadder is a framework: it never imports a project (its tests use their own fixture project)
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"__future__.annotations".msg = "not needed: annotations are lazy in Python 3.14 (quote forward references in 3.11 code)"
 "plotzker".msg = "cadder must not depend on a project"
+"build123d".msg = "import geometry from cadder.cad: its backend modules are the only ones that import build123d"
+
+# slow to load (VTK 1 s, the PDF writers 0.35 s) and used by few commands: always imported in the
+# function that uses them (TID253 refuses them at the top, PLC0415 lets them be local)
+[tool.ruff.lint.flake8-tidy-imports]
+banned-module-level-imports = ["reportlab", "svglib", "vtk"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["cadder", "cpsk_core", "cpsk_freecad"]
-known-third-party = ["pythonscad", "vtk"]
+known-third-party = ["vtk"]
 
 [tool.mypy]
 python_version = "3.14"
@@ -93,7 +114,7 @@ ignore_errors = true
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["manifold3d", "FreeCAD", "Part", "Sketcher", "pillow_heif", "rectpack", "reportlab.*", "svglib.*"]  # no type stubs (FreeCAD's: the CPSK addon)
+module = ["manifold3d", "ocpsvg.*", "OCP.*", "vtk", "vtk.*", "FreeCAD", "Part", "Sketcher", "pillow_heif", "rectpack", "reportlab.*", "svglib.*"]  # no type stubs (FreeCAD's: the CPSK addon)
 ignore_missing_imports = true
 
 # deptry (`make check`): every import is a declared dependency, every dependency is imported
@@ -105,6 +126,9 @@ extend_exclude = ["freecad-addon", "src/cadder/freecad/cadder_fcstd_build\\.py"]
 [tool.deptry.per_rule_ignores]
 # gmsh: run as a subprocess (``python -c "import gmsh"``, cadder.tools.gmsh_command); pytetwild: its
 # compiled extension is loaded by path (cadder.fem.tetwild), as its package imports PyVista
-DEP002 = ["gmsh", "pytetwild"]
+# myst-parser: a Sphinx extension, named to Sphinx and never imported (cadder.docs.build)
+# weasyprint: run as a subprocess (``python -m weasyprint``, cadder.docs.build)
+# build123d: imported lazily through importlib (cadder.cad._b3d); deptry skips its TYPE_CHECKING imports
+DEP002 = ["build123d", "gmsh", "pytetwild", "weasyprint", "myst-parser"]
 # cadder.testing is a pytest plugin: pytest imports it, so pytest is there whenever it runs
 DEP004 = ["pytest"]

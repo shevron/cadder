@@ -6,7 +6,6 @@ source change is picked up by starting a new worker. Meshes are cached on disk u
 ``build/studio/meshes/``, by a hash of the sources and of the part's fields.
 """
 
-import hashlib
 import multiprocessing
 import threading
 import traceback
@@ -14,42 +13,17 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any
 
-import cadder
-
-#: Files whose change may change the geometry
-SOURCE_SUFFIXES = (".py", ".toml", ".svg", ".cpsk", ".json")
-
-
-class NotFoundError(KeyError):
-    """The project has no assembly or part of that name or id."""
+from cadder.studio.handlers import Handlers
+from cadder.studio.sources import NotFoundError
 
 
 class WorkerError(RuntimeError):
     """The project raised an error (the message has its traceback), or the worker died."""
 
 
-def source_folders(root: Path, source_dirs: tuple[str, ...]) -> list[Path]:
-    """The folders the project's geometry comes from: its source folders that exist (a project
-    may list one that only older revisions have) and cadder's own."""
-    return [*(root / name for name in source_dirs if (root / name).is_dir()), Path(cadder.__file__).parent]
-
-
-def sources_hash(folders: list[Path]) -> str:
-    """A hash of the source files' names, sizes and modification times."""
-    digest = hashlib.sha256()
-    for folder in folders:
-        for path in sorted(folder.rglob("*")):
-            if path.suffix in SOURCE_SUFFIXES and "__pycache__" not in path.parts:
-                stat = path.stat()
-                digest.update(f"{path}:{stat.st_size}:{stat.st_mtime_ns}\n".encode())
-    return digest.hexdigest()[:16]
-
-
 def serve(spec: str, cache_dir: str, conn: Connection) -> None:
     """The worker's loop (in the subprocess): answer ``(operation, args)`` requests with
     ``("ok", result)``, ``("not_found", message)`` or ``("error", traceback)``."""
-    from cadder.studio.handlers import Handlers
-
     try:
         handlers: Handlers | None = Handlers(spec, Path(cache_dir))
         failure = ""

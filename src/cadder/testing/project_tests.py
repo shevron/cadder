@@ -17,22 +17,30 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from pythonscad import union
 
 from cadder.assembly import Assembly, AssemblyCheck, BondedCheck
 from cadder.assembly.bonded import covering_checks
 from cadder.bom import bom
+from cadder.cad import union
 from cadder.layout import pack
 from cadder.part import MaterialPart, Part
 from cadder.project import Project
 from cadder.regions import Region
 from cadder.render import export_stls
-from cadder.testing import bounding_box, flatten, handle_problems, shell_count, volume
+from cadder.testing import (
+    OVERLAP,
+    bounding_box,
+    flatten,
+    handle_problems,
+    shared_volumes,
+    shell_count,
+    volume,
+)
 from cadder.testing.code_rules import shadowing_offenders
 from cadder.testing.plugin import PROJECT_KEY
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 
 def _regions(part: MaterialPart | BondedCheck) -> Iterator[tuple[str, Region]]:
@@ -151,7 +159,7 @@ def test_material_part_is_registered_and_serializes(part: MaterialPart, cadder_p
 
 def test_fem_region_touches_the_part(part: MaterialPart, region: Region) -> None:
     """Every load, support and displacement-limit region reaches the part's material."""
-    assert volume(part.analysis_geometry() & region.solid()) > 1e-6
+    assert shared_volumes(part.analysis_geometry(), [region.solid()])[0] > OVERLAP
 
 
 def _placed(check: BondedCheck) -> dict[str, Solid]:
@@ -171,12 +179,13 @@ def test_bonded_check_members_are_registered_and_bonds_touch_both(
     placed = _placed(bonded)
     for bond in bonded.bonds:
         for member in (bond.first, bond.second):
-            assert volume(placed[member] & bond.region.solid()) > 1e-6, f"bond {bond.first}-{bond.second}: {member}"
+            shared = shared_volumes(placed[member], [bond.region.solid()])[0]
+            assert shared > OVERLAP, f"bond {bond.first}-{bond.second}: {member}"
 
 
 def test_bonded_region_touches_a_member(bonded: BondedCheck, bonded_region: Region) -> None:
     """Every load, support and displacement-limit region of a bonded check reaches a member."""
-    assert volume(union(*_placed(bonded).values()) & bonded_region.solid()) > 1e-6
+    assert max(shared_volumes(bonded_region.solid(), list(_placed(bonded).values()))) > OVERLAP
 
 
 def test_assembly_check_members_and_criteria_exist(check: AssemblyCheck, cadder_project: Project) -> None:

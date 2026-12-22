@@ -4,12 +4,10 @@ import dataclasses
 import datetime
 import json
 import math
-import os
 import subprocess
-import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -22,8 +20,10 @@ from cadder.fem.ccx import (
     DEFAULT_SOLVER,
     Body,
     BondTie,
+    DeckError,
     Results,
     SolverMaterial,
+    SolverMemoryError,
     SolverMissingError,
     SolverTimeoutError,
     Tensor,
@@ -40,6 +40,7 @@ from cadder.fem.evaluate import (
     stress_result,
     worst,
 )
+from cadder.fem.export import FEM_FACETS, export_part_stl
 from cadder.fem.mesh import (
     ATTEMPTS,
     GMSH,
@@ -55,15 +56,18 @@ from cadder.fem.mesh import (
     nodes_in_region,
     patch_edge_nodes,
 )
+from cadder.fem.mobility import mechanism
+from cadder.fem.quick import quick_refusal
+from cadder.fem.report import geometry_hash, markdown, update_verdicts
+from cadder.fem.result import Check, Criterion, FemResult, criterion_key
 from cadder.fem.solve import Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl
+from cadder.fem.summary import block, elapsed_text
 from cadder.fem.viz import node_utilization, render, write_case_data
-from cadder.part import FemSpec, MaterialPart
-from cadder.regions import Region
+from cadder.part import FemSpec, LoadCase, MaterialPart
+from cadder.regions import Cylinder, Region
 from cadder.types import Matrix, Vec3
 
-#: Facet count for the part's STL: coarse holes keep the mesher fast.
-FEM_FACETS = 20
 #: How much finer the second mesh of the convergence check is.
 REFINEMENT = 1.6
 #: Allowed change of the external work (compliance) between the two meshes.
@@ -80,74 +84,10 @@ GRADING, MAX_FAR_SIZE = 2.5, 6.0
 REFINE_BAND = (0.6, 1.6)
 #: The result of the run before, kept next to the new one for the comparison in the report.
 PREVIOUS_RESULT = "previous_result.json"
-
-
-@dataclass
-class Criterion:
-    """One checked criterion of one load case."""
-
-    name: str
-    case: str
-    value: float
-    limit: float
-    unit: str
-    utilization: float
-    status: Status
-    detail: str = ""
-
-
-@dataclass
-class Check:
-    """A sanity check of the analysis itself."""
-
-    name: str
-    ok: bool
-    detail: str
-
-
-@dataclass
-class FemResult:
-    """Everything one run produced."""
-
-    part: str
-    status: Status
-    criteria: list[Criterion] = field(default_factory=list)
-    checks: list[Check] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
-    assumed: list[str] = field(default_factory=list)
-    mesh: dict[str, object] = field(default_factory=dict)
-    files: dict[str, str] = field(default_factory=dict)
-    pictures: list[str] = field(default_factory=list)
-    seconds: float = 0.0
-    finished: str = ""  #: local date and time the run ended (ISO)
-    #: the result this one is compared with: ``source``, ``finished``, ``status`` and the
-    #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
-    baseline: dict[str, object] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, object]:
-        """JSON-ready form."""
-        data = asdict(self)
-        data["status"] = self.status.value
-        for row in data["criteria"]:
-            row["status"] = row["status"].value
-        return data
-
-
-def export_part_stl(name: str, dest: Path, project: str) -> None:
-    """Export the part ``name`` in its analysis frame with coarse facets: a subprocess, because the
-    facet count is read when the geometry modules are imported. ``project`` is the project's spec."""
-    if not project:
-        raise RuntimeError(f"STL export of {name}: no project spec to export it from")
-    env = {**os.environ, "CADDER_FN": str(FEM_FACETS)}
-    cmd = [sys.executable, "-m", "cadder", "--project", project, "part", name]
-    result = subprocess.run(
-        [*cmd, "--stl", str(dest)],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    if result.returncode != 0 or not dest.is_file():
-        raise RuntimeError(f"STL export of {name} failed: {result.stderr.strip()[-300:]}")
+#: The log of the run, next to its result.
+RUN_LOG = "run.log"
+#: A quick run's mesh: its element sizes are this many times the official ones (unless ``--size``).
+QUICK_COARSENING = 1.75
 
 
 #: Two faces face each other (a bond) when the cosine between their normals is below minus this.
@@ -193,6 +133,15 @@ def subject_of(target: MaterialPart | BondedCheck) -> Subject:
     if target.fem is None:
         raise applied.SpecError(f"{target.name} has no FEM spec (fem_status: {target.fem_status})")
     return Subject(target, target.fem, (Piece(target.name, target, target.axis),))
+
+
+@dataclass(frozen=True)
+class Judged:
+    """The load cases one mesh judges, and the results on that mesh."""
+
+    tag: str  #: the mesh: ``"coarse"`` or ``"fine"``
+    solved: Solved
+    cases: tuple[LoadCase, ...]
 
 
 def _solver_material(part: MaterialPart) -> SolverMaterial:
@@ -289,10 +238,12 @@ def _mesh_and_solve(
     log: Callable[[str], None],
     seed: Solved | None = None,
     reference: Solved | None = None,
+    cases: Sequence[LoadCase] | None = None,
 ) -> Solved:
-    """Mesh every piece and solve (push-only contact starting from ``seed``'s, if given), each
-    CalculiX run within the time ``reference``'s runs predict (see :func:`ccx_limit`); if
-    CalculiX fails on the mesh, mesh again the next way (:data:`ATTEMPTS`)."""
+    """Mesh every piece and solve its load cases (only ``cases``, if given; push-only contact
+    starting from ``seed``'s, if given), each CalculiX run within the time ``reference``'s runs
+    predict (see :func:`ccx_limit`); if CalculiX fails on the mesh, mesh again the next way
+    (:data:`ATTEMPTS`)."""
     first = 0
     while first < len(ATTEMPTS):
         meshes = [
@@ -326,8 +277,9 @@ def _mesh_and_solve(
                 _bond_ties(subject, mesh, views, ranges, bonded),
                 seed,
                 limit_s,
+                cases,
             )
-        except SolverMissingError, SolverTimeoutError:
+        except SolverMissingError, SolverTimeoutError, SolverMemoryError, DeckError:
             raise  # no mesh helps
         except RuntimeError as exc:
             strategy = max(m.strategy for m in meshes)
@@ -354,7 +306,7 @@ def _rough_contact(
     supports' contact takes the same passes for a fraction of the cost; ``None`` without push-only
     supports, when not seeding, or if the rough mesh can't be solved (the coarse one then searches
     from scratch)."""
-    if not options.seed_contact or not any(s.pushes is not None for s in subject.spec.supports):
+    if not options.seed_contact or not any(s.push_only for s in subject.spec.supports):
         return None
     rougher = [sizes.scaled(REFINEMENT) for sizes in size_fields]
     try:
@@ -435,7 +387,7 @@ def _patch_edges(spec: FemSpec, solved: Solved, case: str) -> dict[str, set[int]
     peaks at the edge of that contact, not at the edge of the region. A bond's outline is where a
     glued part ends on the other: a re-entrant corner."""
     mesh = solved.mesh
-    touching = {s.name: s.nodes for s in solved.supports.get(case, ()) if s.pushes is not None}
+    touching = {s.name: s.nodes for s in solved.supports.get(case, ()) if s.push_only}
     edges = {}
     for label, region in _named_regions(spec):
         faces = [c.face for c in cover_region(mesh, region)]
@@ -448,15 +400,49 @@ def _patch_edges(spec: FemSpec, solved: Solved, case: str) -> dict[str, set[int]
     return edges
 
 
+def _held_cylinders(spec: FemSpec) -> dict[str, Cylinder]:
+    """The cylinders that hold the part rigidly, by label: a rigid body's seats and the fixed
+    (neither push-only nor elastic) supports. A cylinder holds a hole or a pin all round, so the
+    stress next to the whole held surface is an artifact, not only at the patch's outline (the
+    hole's rims)."""
+    held = {
+        f"support {sup.name}": sup.region
+        for sup in spec.supports
+        if isinstance(sup.region, Cylinder) and not sup.push_only and not sup.stiffness_n_mm3
+    }
+    for body in spec.rigid_bodies:
+        for index, seat in enumerate(body.seats, start=1):
+            if isinstance(seat, Cylinder):
+                held[f"rigid body {body.name} seat #{index}"] = seat
+    return held
+
+
+def _unjudged(spec: FemSpec, mesh: Mesh, edges: dict[str, set[int]], size: float) -> set[int]:
+    """Nodes within 1.5 element sizes ``size`` of a patch's outline (``edges``) or of a cylinder
+    that holds the part rigidly (inside it too): stress peaks there are artifacts."""
+    radius = 1.5 * size
+    found = near_nodes(mesh, set().union(*edges.values()), radius)
+    held = _held_cylinders(spec)
+    if held:
+        ids = np.fromiter(mesh.nodes, dtype=np.int64, count=len(mesh.nodes))
+        points = np.array(list(mesh.nodes.values()), dtype=np.float64).reshape(-1, 3)
+        for cylinder in held.values():
+            found.update(ids[cylinder.distance_points(points) <= radius].tolist())
+    return found
+
+
 def _excluded_nodes(spec: FemSpec, solved: Solved, case: str, size: float) -> set[int]:
     """Nodes near the edges of loaded, supported (push-only ones: of their contact) and bonded
-    patches, within 1.5 element sizes ``size``: stress peaks there are artifacts."""
-    edge: set[int] = set().union(*_patch_edges(spec, solved, case).values())
-    return near_nodes(solved.mesh, edge, 1.5 * size)
+    patches, and near cylinders that hold the part rigidly, within 1.5 element sizes ``size``:
+    stress peaks there are artifacts."""
+    return _unjudged(spec, solved.mesh, _patch_edges(spec, solved, case), size)
 
 
-def _nearest_patch(mesh: Mesh, node: int, edges: dict[str, set[int]]) -> tuple[str, float]:
-    """The loaded or supported patch whose outline is closest to ``node``, and the distance."""
+def _nearest_patch(
+    mesh: Mesh, node: int, edges: dict[str, set[int]], held: Mapping[str, Cylinder]
+) -> tuple[str, float]:
+    """The loaded or supported patch whose outline is closest to ``node``, and the distance; to a
+    cylinder in ``held`` (see :func:`_held_cylinders`), the distance to its whole surface."""
     target = mesh.nodes[node]
     best = ("none", math.inf)
     for label, nodes in edges.items():
@@ -467,6 +453,10 @@ def _nearest_patch(mesh: Mesh, node: int, edges: dict[str, set[int]]) -> tuple[s
             )
             if distance < best[1]:
                 best = (label, distance)
+    for label, cylinder in held.items():
+        distance = float(cylinder.distance_points(np.array([target], dtype=np.float64))[0])
+        if distance < best[1]:
+            best = (label, distance)
     return best
 
 
@@ -502,6 +492,10 @@ class RunOptions:
     #: CPU seconds one CalculiX run may take (0: no limit; ``None``: from the mesh size, and on the
     #: fine mesh from how long the coarse mesh's runs took)
     ccx_timeout: float | None = None
+    #: a quick run (``--quick``): a coarse mesh, never refined, results under ``_quick``, not a verdict
+    quick: bool = False
+    #: run an official check although the stored quick run for the same inputs failed
+    bypass_quick_run: bool = False
 
 
 def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: RunOptions) -> SizeField:
@@ -509,7 +503,7 @@ def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: R
     is a bonded member's own size near loads (``None``: the spec's)."""
     spec_size = own_size or spec.mesh_size_mm
     default = SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE
-    near = options.size or spec_size or default
+    near = options.size or (spec_size or default) * (QUICK_COARSENING if options.quick else 1)
     if not options.graded:
         return SizeField(near, near)
     far = GRADING * near if spec_size else min(GRADING * near, MAX_FAR_SIZE)
@@ -537,24 +531,25 @@ def _piece_stress(solved: Solved, index: int, case: str) -> dict[int, Tensor]:
     return {n: stress[n] for n in solved.views[index].nodes}
 
 
-def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[Criterion]:
-    """Strength (per piece) and displacement criteria of every load case on one mesh."""
+def _judge(
+    subject: Subject, solved: Solved, reference: Solved | None, cases: Sequence[LoadCase] | None = None
+) -> list[Criterion]:
+    """Strength (per piece) and displacement criteria of every load case (or of ``cases``) on one mesh."""
     spec = subject.spec
     mesh = solved.mesh
     rows = []
-    for case in spec.load_cases:
+    for case in spec.load_cases if cases is None else cases:
         edges = _patch_edges(spec, solved, case.name)
-        seeds: set[int] = set().union(*edges.values())
         safety_factor = case.safety_factor or spec.safety_factor
         run = solved.results[case.name]
         for index, piece in enumerate(subject.pieces):
             view = solved.views[index]
-            excluded = near_nodes(mesh, seeds, 1.5 * view.size)
+            excluded = _unjudged(spec, mesh, edges, view.size)
             allow = _strengths(piece.part, case.sustained)
             stresses = stress_result(view, _piece_stress(solved, index, case.name), piece.axis, allow, excluded)
             util = stresses.robust * safety_factor
             status = status_for(util)
-            note = ""
+            note, mesh_change = "", None
             if stresses.peak * safety_factor > 1 and status is not Status.FAIL:
                 status = worst([status, Status.MARGINAL])
                 note = (
@@ -569,6 +564,7 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
                     _excluded_nodes(spec, reference, case.name, reference.views[index].size),
                 )
                 drift = (stresses.robust - ref.robust) / max(ref.robust, 1e-12)
+                mesh_change = round(drift, 3)
                 note += f"; peak stress changed {drift:+.0%} from the first mesh"
                 if abs(drift) > 0.25:
                     note += " (sharp-corner singularity likely: judge with care)"
@@ -576,7 +572,7 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
             components = _stress_detail(
                 run.stress[stresses.robust_node], piece.axis, allow, stresses.robust_section_mean
             )
-            patch, distance = _nearest_patch(mesh, stresses.robust_node, edges)
+            patch, distance = _nearest_patch(mesh, stresses.robust_node, edges, _held_cylinders(spec))
             rows.append(
                 Criterion(
                     _strength_name(subject, piece, case.name),
@@ -590,6 +586,7 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
                     + f"{stresses.robust_mode} governs at {where}, failure index "
                     f"{stresses.robust:.3f} × SF {safety_factor:g}; "
                     f"there: {components}; {distance:.1f} mm from the edge of {patch}{note}",
+                    mesh_change,
                 )
             )
         limits = spec.displacement_limits
@@ -635,17 +632,14 @@ def _judge(subject: Subject, solved: Solved, reference: Solved | None) -> list[C
     return rows
 
 
-def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
+def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
     """Reactions must balance the loads on the free directions, the body load's included."""
     checks = []
-    for case in spec.load_cases:
+    for case in cases:
         supports = solved.supports[case.name]
-        # CalculiX reports a node's applied load as its reaction along an axis nothing holds
-        held: dict[int, list[bool]] = {}
-        for support in supports:
-            for n in support.nodes:
-                axes = held.setdefault(n, [False, False, False])
-                held[n] = [axes[i] or support.constrain[i] for i in range(3)]
+        # CalculiX reports a node's applied load as its reaction along an axis nothing holds; a held
+        # rigid body's reaction is on its reference node
+        held = applied.held_axes(supports, solved.ties)
         run, forces, body = solved.results[case.name], solved.forces[case.name], solved.body_forces[case.name]
         loads = dict(forces)
         for n, f in body.items():
@@ -672,10 +666,27 @@ def _equilibrium(spec: FemSpec, solved: Solved) -> list[Check]:
     return checks
 
 
-def _convergence(spec: FemSpec, first: Solved, second: Solved) -> list[Check]:
-    """The compliance (external work) must agree between the two meshes."""
+def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
+    """Each support's reaction on the part in each of ``cases``: the reactions on the nodes it holds,
+    along the axes it holds them (a node two supports hold counts for the first)."""
+    found: dict[str, dict[str, list[float]]] = {}
+    for case in cases:
+        run, counted = solved.results[case.name], set[int]()
+        found[case.name] = {}
+        for support in solved.supports[case.name]:
+            total = [0.0, 0.0, 0.0]
+            for n in support.nodes - counted:
+                reaction = run.reaction.get(n, (0.0, 0.0, 0.0))
+                total = [total[i] + (reaction[i] if support.constrain[i] else 0.0) for i in range(3)]
+            counted |= support.nodes
+            found[case.name][support.name] = [round(c, 3) for c in total]
+    return found
+
+
+def _convergence(cases: Sequence[LoadCase], first: Solved, second: Solved) -> list[Check]:
+    """The compliance (external work) of each of ``cases`` must agree between the two meshes."""
     checks = []
-    for case in spec.load_cases:
+    for case in cases:
         a, b = first.results[case.name], second.results[case.name]
         max_a, max_b = _max_displacement(a), _max_displacement(b)
         work_a = _external_work(first.forces[case.name], a)
@@ -691,6 +702,7 @@ def _convergence(spec: FemSpec, first: Solved, second: Solved) -> list[Check]:
                 change <= CONVERGENCE_TOL,
                 f"{metric} ({change:.1%} change); largest displacement {max_a:.4f} → "
                 f"{max_b:.4f} mm ({abs(max_b - max_a) / max(max_b, 1e-12):.1%})",
+                round(change, 4),
             )
         )
     return checks
@@ -698,15 +710,15 @@ def _convergence(spec: FemSpec, first: Solved, second: Solved) -> list[Check]:
 
 def _pictures(
     subject: Subject,
-    final: Solved,
+    groups: Sequence[Judged],
     criteria: list[Criterion],
     work: Path,
     log: Callable[[str], None],
 ) -> list[str]:
-    """Render pictures and a .vtu of every load case into ``work/viz``."""
+    """Render pictures and a .vtu of every load case into ``work/viz``, each from the mesh that judged it."""
     spec = subject.spec
     data_files = []
-    for case in spec.load_cases:
+    for case, final in ((case, group.solved) for group in groups for case in group.cases):
         safety_factor = case.safety_factor or spec.safety_factor
         run = final.results[case.name]
         util: dict[int, float] = {}
@@ -746,11 +758,6 @@ def _pictures(
     return [f"viz/{f.name}" for f in written]
 
 
-def criterion_key(name: str, case: str) -> str:
-    """How a criterion is matched between two runs: ``"<criterion> (<case>)"``."""
-    return f"{name} ({case})"
-
-
 def _baseline(path: Path, source: str) -> dict[str, object]:
     """What a run is compared with: the verdict and utilizations of the result in ``path``."""
     if not path.is_file():
@@ -786,13 +793,25 @@ def _mesher_notes(solved: Solved) -> list[str]:
     return notes
 
 
-def _keep_only(work: Path, tag: str) -> None:
-    """Keep the files of mesh ``tag`` under the fixed name ``final``; delete the others."""
+def _keep_only(work: Path, groups: Sequence[Judged]) -> None:
+    """Keep each load case's files from the mesh that judged it, and the other files of the last
+    (finest) mesh, under the fixed name ``final``; the coarse mesh keeps its own other files (its
+    mesh) when it judges a case too; delete the rest."""
+    judged = {case.name: group.tag for group in groups for case in group.cases}
     for path in [*work.glob("rough*"), *work.glob("coarse*"), *work.glob("fine*")]:
-        if path.name.split(".")[0].split("_")[0] == tag:
-            path.rename(path.with_name("final" + path.name[len(tag) :]))
+        tag = path.name.split(".")[0].split("_")[0]
+        rest = path.name[len(tag) :]
+        case = max((name for name in judged if rest.startswith(f"_{name}")), key=len, default=None)
+        if case is not None:
+            keep = "final" if judged[case] == tag else None
+        elif tag == groups[-1].tag:
+            keep = "final"
         else:
+            keep = tag if tag in judged.values() else None
+        if keep is None:
             path.unlink()
+        elif keep != tag:
+            path.rename(path.with_name(keep + rest))
 
 
 def _prepare_geometry(
@@ -831,11 +850,14 @@ def _prepare_geometry(
     return cleaned
 
 
-def _missed_ties(work: Path, tag: str) -> int:
-    """How many bonded nodes CalculiX found no face to tie to (in any load case of mesh ``tag``)."""
+def _missed_ties(work: Path, groups: Sequence[Judged]) -> int:
+    """How many bonded nodes CalculiX found no face to tie to (in any load case, on the mesh that
+    judged it; the finest mesh's other runs too)."""
+    patterns = [f"{group.tag}_{case.name}*" for group in groups[:-1] for case in group.cases]
     missed: set[str] = set()
-    for path in work.glob(f"{tag}_*WarnNodeMissTiedContact.nam"):
-        missed |= {line.strip() for line in path.read_text().splitlines()[1:] if line.strip()}
+    for pattern in [*patterns, f"{groups[-1].tag}_*"]:
+        for path in work.glob(f"{pattern}WarnNodeMissTiedContact.nam"):
+            missed |= {line.strip() for line in path.read_text().splitlines()[1:] if line.strip()}
     return len(missed)
 
 
@@ -864,7 +886,7 @@ def analyze(
     for old in work.glob("*"):
         if old.is_file() and old.name != PREVIOUS_RESULT:
             old.unlink()
-    result = FemResult(subject.name, Status.PASS)
+    result = FemResult(subject.name, Status.PASS, official=not options.quick)
     if options.reference is not None:
         result.baseline = _baseline(options.reference / subject.name / "result.json", "the official result")
     else:
@@ -876,45 +898,70 @@ def analyze(
         for piece, c in zip(subject.pieces, cleans, strict=True)
     ]
     stls = [c.path for c in cleans]
+    free = mechanism(spec, stls, min(sizes.near for sizes in size_fields))
+    if free is not None:
+        raise applied.SpecError(f"{subject.name}: {free}")
 
     rough = _rough_contact(subject, stls, size_fields, work, options, log)
     first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough)
     criteria = _judge(subject, first, None)
-    near_limit = any(REFINE_BAND[0] <= c.utilization <= REFINE_BAND[1] for c in criteria)
-    refine = options.refine == "always" or (options.refine == "auto" and near_limit)
-    final, tag = first, "coarse"
-    if refine:
-        log(f"  a criterion is within {REFINE_BAND} of its limit: refining the mesh")
+    refined = _cases_to_refine(spec, criteria, options)
+    kept = tuple(case for case in spec.load_cases if case not in refined)
+    groups = [Judged("coarse", first, spec.load_cases)]
+    if refined:
+        log(
+            f"  a criterion is within {REFINE_BAND} of its limit: refining the mesh"
+            + (f" for {_names(refined)} only" if kept else "")
+        )
         finer = [sizes.scaled(1 / REFINEMENT) for sizes in size_fields]
         seed = first if options.seed_contact else None
         try:
-            final = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed, first)
-        except SolverTimeoutError as exc:
+            fine = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed, first, refined)
+        except (SolverTimeoutError, SolverMemoryError) as exc:
             log(f"    {exc}: keeping the coarse mesh's results")
-            criteria = _coarse_only(result, first, criteria, exc)
+            criteria = _coarse_only(result, first, criteria, refined, exc)
         else:
-            tag = "fine"
-            criteria = _judge(subject, final, first)
-            result.checks += _convergence(spec, first, final)
-            result.notes.append(f"two meshes ({len(first.mesh.tets)} and {len(final.mesh.tets)} tets)")
+            groups = [*([Judged("coarse", first, kept)] if kept else []), Judged("fine", fine, refined)]
+            fine_rows = _judge(subject, fine, first, refined)
+            criteria = [
+                row
+                for case in spec.load_cases
+                for row in (fine_rows if case in refined else criteria)
+                if row.case == case.name
+            ]
+            result.checks += _convergence(refined, first, fine)
+            result.notes.append(
+                f"two meshes ({len(first.mesh.tets)} and {len(fine.mesh.tets)} tets)"
+                + (
+                    f"; {_names(kept)} judged on the coarse one only: no criterion of "
+                    f"{'it' if len(kept) == 1 else 'them'} within {REFINE_BAND} of its limit, so "
+                    "refinement would not change a verdict (and there is no convergence check)"
+                    if kept
+                    else ""
+                )
+            )
     else:
         result.notes.append(
             f"single mesh ({len(first.mesh.tets)} tets): no criterion within {REFINE_BAND} of its "
             "limit, so refinement would not change a verdict"
         )
-    result.notes += _mesher_notes(final)
+    final = groups[-1].solved
+    result.notes += list(dict.fromkeys(note for group in groups for note in _mesher_notes(group.solved)))
     if rough is not None:
         result.notes.append(f"push-only contact first found on a rough mesh ({len(rough.mesh.tets)} tets)")
     result.criteria = criteria
-    result.notes += final.notes
-    result.checks += _equilibrium(spec, final)
-    vol = final.mesh.volume()
+    result.notes += _case_notes(spec, groups)
+    result.checks += [check for group in groups for check in _equilibrium(group.cases, group.solved)]
+    reactions = {case: found for group in groups for case, found in _reactions(group.cases, group.solved).items()}
+    result.reactions = {case.name: reactions[case.name] for case in spec.load_cases}
     stl_volume = sum(c.volume_mm3 for c in cleans)
+    volumes = [(group.tag, group.solved.mesh.volume()) for group in groups]
     result.checks.append(
         Check(
             "volume",
-            abs(vol - stl_volume) / stl_volume <= VOLUME_TOL,
-            f"mesh {vol:.0f} vs STL {stl_volume:.0f} mm³",
+            all(abs(vol - stl_volume) / stl_volume <= VOLUME_TOL for _, vol in volumes),
+            ", ".join(f"{mesh + ' ' if len(volumes) > 1 else ''}mesh {vol:.0f}" for mesh, vol in volumes)
+            + f" vs STL {stl_volume:.0f} mm³",
         )
     )
     near_far = [{"near": f.near, "far": f.far} for f in size_fields]
@@ -927,17 +974,27 @@ def analyze(
         "solves": (rough.solves if rough else 0) + first.solves + (final.solves if final is not first else 0),
         "stl_triangles": sum(c.triangles for c in cleans),
         "stl_triangles_dropped": sum(c.dropped for c in cleans),
+        "meshes": {group.tag: len(group.solved.mesh.tets) for group in groups},
+        "judged_on": {case.name: group.tag for group in groups for case in group.cases},
     }
     result.assumed = _assumed_inputs(subject)
+    edges = ", ".join(
+        f"{1.5 * group.solved.mesh.size:.1f} mm" + (f" on the {group.tag} mesh" if len(groups) > 1 else "")
+        for group in groups
+    )
     result.notes.append(
-        "Supports are fixed constraints (push-only ones keep only the nodes in contact, elastic ones are "
-        "springs; no friction "
+        "Supports are fixed constraints (push-only ones keep only the nodes in contact, radial ones hold "
+        "only along the radius, elastic ones are springs; no friction "
         "or preload), loads are spread over regions; "
-        f"strength is judged away from the edges of loaded and supported patches "
-        f"({1.5 * final.mesh.size:.1f} mm)"
+        f"strength is judged away from the edges of loaded and supported patches ({edges})"
+        + (
+            " and from every cylinder that holds the part rigidly (a seat or fixed support)"
+            if _held_cylinders(spec)
+            else ""
+        )
     )
     if not subject.single:
-        missed = _missed_ties(work, tag)
+        missed = _missed_ties(work, groups)
         tied = ", ".join(
             f"{label.removeprefix('bond ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"
             for label, sides in final.bonded.items()
@@ -961,31 +1018,76 @@ def analyze(
         "inputs": "final_<case>.inp",
         "results": "final_<case>.frd",
     }
+    if len(groups) > 1:
+        result.files["coarse_mesh"] = "coarse.msh" if subject.single else "coarse_mesh_<member>.msh"
     if options.viz:
         try:
-            result.pictures = _pictures(subject, final, criteria, work, log)
+            result.pictures = _pictures(subject, groups, criteria, work, log)
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             result.notes.append(f"pictures not written: {exc}")
     result.seconds = round(time.time() - started, 1)
     result.finished = datetime.datetime.now().isoformat(timespec="seconds")
-    _keep_only(work, tag)
+    _keep_only(work, groups)
     (work / "result.json").write_text(json.dumps(result.to_dict(), indent=2))
     (work / "part.json").write_text(json.dumps(target.to_dict(), indent=2))
     return result
 
 
+def _cases_to_refine(spec: FemSpec, criteria: Sequence[Criterion], options: RunOptions) -> tuple[LoadCase, ...]:
+    """The load cases the fine mesh solves: those with a criterion inside :data:`REFINE_BAND` on the
+    coarse mesh (a case further from its limit can't change the verdict), all of them with
+    ``refine="always"``, none for a quick run or with ``refine="never"``."""
+    if options.quick or options.refine == "never":
+        return ()
+    if options.refine == "always":
+        return spec.load_cases
+    near = {c.case for c in criteria if REFINE_BAND[0] <= c.utilization <= REFINE_BAND[1]}
+    return tuple(case for case in spec.load_cases if case.name in near)
+
+
+def _names(cases: Sequence[LoadCase]) -> str:
+    return ", ".join(case.name for case in cases)
+
+
+def _case_notes(spec: FemSpec, groups: Sequence[Judged]) -> list[str]:
+    """The solves' notes (``"<case>: ..."``, how much of each push-only support stayed in contact),
+    each case's from the mesh that judged it; a note of no case (the preload's) from the finest mesh."""
+    names = [case.name for case in spec.load_cases]
+    notes = []
+    for group in groups:
+        own = {case.name for case in group.cases}
+        for note in group.solved.notes:
+            case = next((name for name in names if note.startswith(f"{name}: ")), None)
+            if case in own or (case is None and group is groups[-1]):
+                notes.append(note)
+    return notes
+
+
 def _coarse_only(
-    result: FemResult, coarse: Solved, criteria: list[Criterion], timeout: SolverTimeoutError
+    result: FemResult,
+    coarse: Solved,
+    criteria: list[Criterion],
+    refined: Sequence[LoadCase],
+    why: SolverTimeoutError | SolverMemoryError,
 ) -> list[Criterion]:
-    """The coarse mesh's ``criteria``, marked as such, when the fine mesh's solve ran out of
-    time: the check is inconclusive (a criterion is too close to its limit for the coarse mesh to
-    decide it), and says how far the fine solve got."""
-    result.checks.append(Check("fine mesh solved", False, str(timeout)))
-    result.notes.append(
-        f"coarse mesh only ({len(coarse.mesh.tets)} tets): the fine mesh's solve was stopped at its time "
-        "limit, so the criteria are the coarse mesh's and can't decide a verdict this close to a limit"
+    """The coarse mesh's ``criteria``, those of the ``refined`` cases marked as such, when the fine
+    mesh couldn't be solved (out of time, or too large for the machine's memory): the check is
+    inconclusive (a criterion is too close to its limit for the coarse mesh to decide it), and says why."""
+    result.checks.append(Check("fine mesh solved", False, str(why)))
+    stopped = (
+        "was stopped at its time limit"
+        if isinstance(why, SolverTimeoutError)
+        else "would need more memory than the solves may take"
     )
-    return [dataclasses.replace(c, detail=f"{c.detail}; coarse mesh" if c.detail else "coarse mesh") for c in criteria]
+    result.notes.append(
+        f"coarse mesh only ({len(coarse.mesh.tets)} tets): the fine mesh's solve {stopped}, so the "
+        f"criteria of {_names(refined)} are the coarse mesh's and can't decide a verdict this close to a limit"
+    )
+    names = {case.name for case in refined}
+    return [
+        dataclasses.replace(c, detail=f"{c.detail}; coarse mesh".lstrip("; ")) if c.case in names else c
+        for c in criteria
+    ]
 
 
 def _displacement_row(name: str, case: str, value: float, limit: float, node: int, mesh: Mesh) -> Criterion:
@@ -1022,14 +1124,15 @@ def run_checks(
     out_dir: Path,
     verdicts: Path | None,
     options: RunOptions = RunOptions(),
-    log: Callable[[str], None] = print,
+    log: Callable[[str], None] = lambda text: print(text, flush=True),
     record: bool = True,
     bonded: Mapping[str, BondedCheck] | None = None,
+    verbose: bool = True,
 ) -> list[FemResult]:
     """Check the named parts (of ``parts``, the project's parts with a material) and bonded checks
-    (of ``bonded``), write reports and the verdicts file, print a summary."""
-    from cadder.fem.report import geometry_hash, markdown, update_verdicts
-
+    (of ``bonded``), write reports, ``run.log`` and the verdicts file, and end each with its
+    summary. With ``verbose`` the solver log goes to ``log`` as well as to ``run.log``; without it
+    ``log`` gets only the summary."""
     bonded = bonded or {}
     unknown = [n for n in names if n not in parts and n not in bonded]
     if unknown:
@@ -1042,22 +1145,66 @@ def run_checks(
             log(f"{name}: exact mirror image of {base}; its check applies")
         if (base or name) not in targets:
             targets.append(base or name)
+    if not options.quick and not options.bypass_quick_run and options.reference is None and record:
+        refused = [
+            m
+            for n in targets
+            if (m := quick_refusal(out_dir, bonded[n] if n in bonded else parts[n], options.project))
+        ]
+        if refused:
+            raise SystemExit("\n".join(refused))
     results = []
     for name in targets:
-        log(f"{name}:")
+        lines: list[str] = []
+
+        def note(text: str, lines: list[str] = lines) -> None:
+            lines.append(text)
+            if verbose:
+                log(text)
+
+        folder = out_dir / name
+        note(f"{name}:")
+        began = time.monotonic()
         target: MaterialPart | BondedCheck = bonded[name] if name in bonded else parts[name]
         try:
-            result = analyze(target, out_dir, options, log)
+            result = analyze(target, out_dir, options, note)
         except (RuntimeError, applied.SpecError) as exc:
-            log(f"  check could not be run: {exc}")
-            result = FemResult(name, Status.INCONCLUSIVE, notes=[f"the check could not be run: {exc}"])
-            (out_dir / name).mkdir(parents=True, exist_ok=True)
-            (out_dir / name / "report.md").write_text(markdown(result))
+            note(f"  check could not be run: {exc}")
+            result = FemResult(
+                name,
+                Status.INCONCLUSIVE,
+                notes=[f"the check could not be run: {exc}"],
+                official=not options.quick,
+                error=str(exc),
+            )
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "report.md").write_text(markdown(result))
+            if options.quick:  # what the official run's refusal reads
+                (folder / "result.json").write_text(json.dumps(result.to_dict(), indent=2))
+                (folder / "part.json").write_text(json.dumps(target.to_dict(), indent=2))
+            (folder / RUN_LOG).write_text("\n".join(lines) + "\n")
             results.append(result)
+            log(_ended(result, folder, options))
+            log(f"{name}: ended after {elapsed_text(time.monotonic() - began)}")
             continue
-        (out_dir / name / "report.md").write_text(markdown(result))
+        (folder / "report.md").write_text(markdown(result))
         if verdicts is not None and record:
-            update_verdicts(verdicts, target, result, geometry_hash(out_dir / name, target))
+            update_verdicts(verdicts, target, result, geometry_hash(folder, target))
         results.append(result)
-        log(f"  → {result.status.value}; report: {out_dir / name / 'report.md'}")
+        (folder / RUN_LOG).write_text("\n".join(lines) + "\n")
+        log(_ended(result, folder, options))
+        log(f"{name}: ended after {elapsed_text(time.monotonic() - began)}")
     return results
+
+
+def _ended(result: FemResult, folder: Path, options: RunOptions) -> str:
+    """What a check ends with: its summary, a few lines."""
+    data = result.to_dict()
+    info = {
+        "name": result.part,
+        "stale": [],
+        "official": options.reference is None and result.official,
+        "quick": options.quick,
+        **data["summary"],  # type: ignore[dict-item]
+    }
+    return block(info, data["criteria"], folder)  # type: ignore[arg-type]

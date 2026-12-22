@@ -5,9 +5,10 @@ import dataclasses
 import pytest
 from demo import slide
 from demo.project import BLOCK, LIBRARY, PLATE
-from pythonscad import cube
 
+from cadder.cad import cube
 from cadder.handles import Handle, face_handle, handle
+from cadder.hardware import SocketHeadScrew
 from cadder.materials import Material
 from cadder.part import (
     FemSpec,
@@ -227,3 +228,8 @@ def test_mirror_through_a_flat_plane_keeps_the_print_on_the_bed():
 @pytest.mark.parametrize("part", [BLOCK, PLATE, *slide.PARTS.values()], ids=lambda part: part.name)
 def test_fixture_part_handles_sit_on_their_faces(part):
     assert part.handles and handle_problems(part) == []
+
+
+def test_equal_parts_share_one_solid_and_different_ones_do_not():
+    assert SocketHeadScrew(3, 8).solid() is SocketHeadScrew(3, 8).solid()
+    assert SocketHeadScrew(3, 8).solid() is not SocketHeadScrew(3, 10).solid()

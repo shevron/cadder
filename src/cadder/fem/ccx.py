@@ -15,7 +15,7 @@ from pathlib import Path
 from cadder.fem.mesh import Mesh
 from cadder.part import force_axis, push_axis
 from cadder.tools import find_ccx
-from cadder.types import Vec3
+from cadder.types import Axes, Vec3
 
 Tensor = tuple[float, float, float, float, float, float]  #: xx, yy, zz, xy, yz, zx
 
@@ -66,6 +66,32 @@ class SolverTimeoutError(RuntimeError):
         return SolverTimeoutError(self.inp, self.cpu_s, self.wall_s, self.limit_s, contact_pass, self.stalled_s)
 
 
+class SolverMemoryError(RuntimeError):
+    """A CalculiX run would need more memory than the solves may take (see
+    :func:`cadder.fem.pool.memory_budget_gb`): run, it would swap for hours or exhaust the machine."""
+
+    def __init__(self, unknowns: int, need_gb: float, budget_gb: float) -> None:
+        """A run of ``unknowns`` unknowns, estimated to need ``need_gb`` GB, over ``budget_gb``."""
+        self.unknowns, self.need_gb, self.budget_gb = unknowns, need_gb, budget_gb
+        super().__init__(str(self))
+
+    def __str__(self) -> str:
+        """How much it would need, of how much."""
+        return (
+            f"a CalculiX run{f' on {self.unknowns / 1e6:.1f} M unknowns' if self.unknowns else ''} would need "
+            f"~{self.need_gb:.0f} GB, over the {self.budget_gb:.0f} GB the solves may take "
+            "(set CADDER_FEM_MEMORY_GB to allow more)"
+        )
+
+
+class DeckError(RuntimeError):
+    """CalculiX rejected the input deck as written (a card it can't read): no other mesh helps."""
+
+
+#: How CalculiX starts the errors of reading a deck
+DECK_ERRORS = ("*ERROR reading", "*ERROR in splitline")
+
+
 class SolveCancelledError(RuntimeError):
     """A CalculiX run stopped because another load case solved beside it failed."""
 
@@ -96,6 +122,33 @@ class SolverMaterial:
 
 
 @dataclass(frozen=True)
+class Radial:
+    """The cylinder of a radial support (see :class:`cadder.part.Support`): its axis through
+    ``center`` along ``axis`` (a unit vector); ``sign`` +1 where it pushes away from the axis
+    (a pin in a hole), -1 toward it (a bore round a pin)."""
+
+    center: Vec3
+    axis: Vec3
+    sign: float
+
+    def frame(self, point: Vec3) -> tuple[Vec3, Vec3, Vec3]:
+        """CalculiX's cylindrical axes at ``point`` (``*TRANSFORM, TYPE=C``): radial, tangential, axial."""
+        relative = [point[i] - self.center[i] for i in range(3)]
+        along = sum(relative[i] * self.axis[i] for i in range(3))
+        radial = [relative[i] - along * self.axis[i] for i in range(3)]
+        length = math.sqrt(sum(c * c for c in radial))
+        e_r = (radial[0] / length, radial[1] / length, radial[2] / length)
+        a = self.axis
+        e_t = (a[1] * e_r[2] - a[2] * e_r[1], a[2] * e_r[0] - a[0] * e_r[2], a[0] * e_r[1] - a[1] * e_r[0])
+        return e_r, e_t, a
+
+    def push(self, point: Vec3) -> Vec3:
+        """The direction the support pushes the part at ``point``."""
+        e_r = self.frame(point)[0]
+        return e_r[0] * self.sign, e_r[1] * self.sign, e_r[2] * self.sign
+
+
+@dataclass(frozen=True)
 class Supports:
     """Nodes held in the directions marked in ``constrain``; with ``pushes``, a resting contact
     that may only push the part that way; with ``preload``, a screw's head seat (see
@@ -103,13 +156,21 @@ class Supports:
     (node, displacement along the preload's axis)."""
 
     nodes: frozenset[int]
-    constrain: tuple[bool, bool, bool]
+    constrain: Axes
     name: str = ""
     pushes: Vec3 | None = None
     preload: Vec3 | None = None
     settled: tuple[tuple[int, float], ...] = ()
     clearance: float = 0.0  #: a push-only support's play: nodes in contact are held this far along it
     stiffness: float = 0.0  #: N/mm³: held through springs (see :class:`cadder.part.Support`); 0 is rigid
+    #: a radial support's cylinder: its nodes are held along their radius only (``constrain`` is
+    #: then all three axes, for the reactions)
+    radial: Radial | None = None
+
+    @property
+    def push_only(self) -> bool:
+        """It only pushes the part: along ``pushes``, or radially."""
+        return self.pushes is not None or self.radial is not None
 
     @property
     def base_shift(self) -> float | None:
@@ -215,6 +276,7 @@ class RigidTie:
     reference_node: int
     rotation_node: int
     point: Vec3
+    held: Axes = (False, False, False)  #: the reference node's translations held
 
 
 @dataclass(frozen=True)
@@ -335,27 +397,44 @@ def write_input(
     for index, support in enumerate(supports):
         out.append(f"*NSET, NSET=SUP{index}")
         out += [str(n) for n in sorted(support.nodes)]
+        if support.radial is not None and support.nodes:
+            # cylindrical axes on its nodes: their dof 1 is radial (loads on them too are in these axes)
+            ends = (
+                *support.radial.center,
+                *(c + a for c, a in zip(support.radial.center, support.radial.axis, strict=True)),
+            )
+            out += [f"*TRANSFORM, NSET=SUP{index}, TYPE=C", ",".join(f"{c:.8g}" for c in ends)]
     for index, tie in enumerate(ties):
         out.append(f"*NSET, NSET=TIE{index}")
         out += [str(n) for n in sorted(tie.nodes)]
         out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
     if ties:
-        out += ["*NSET, NSET=TIEPOINTS", ",".join(str(n) for tie in ties for n in _tie_nodes(tie))]
+        # one node a line: CalculiX reads at most 16 entries (and 132 characters) a line
+        out += ["*NSET, NSET=TIEPOINTS", *(str(n) for tie in ties for n in _tie_nodes(tie))]
     # elastic supports: grounded springs; a seat with play has their far ends that far off (a force
     # k * offset on the node)
     loads = {n: list(f) for n, f in forces.items()}
+    for support in supports:
+        if support.radial is not None:
+            for n in support.nodes & loads.keys():
+                axes = support.radial.frame(mesh.nodes[n])
+                loads[n] = [sum(loads[n][i] * axis[i] for i in range(3)) for axis in axes]
     for element, spring in enumerate(springs(mesh, supports), start=len(mesh.tets) + 1):
         out += [
             f"*ELEMENT, TYPE=SPRING1, ELSET=SPR{element}",
             f"{element},{spring.node}",
             f"*SPRING, ELSET=SPR{element}",
             str(spring.axis + 1),
-            f"{spring.stiffness:.8g}",
+            f"{spring.stiffness:#.8g}",  # "#": without a decimal point CalculiX reads no data
         ]
         if spring.offset:
             loads.setdefault(spring.node, [0.0, 0.0, 0.0])[spring.axis] += spring.stiffness * spring.offset
     out += ["*STEP", f"*STATIC, SOLVER={solver}" if solver else "*STATIC", "*BOUNDARY"]
     for index, support in enumerate(supports):
+        if support.radial is not None:
+            if support.nodes:
+                out.append(f"SUP{index},1,1")
+            continue
         moved = force_axis(support.preload) if support.preload is not None and support.settled else None
         elastic = spring_axes(support)
         shift = support.base_shift if support.nodes and not elastic else None
@@ -367,6 +446,8 @@ def write_input(
             out += [f"{n},{moved + 1},{moved + 1},{u:.8g}" for n, u in support.settled]
         if shift is not None and seat is not None:
             out.append(f"SUP{index},{seat + 1},{seat + 1},{shift:.8g}")
+    for tie in ties:  # a held body: its reference node held, free to turn about it
+        out += [f"{tie.reference_node},{dof},{dof}" for dof, fixed in enumerate(tie.held, start=1) if fixed]
     if loads:
         out.append("*CLOAD")
         for node, f in loads.items():
@@ -376,7 +457,7 @@ def write_input(
         direction = ",".join(f"{-c / acceleration_magnitude:.8g}" for c in acceleration)
         out += ["*DLOAD", f"EALL,GRAV,{acceleration_magnitude:.8g},{direction}"]
     if ties:  # the extra nodes belong to no element, so the .frd leaves them out
-        out += ["*NODE PRINT, NSET=TIEPOINTS", "U"]
+        out += ["*NODE PRINT, NSET=TIEPOINTS", "U,RF"]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*END STEP"]
     path.write_text("\n".join(out) + "\n")
 
@@ -437,12 +518,28 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
                 f"{find_ccx()} can't run the solver asked for ({unlinked.removeprefix('*')}): set CADDER_CCX"
                 " to a ccx built with it, or leave --solver out for SPOOLES"
             )
+        deck = _deck_error(text)
+        if deck is not None:
+            raise DeckError(f"CalculiX can't read {inp.name}: {deck}")
         raise RuntimeError(f"CalculiX failed on {inp.name}: {'; '.join(errors[:3]) or text[-300:]}")
     results = dataclasses.replace(read_frd(frd), cpu_s=cpu_s)
     dat = inp.with_suffix(".dat")
     if not dat.is_file():
         return results
-    return dataclasses.replace(results, tie_motion=read_dat_displacements(dat))
+    # a held body's reaction is on its reference node, which the .frd leaves out
+    reaction = {**results.reaction, **read_dat_vectors(dat, "forces")}
+    return dataclasses.replace(results, tie_motion=read_dat_displacements(dat), reaction=reaction)
+
+
+def _deck_error(text: str) -> str | None:
+    """The first error of reading the deck in CalculiX's output ``text``, its continuation lines
+    joined; ``None`` if there is none."""
+    lines = text.splitlines()
+    start = next((i for i, ln in enumerate(lines) if ln.strip().startswith(DECK_ERRORS)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if not lines[i].strip() or "ERROR" in lines[i]), len(lines))
+    return " ".join(ln.strip() for ln in lines[start:end]).removeprefix("*")
 
 
 def _wait(
@@ -518,10 +615,16 @@ def _thread_env(threads: int) -> dict[str, str]:
 
 def read_dat_displacements(path: Path) -> dict[int, Vec3]:
     """Nodal displacements printed to a .dat file (``*NODE PRINT``)."""
+    return read_dat_vectors(path, "displacements")
+
+
+def read_dat_vectors(path: Path, block: str) -> dict[int, Vec3]:
+    """Nodal vectors of the ``block`` blocks (``displacements``, ``forces``) printed to a .dat file
+    (``*NODE PRINT``)."""
     found: dict[int, Vec3] = {}
     reading = False
     for line in path.read_text().splitlines():
-        if line.lstrip().startswith("displacements"):
+        if line.lstrip().startswith(block):
             reading = True
             continue
         fields = line.split()

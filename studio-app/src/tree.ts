@@ -4,6 +4,7 @@
 import { html, nothing, type TemplateResult } from "lit";
 import type { AssemblyTreeData, NodeData } from "./api";
 import { type Store } from "./store";
+import { changeBadge, icon } from "./ui";
 
 /** Statuses to mark items with (the Changes tab's diff); null: unmarked. */
 export interface Badges {
@@ -15,13 +16,30 @@ export interface Badges {
 function badge(status: string | null): TemplateResult | typeof nothing {
   if (!status) return nothing;
   if (status === "inside") return html`<span class="badge-dot" title="changes inside"></span>`;
-  const kind = status === "moved" || status === "modified" ? "changed" : status;
-  return html`<span class="badge ${kind}">${status}</span>`;
+  return html` ${changeBadge(status)}`;
 }
 
 export interface TreeState {
   query: string;
   expanded: Set<string>; // node paths the user expanded ("" is the assembly itself)
+}
+
+/** The button that hides a node's parts in the 3D view or shows them again. Not a tab stop: H on the
+ * row does the same (main.ts). The tree doesn't see the click, so it doesn't select the row. */
+function eye(node: NodeData, store: Store): TemplateResult {
+  const text = store.visibility(node) === "hidden" ? "Show" : "Hide";
+  return html`<button
+    type="button"
+    class="row-eye"
+    tabindex="-1"
+    aria-label="${text} ${node.name}"
+    title="${text} in the 3D view (H)"
+    @mousedown=${(e: Event) => e.preventDefault() /* the focus stays where it is */}
+    @click=${(e: Event) => {
+      e.stopPropagation();
+      store.toggleHidden(node);
+    }}
+  >${icon(text === "Show" ? "eye-off" : "eye")}</button>`;
 }
 
 /** The tree items for the project. */
@@ -41,6 +59,7 @@ export function renderTree(store: Store, state: TreeState, badges?: Badges): Tem
       <wa-tree-item data-group .expanded=${view.type === "part"}>
         <span class="group">Parts</span>
         ${project.parts
+          .filter((part) => store.settings.listHardware || part.kind !== "purchased")
           .filter((part) => !query || part.name.toLowerCase().includes(query))
           .map(
             (part) => html`
@@ -101,11 +120,14 @@ function renderAssembly(node: AssemblyTreeData, top: string, context: Context): 
     <wa-tree-item
       data-assembly=${nested ? top : node.assembly}
       data-subpath=${nested ? node.path : nothing}
+      data-node=${scene ? scene.path : nothing}
+      data-visibility=${scene ? store.visibility(scene) : nothing}
+      aria-keyshortcuts=${scene ? "H" : nothing}
       .selected=${isShown && store.selection === ""}
       .expanded=${isShown || holdsShown}
       title=${node.description}
     >
-      <span class="node assembly">${label}</span>${badge(status)}
+      <span class="node assembly">${label}</span>${badge(status)}${scene ? eye(scene, store) : nothing}
       ${scene
         ? (scene.children ?? []).map((child) => renderNode(child, store, context.state, context.query, badges))
         : node.children.map((child) => renderAssembly(child, top, context))}
@@ -113,10 +135,17 @@ function renderAssembly(node: AssemblyTreeData, top: string, context: Context): 
   `;
 }
 
-function matches(node: NodeData, query: string): boolean {
+/** Whether the tree lists a node: purchased parts only with "List hardware" on. */
+function listed(node: NodeData, store: Store): boolean {
+  return store.settings.listHardware || node.kind !== "part" || store.scene?.parts[node.part!]?.kind !== "purchased";
+}
+
+/** Whether a listed node, or one in it, matches the filter. */
+function matches(node: NodeData, query: string, store: Store): boolean {
+  if (!listed(node, store)) return false;
   if (!query) return true;
   if (node.name.toLowerCase().includes(query) || node.component.toLowerCase().includes(query)) return true;
-  return (node.children ?? []).some((child) => matches(child, query));
+  return (node.children ?? []).some((child) => matches(child, query, store));
 }
 
 function renderNode(
@@ -126,7 +155,7 @@ function renderNode(
   query: string,
   badges?: Badges,
 ): TemplateResult | typeof nothing {
-  if (!matches(node, query)) return nothing;
+  if (!matches(node, query, store)) return nothing;
   const selection = store.selection;
   const onPath = selection.startsWith(node.path + "/");
   const expanded = Boolean(query) || onPath || state.expanded.has(node.path);
@@ -135,11 +164,14 @@ function renderNode(
   return html`
     <wa-tree-item
       data-path=${node.path}
+      data-node=${node.path}
+      data-visibility=${store.visibility(node)}
+      aria-keyshortcuts="H"
       .selected=${selection === node.path}
       .expanded=${expanded}
       class=${highlighted ? "highlighted" : ""}
     >
-      <span class="node ${node.kind}">${label}</span>${badge(badges?.node(node.path) ?? null)}
+      <span class="node ${node.kind}">${label}</span>${badge(badges?.node(node.path) ?? null)}${eye(node, store)}
       ${node.kind === "assembly" ? (node.children ?? []).map((child) => renderNode(child, store, state, query, badges)) : nothing}
     </wa-tree-item>
   `;

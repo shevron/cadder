@@ -1,7 +1,5 @@
 """Diagnostics and errors reported by CPSK readers, solvers and exporters (spec §11.1)."""
 
-from __future__ import annotations
-
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum

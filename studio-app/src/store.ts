@@ -3,9 +3,12 @@
 // (#/assembly/machine/frame/end_left?slide_position=0.3, #/part/bracket); the settings in
 // localStorage.
 
+import { storedLayout, type LayoutState } from "./layout";
+import { applyTheme, storedTheme, type Theme } from "./theme";
 import {
   api,
   ApiError,
+  fetchFile,
   type FemJobData,
   type FemState,
   type NodeData,
@@ -15,6 +18,8 @@ import {
   type ProjectData,
   type SceneData,
 } from "./api";
+
+export { type Theme } from "./theme";
 
 export type View = { type: "assembly"; name: string } | { type: "part"; id: string } | { type: "none" };
 
@@ -26,10 +31,18 @@ export interface Settings {
   showConnections: boolean;
   edges: boolean;
   ghost: boolean; // the rest of the scene faded while something is selected
+  listHardware: boolean; // list purchased parts in the tree (they are drawn either way)
+  theme: Theme; // the color theme (theme.ts)
+  ui: LayoutState; // the shell's layout (layout.ts)
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false };
+const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false, listHardware: true, theme: "system", ui: storedLayout() };
+
+/** Whether a node's parts are drawn: all of them, some, or none. */
+export type Visibility = "shown" | "partly" | "hidden";
+
+const NONE_HIDDEN: ReadonlySet<string> = new Set();
 
 export class Store extends EventTarget {
   project: ProjectData | null = null;
@@ -41,7 +54,14 @@ export class Store extends EventTarget {
   parts = new Map<string, PartInfo>();
   error: string | null = null;
   loading = false;
+  /** The files being made and fetched (their URLs), and why the last one failed. */
+  downloading = new Set<string>();
+  downloadError: string | null = null;
   sourcesChanged = false;
+  reloading = false; // a reload is running
+  reloadFailed = false; // the last reload failed
+  lastChecked: Date | null = null; // when the server last answered the sources check
+  statusUnknown = false; // the server does not answer: whether sources changed is not known
   generation = 0;
   settings: Settings = loadSettings();
   /** The print plates of the shown assembly (laid out on request), for the query they were made with. */
@@ -52,6 +72,8 @@ export class Store extends EventTarget {
   femJob: FemJobData = { state: "none" };
   /** The FEM picture shown large (a path in femFileUrl's terms), or null. */
   femPicture: { name: string; path: string; version: string; pictures: string[] } | null = null;
+  /** The hidden parts' node paths by assembly: kept while the page is open, replaced on every change. */
+  private hiddenParts = new Map<string, ReadonlySet<string>>();
   private femLoading = new Set<string>();
   private femPolling = false;
   private femEpoch = 0; // counts clearFem(): an answer asked for before is dropped
@@ -92,8 +114,45 @@ export class Store extends EventTarget {
     if (this.view.type === "assembly") this.writeHash(this.view, this.values, path);
     else {
       this.selection = path;
+      this.downloadError = null;
       this.changed();
     }
+  }
+
+  /** The node paths of the parts hidden in the assembly shown. */
+  get hidden(): ReadonlySet<string> {
+    return (this.view.type === "assembly" && this.hiddenParts.get(this.view.name)) || NONE_HIDDEN;
+  }
+
+  /** How many of the scene's parts are hidden. */
+  hiddenCount(): number {
+    return this.scene && this.hidden.size ? partPaths(this.scene.root).filter((path) => this.hidden.has(path)).length : 0;
+  }
+
+  visibility(node: NodeData): Visibility {
+    if (!this.hidden.size) return "shown";
+    const paths = partPaths(node);
+    const hidden = paths.filter((path) => this.hidden.has(path)).length;
+    return hidden === 0 ? "shown" : hidden === paths.length ? "hidden" : "partly";
+  }
+
+  /** Hide a node's parts in the 3D view; show them if they are all hidden. */
+  toggleHidden(node: NodeData): void {
+    if (this.view.type !== "assembly") return;
+    const hidden = new Set(this.hidden);
+    const show = this.visibility(node) === "hidden";
+    for (const path of partPaths(node)) {
+      if (show) hidden.delete(path);
+      else hidden.add(path);
+    }
+    this.hiddenParts.set(this.view.name, hidden);
+    this.changed();
+  }
+
+  /** Show every part of the assembly shown again. */
+  showAll(): void {
+    if (this.view.type === "assembly") this.hiddenParts.delete(this.view.name);
+    this.changed();
   }
 
   highlightPart(partId: string | null): void {
@@ -113,15 +172,27 @@ export class Store extends EventTarget {
   }
 
   updateSettings(changes: Partial<Settings>): void {
-    this.settings = { ...this.settings, ...changes };
+    this.settings = { ...this.settings, ...changes, theme: storedTheme(), ui: storedLayout() }; // the theme and the layout are set by their own modules
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    this.changed();
+  }
+
+  /** Set the color theme: "light", "dark" or "system" (the operating system's). Kept in the settings. */
+  setTheme(theme: Theme): void {
+    applyTheme(theme);
+    this.settings = { ...this.settings, theme };
     this.changed();
   }
 
   /** The selected node of the current scene. */
   selectedNode(): NodeData | null {
+    return this.nodeAt(this.selection);
+  }
+
+  /** The current scene's node at a path ("" is the root). */
+  nodeAt(path: string): NodeData | null {
     if (!this.scene) return null;
-    for (const node of walk(this.scene.root)) if (node.path === this.selection) return node;
+    for (const node of walk(this.scene.root)) if (node.path === path) return node;
     return null;
   }
 
@@ -161,6 +232,27 @@ export class Store extends EventTarget {
       if (this.plates?.query === key) this.plates = { query: key, data: null, error: String((error as Error).message ?? error) };
     }
     this.changed();
+  }
+
+  /** Fetch a file and have the browser save it. Fetched, not linked: making it can take a while and fail. */
+  async download(url: string): Promise<void> {
+    if (this.downloading.has(url)) return;
+    this.downloading.add(url);
+    this.downloadError = null;
+    this.changed();
+    try {
+      const { name, blob } = await fetchFile(url);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000); // the browser may still be reading it
+    } catch (error) {
+      this.downloadError = `The download failed:\n${error instanceof Error ? error.message : String(error)}`;
+    } finally {
+      this.downloading.delete(url);
+      this.changed();
+    }
   }
 
   async partInfo(id: string): Promise<PartInfo> {
@@ -240,12 +332,19 @@ export class Store extends EventTarget {
   }
 
   async reload(): Promise<void> {
+    this.reloading = true;
+    this.reloadFailed = false;
+    this.changed();
     try {
       this.generation = (await api.reload()).generation;
       this.sourcesChanged = false;
       await this.refresh();
     } catch (error) {
+      this.reloadFailed = true;
       this.fail(error);
+    } finally {
+      this.reloading = false;
+      this.changed();
     }
   }
 
@@ -266,6 +365,11 @@ export class Store extends EventTarget {
   private async poll(): Promise<void> {
     try {
       const status = await api.status();
+      this.lastChecked = new Date();
+      if (this.statusUnknown) {
+        this.statusUnknown = false;
+        this.changed();
+      }
       if (status.generation !== this.generation) {
         this.generation = status.generation;
         await this.refresh();
@@ -276,7 +380,11 @@ export class Store extends EventTarget {
         this.changed();
       }
     } catch {
-      // the server is gone or busy: try again later
+      // the server is gone or busy: try again later; the status is not known meanwhile
+      if (!this.statusUnknown) {
+        this.statusUnknown = true;
+        this.changed();
+      }
     }
   }
 
@@ -310,6 +418,7 @@ export class Store extends EventTarget {
     this.values = values;
     this.selection = rest.join("/");
     this.highlight = new Set();
+    this.downloadError = null;
     if (!sameView) this.scene = null;
     this.changed();
     if (!sameView || !sameValues) await this.loadScene();
@@ -385,6 +494,11 @@ export function* walk(node: NodeData): Generator<NodeData> {
   for (const child of node.children ?? []) yield* walk(child);
 }
 
+/** The paths of the parts in a node (its own, if it is a part). */
+function partPaths(node: NodeData): string[] {
+  return [...walk(node)].filter((n) => n.kind === "part").map((n) => n.path);
+}
+
 /** The parent path of a node ("" for the root's children). */
 export function parentPath(path: string): string {
   const at = path.lastIndexOf("/");
@@ -393,7 +507,7 @@ export function parentPath(path: string): string {
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"), theme: storedTheme(), ui: storedLayout() };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

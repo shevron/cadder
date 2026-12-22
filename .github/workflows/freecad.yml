@@ -1,0 +1,47 @@
+# The tests that need FreeCAD, run on demand (Actions > FreeCAD tests > Run workflow). They are
+# skipped in `ci.yml`, which installs no FreeCAD; run this before merging a change to
+# `cadder.freecad`, `gui_document.xml` or the CPSK addon, and after a new FreeCAD release.
+# FreeCAD comes from conda-forge (no official container image exists); its Python needs lxml.
+name: FreeCAD tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      freecad:
+        description: FreeCAD version (conda-forge); 26.3 is the one the tests were written against
+        default: "26.3"
+
+permissions:
+  contents: read
+
+jobs:
+  freecad:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v10.4.2  # publishes no major-version tag
+        with:
+          enable-cache: true
+      # the same system libraries as ci.yml (OCP and VTK link to GL)
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgl1 libegl1 libosmesa6
+      - uses: mamba-org/setup-micromamba@v3.2.1
+        with:
+          environment-name: freecad
+          create-args: freecad=${{ inputs.freecad }} lxml
+          condarc: |
+            channels: [conda-forge]
+          cache-environment: true
+          init-shell: none
+      - name: Find FreeCAD (CADDER_FREECAD_BIN_DIR)
+        run: |
+          echo "CADDER_FREECAD_BIN_DIR=$MAMBA_ROOT_PREFIX/envs/freecad/bin" >> "$GITHUB_ENV"
+          "$MAMBA_ROOT_PREFIX/envs/freecad/bin/freecadcmd" --version
+      # test_freecad.py starts FreeCAD's GUI itself, off screen (QT_QPA_PLATFORM=offscreen)
+      - run: uv run --all-extras python -m pytest tests/test_freecad.py tests/test_cpsk_freecad.py tests/test_tools.py -rs

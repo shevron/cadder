@@ -4,15 +4,14 @@ in mm."""
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pythonscad import cube, cylinder, hull, linear_extrude, square
-
+from cadder.cad import cube, cylinder, hull, linear_extrude, square
 from cadder.component import HandleSet
 from cadder.handles import Handle, face_handle
 from cadder.hardware.model import DOWN, UP, Hardware, axial_handle
 from cadder.naming import VEND, num
 
 if TYPE_CHECKING:
-    from pythonscad import Solid
+    from cadder.cad import Solid
 
 
 @dataclass(frozen=True)
@@ -102,15 +101,15 @@ class Nema17(Hardware):
         outline = square([spec.width - 2 * spec.chamfer] * 2, center=True).offset(delta=spec.chamfer, chamfer=True)
         body = linear_extrude(outline, height=self.length).translate([0, 0, -self.length])
         holes = [
-            cylinder(d=3, h=spec.hole_depth + 1, fn=12).translate(
+            cylinder(d=3, h=spec.hole_depth + 1).translate(
                 [sx * spec.hole_pitch / 2, sy * spec.hole_pitch / 2, -spec.hole_depth]
             )
             for sx in (-1, 1)
             for sy in (-1, 1)
         ]
         flat = cube([5, 10, 16]).translate([spec.shaft_dia / 2 - spec.shaft_flat, -5, spec.shaft_length - 15])
-        shaft = cylinder(d=spec.shaft_dia, h=spec.shaft_length, fn=24) - flat
-        boss = cylinder(d=spec.boss_dia, h=spec.boss_height, fn=48)
+        shaft = cylinder(d=spec.shaft_dia, h=spec.shaft_length) - flat
+        boss = cylinder(d=spec.boss_dia, h=spec.boss_height)
         return (body - holes).color("#2a2a2a") | (boss | shaft).color("Silver")
 
     def standard_handles(self) -> dict[str, HandleSet]:
@@ -163,7 +162,7 @@ class ServoFt90m(Hardware):
         length, width, height = spec.body
         body = cube([length, width, height]).translate([-length / 2, -width / 2, 0])
         tab_holes = [
-            cylinder(d=spec.hole_dia, h=spec.tab_thickness + 2, fn=12).translate(
+            cylinder(d=spec.hole_dia, h=spec.tab_thickness + 2).translate(
                 [sx * spec.hole_pitch / 2, 0, spec.tab_z - 1]
             )
             for sx in (-1, 1)
@@ -171,8 +170,8 @@ class ServoFt90m(Hardware):
         tab_plate = cube([spec.tab_length, width, spec.tab_thickness])
         tabs = tab_plate.translate([-spec.tab_length / 2, -width / 2, spec.tab_z]) - tab_holes
         shaft_x = length / 2 - spec.shaft_offset
-        gear_housing = cylinder(d=width, h=spec.top_height, fn=32).translate([shaft_x, 0, height])
-        spline = cylinder(d=4.8, h=spec.shaft_height, fn=16).translate([shaft_x, 0, height + spec.top_height])
+        gear_housing = cylinder(d=width, h=spec.top_height).translate([shaft_x, 0, height])
+        spline = cylinder(d=4.8, h=spec.shaft_height).translate([shaft_x, 0, height + spec.top_height])
         return (body | tabs | gear_housing).color("RoyalBlue") | spline.color("White")
 
     def standard_handles(self) -> dict[str, HandleSet]:
@@ -219,15 +218,13 @@ class ServoHorn(Hardware):
     def build(self) -> Solid:
         spec = FT90M_SPEC
         thickness = spec.horn_thickness
-        hub = cylinder(d=spec.horn_center_dia, h=thickness, fn=32)
+        hub = cylinder(d=spec.horn_center_dia, h=thickness)
         arm = hull(
-            cylinder(d=spec.horn_center_dia, h=thickness, fn=32),
-            cylinder(d=3.4, h=thickness, fn=24).translate([spec.horn_length - 1.7, 0, 0]),
+            cylinder(d=spec.horn_center_dia, h=thickness),
+            cylinder(d=3.4, h=thickness).translate([spec.horn_length - 1.7, 0, 0]),
         )
-        center = cylinder(d=spec.horn_center_dia, h=spec.horn_center_raise, fn=32).translate(
-            [0, 0, -spec.horn_center_raise]
-        )
-        holes = [cylinder(d=1.2, h=thickness + 2, fn=12).translate([radius, 0, -1]) for radius in horn_hole_radii()]
+        center = cylinder(d=spec.horn_center_dia, h=spec.horn_center_raise).translate([0, 0, -spec.horn_center_raise])
+        holes = [cylinder(d=1.2, h=thickness + 2).translate([radius, 0, -1]) for radius in horn_hole_radii()]
         return ((hub | arm | center) - holes).color("WhiteSmoke")
 
     def standard_handles(self) -> dict[str, HandleSet]:
@@ -294,8 +291,8 @@ class TubularMotor(Hardware):
         return self.head_dia or 1.4 * self.dia
 
     def build(self) -> Solid:
-        head = cylinder(d=self.head, h=self.head_length, fn=48)
-        body = cylinder(d=self.dia, h=self.length - self.head_length, fn=48).translate([0, 0, self.head_length])
+        head = cylinder(d=self.head, h=self.head_length)
+        body = cylinder(d=self.dia, h=self.length - self.head_length).translate([0, 0, self.head_length])
         motor = head.color("WhiteSmoke") | body.color("Silver")
         if self.manual_override:
             eye = cylinder(d=12, h=6, fn=6).translate([0, 0, -6])

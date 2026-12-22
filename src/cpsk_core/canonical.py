@@ -1,7 +1,5 @@
 """Canonical constraint placement (spec §11.4): every constraint nested under one primitive."""
 
-from __future__ import annotations
-
 from cpsk_core.document import Comment, Document, Element, Node
 from cpsk_core.reader import OPERANDS
 
