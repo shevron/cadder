@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.6 |
+| **Version** | 0.7 |
 | **Created** | 2026-12-07 |
 | **Updated** | 2026-12-22 |
 | **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
@@ -44,10 +44,10 @@ Models get more complex and analyses longer, and some should not run on one's ow
 **It doesn't depend on other work on the checks.** A faster solver or contact search moves the size from
 which a task is worth sending. It doesn't remove the reasons above, so neither waits for the other.
 
-**Small tasks stay local (decided).** A small part takes about 10 s locally and a large bracket
-30-40 s with pictures ([`guide/fem.md`](../guide/fem.md)). Offloading adds the start of a machine, the
-installation of the solver and two transfers: probably more than a minute on a cloud node. So a node
-that isn't local is offered only for tasks whose estimated local time exceeds a threshold
+**Small tasks stay local (decided).** A small part takes about 10 s locally and a large bracket 30-40 s with
+pictures ([`guide/fem.md`](../guide/fem.md)). Offloading adds the start of a machine, the installation of
+the solver and two transfers: probably more than a minute on a cloud node. So a node that isn't local is
+offered only for tasks that would take longer than a threshold locally, the wait in the local queue included
 (`min_local_seconds`, default 120 s; §8), unless the user insists. The estimate says *"local about 12 min,
 gcp about 4 min, about $0.05"* and also *"local is faster"* when it is.
 
@@ -131,7 +131,7 @@ user, and no process that outlives a command.
 
 So the `Dispatcher` is a class, used inside each cadder process. It has the `submit` of a node, so the code
 that makes a task doesn't know whether it talks to a node or to the dispatcher. When the user names a node,
-there is nothing to choose and the dispatcher isn't used.
+it is the only one that the dispatcher asks. It also decides what follows when a run fails (§10).
 
 **How it learns what a node can do: it asks, for each task.**
 
@@ -177,9 +177,10 @@ some point another node's offer is better. Two things are needed for it:
 - **The pool's files say how long each job is expected to take,** and not only its memory, and the local
   offer counts the cores that running solves already use. The pool limits memory only.
 
-**What it doesn't do.** It decides once, when a task is submitted: a task isn't moved, split over nodes or run
-twice. A place where many users share machines has a scheduler of its own (Slurm, Kubernetes); that whole
-cluster is then *one* node here, and its queue shows as `wait_s`.
+**What it doesn't do.** It decides when a task is submitted, and again only if the run is lost (§10.2): a
+running task isn't moved, split over nodes or run twice at once. A place where many users share machines has
+a scheduler of its own (Slurm, Kubernetes); that whole cluster is then *one* node here, and its queue shows
+as `wait_s`.
 
 ## 4. Packaging
 
@@ -271,7 +272,10 @@ of the folder. It doesn't know which node it runs on.
 
 **Errors keep their types.** A task kind lists the errors its caller reacts to, and `wait()` raises the
 same one. Anything that goes wrong with the node itself (no quota, a failed installation, a lost
-connection) is a `NodeError`, so that it is never taken for a result of the computation.
+machine) is a `NodeError`, so that it is never taken for a result of the computation (§10).
+
+**The signed manifest of `output/` is written last.** With it the output is complete; without it there is no
+output, whatever else is in the folder.
 
 ## 5. What a cloud backend provides
 
@@ -282,14 +286,14 @@ connection) is a `NodeError`, so that it is never taken for a result of the comp
 | `setup`, `doctor` | make the resources that stay (they must cost nothing when idle); check credentials, permissions and quota, and explain each failure with its fix |
 | `machines` | the sizes it offers (vCPU, memory, disk), with their prices |
 | `upload`, `download`, `delete` | the folder of a run |
-| `launch`, `poll`, `cancel` | one run, on one of `machines`, with a timeout |
+| `launch`, `poll`, `cancel` | one run, on one of `machines`, with a timeout; `poll` says whether it waits, runs or has ended, and how it ended (§10.1) |
 | `used(since)` | the machine time of all cadder's runs since then, from the provider's own records |
 
 A service is fit to be a backend if it also keeps four promises, on which §6 and §10 rely:
 
 1. **It stops a run at its timeout by itself,** whatever happens to cadder or the user's computer.
 2. **It bills nothing between runs.**
-3. **It records each run's start and end,** and cadder can read them.
+3. **It records each run's start and end, and whether somebody stopped it,** and cadder can read that.
 4. **Data left behind goes away by itself** (a bucket's lifecycle rule or the like).
 
 A virtual machine that cadder starts and has to stop itself breaks the first one: a crash at the wrong
@@ -435,6 +439,7 @@ secrets), the user's `~/.config/cadder/compute.toml`. Limits are read only from 
 node = "local"                   # a node's name, "ask" or "auto"; "local" unless the user opts in
 min_local_seconds = 120          # a task estimated to be done locally sooner than this stays local
 usd_per_hour_saved = 5           # "auto": what it is worth to have a result an hour earlier (§8.3)
+max_attempts = 2                 # runs of a task whose machine is lost: 1 for no retry (§10.2)
 
 [tool.cadder.compute.nodes.gcp]  # "gcp" is the user's name for it
 backend = "google-cloud-run"
@@ -525,7 +530,7 @@ leaves the computer only if it can't run there; the higher it is, the more speed
   doesn't count.
 - **Estimates are wrong at first.** The score uses the middle of the range. An error costs some waiting or
   some cents, never more than the limits allow, and each run improves the next estimate (§7.3).
-- **A run that fails** isn't sent to the next node by itself: `--fallback-local` (§10) stays the user's choice.
+- **After a failed run** the dispatcher decides again only in the cases of §10.2.
 
 ## 9. The first cloud backend: Google Cloud
 
@@ -564,8 +569,15 @@ Storage API instead. Nothing above the backend changes.
 CalculiX's files would take memory from the solver. Cloud Run jobs can have an
 [ephemeral disk](https://docs.cloud.google.com/run/docs/configuring/jobs/ephemeral-disk) instead: 10 GiB per
 run and 100 GiB per region without asking for quota, for about $0.0001 per GiB and hour. The worker uses
-it for both. Google warns that a job with one is not moved to another host during maintenance, so a long
-run is more likely to be stopped.
+it for both. The price is reliability: Cloud Run
+[moves](https://docs.cloud.google.com/run/docs/configuring/task-timeout) a running job to another host during
+maintenance, but not one with such a disk. So a long run can lose its machine (§10).
+
+**How a run ended.** An execution's record says whether it was `CANCELLED` or `DELETED`, or ended with an error
+([reasons](https://docs.cloud.google.com/run/docs/reference/rest/v2/Condition)). Batch has
+[exit codes](https://docs.cloud.google.com/batch/docs/troubleshooting) for a preempted, silent or rebooted
+machine (50001 to 50003) and for the timeout (50005). What Cloud Run reports for a timeout, a lost machine and
+exhausted memory is less clear from its documentation, so phase 0 provokes each and writes it down.
 
 **Setup.** Credentials are **Application Default Credentials** (`gcloud auth application-default login`, or
 a service-account key in `GOOGLE_APPLICATION_CREDENTIALS`); cadder stores no secrets. `cadder compute setup`
@@ -579,7 +591,7 @@ equivalent `gcloud` commands; `--yes` for scripts):
 - one **job** per machine size, `cadder-worker-4c16g` (a typical bracket) and `cadder-worker-8c32g` (fine
   meshes, bonded checks, many cases). By the estimate of §7.3 one CalculiX run fits up to about 2 M
   unknowns (3 per node) in the first and 3.2 M in the second. A job *definition* costs nothing when idle;
-  the run id, key and timeout come with each execution. No retries.
+  the run id, key and timeout come with each execution. Cloud Run's own retries (3 by default) are off (§10.2).
 
 `doctor` checks the extra, credentials, project and region, enabled APIs (`run`, `storage`), the user's
 permissions (run the jobs with overrides, act as the service account, use the bucket), bucket and jobs, and
@@ -601,19 +613,94 @@ per run, with 240 000 vCPU-seconds and 450 000 GiB-seconds free per month
 ([source](https://cloud.google.com/run/pricing), read 2026-12-22). Storage and network for a few MB for
 under a day are rounded to zero, and the output says so.
 
-## 10. Cleanup, failure and cancellation
+## 10. Failures, retries and cleanup
 
-- **After a run:** the worker deletes the inputs once it has copied them, and the node deletes the run's
-  folder once it has the result. The machine is gone when the worker exits. What `setup` made remains and
-  costs nothing. So do the provider's records, which hold times and settings but no model data.
-- **Ctrl-C or a crash of cadder:** leaving the `Run` cancels it and cleans up. If cadder is killed outright,
-  the provider stops the run at its timeout and removes the data within a day (§5). `cadder compute clean`
-  sweeps what is left, and records from before the current month, and lists what it removed.
-- **A run that fails.** A solver error is handled as it is locally (§7.1). After a timeout or running out
-  of memory on the fine mesh the coarse results are kept and the verdict is INCONCLUSIVE. Any other
-  failure, a `NodeError` included, means that the check could not be run: INCONCLUSIVE
-  with the reason and the log tail, and no verdict recorded. `--fallback-local`
-  re-runs locally. No silent fallback.
+Three parts, each with its own question:
+
+- **The node finds out what happened.** Only it knows its provider or connection. It returns the result, or
+  raises the computation's own error or a `NodeError` with the cause.
+- **The dispatcher decides whether to try again, and where.** It is the only place that does: not the node, not
+  the provider, not the FEM runner.
+- **The caller** (the FEM runner) reacts to the computation's errors as it does today (§7.1), and sees a
+  `NodeError` only when the dispatcher has given up.
+
+### 10.1 What can happen, and how it is noticed
+
+Two sources say how a run went: the **folder** and the **provider's record**. The folder comes first: a
+complete, signed output is a result, even if the machine was stopped a moment later. Without one, the record
+says why.
+
+| what happened | how it is noticed | what follows |
+|---|---|---|
+| the computation failed (a solver error) | a signed `error.json` | raised with its type. Never retried: the same input gives the same error |
+| **the machine was lost:** maintenance, a crash, a reboot, a preempted Spot machine | the run has ended before its timeout, with no signed output, and nobody stopped it | **tried once more** (§10.2) |
+| **somebody stopped or deleted it,** in the provider's console or with its tools | the record says so | not retried: it was meant. The message says that it was stopped from outside |
+| it reached its timeout | the record, or the time it ran | not retried: it would take as long again. The message names the setting |
+| it ran out of memory | the record, or the worker's `stats.json` | not retried: the message suggests the next larger machine. If the provider doesn't tell this from a lost machine, it counts as lost, and the message after the second time names both |
+| it couldn't start: no quota or permission, no image, a failed installation | `launch` fails, or an `error.json` of the first script | not retried there. The node refuses tasks for 10 minutes, with that reason, so that 20 checks don't each pay to find it out |
+| the output is damaged | its signature or a digest is wrong | downloaded once more, then an error |
+| **the provider can't be reached:** the network is down, or the computer was asleep | `poll` fails | **not a failure:** see below |
+
+**A run that can't be reached is not a run that failed.** It goes on without us, and its result waits in the
+folder. So the node keeps asking, less and less often, and says so in the log. It gives up only when the run
+must have ended: at its launch plus its timeout plus some margin. Closing the laptop's lid during a run is
+therefore harmless. A second run is never started while the first one's state is unknown: both would be paid.
+
+**The same holds for a launch without an answer.** Before trying again, the node looks for the run's id among
+the provider's runs.
+
+**A machine that is told to stop** gets a signal first (10 seconds before, on Cloud Run). The worker then stops
+the solver and writes an `error.json` that says so. That is a hint for the log; it can't know the reason, and a
+crash gives no signal, so nothing depends on it.
+
+### 10.2 Retries
+
+**Only a lost machine is worth a retry:** it is the one failure that says nothing about the task and is
+unlikely to happen again. A task is plain data and changes nothing outside its folder, so running it twice is
+safe.
+
+- **Once** (`max_attempts = 2`). A second loss in a row is more likely a cause we don't see, such as memory.
+- **A retry is a new run:** its own id, folder and key, so that a late first run can't touch the second's
+  output. It passes the guard (§6) like any other, and the first one's time stays counted. If a limit is in
+  the way, the error says both.
+- **The dispatcher asks for offers again.** With `auto` the retry can go to another node, the local one
+  included, since the user left the choice to cadder. So can a task whose node couldn't start it: nothing has
+  run yet. With a named node it stays there, and only `--fallback-local` allows the local one.
+- **The provider's own retries are off.** The guard counts a run's timeout once, and a provider would apply it
+  to each attempt.
+- **It starts from the beginning.** Continuing a contact search from its last pass is possible in principle, but
+  not worth its complexity for runs of minutes. It would be the next step if runs of hours get lost.
+
+**Nothing is silent.** The log has a line for each attempt, and the report lists them with their node, time and
+end. What the check then says depends on whether the failure tells something about the part:
+
+- **Out of time or memory:** as after the same failure locally. On the fine mesh the coarse results are kept
+  and the verdict is INCONCLUSIVE.
+- **Anything else** (lost, stopped, not started): the check could not be run. It is INCONCLUSIVE with the reason
+  and the tail of the log, but **no verdict is recorded**, so `--stale` takes it up again. Coarse results stay in
+  the check's folder to look at.
+
+### 10.3 Machines that cadder doesn't manage
+
+A `RemoteNode` (later) has no provider that keeps the promises of §5, so its worker has to:
+
+- it runs detached from the connection, so a dropped one doesn't end it, and a new one finds its folder;
+- it gets the deadline with the launch and stops itself;
+- it touches a file in the folder every half minute. That is how the node tells a slow run from a dead one, once
+  it can reach the machine again.
+
+A machine that stays unreachable until the deadline counts as lost. The rules above are the same.
+
+### 10.4 Cleanup
+
+- **After a run,** however it ended: the worker deletes the inputs once it has copied them, and the node deletes
+  the run's folder once it has the result or has given up. The machine is gone when the worker exits. What
+  `setup` made remains and costs nothing. So do the provider's records, which hold times and settings but no
+  model data.
+- **Ctrl-C or a crash of cadder:** leaving the `Run` cancels it and cleans up. If the provider can't be reached
+  then, or cadder is killed outright, the run stops at its timeout and its data is removed within a day (§5);
+  its time stays reserved in the ledger until then. `cadder compute clean` sweeps what is left, and records from
+  before the current month, and lists what it removed.
 - **Records:** the report says where the solve ran (node, machine, seconds, cadder and CalculiX
   versions); `fem/verdicts.toml` is unchanged in format, because the same check was done.
 
@@ -666,10 +753,11 @@ Before phase 6 or a second provider, that is weighed again.
 7. **Where do the user's limits live** if the user has several cadder projects: one user-level
    file (shared, strict) as proposed, or per project?
 
-8. **Does the 120 s threshold count the wait** in the local queue? It was decided for the time a task takes.
-   With many checks at once, a 90 s solve can wait for minutes. *Recommend counting it (§8.3).*
+8. ~~**Does the 120 s threshold count the wait** in the local queue?~~ — *decided: yes (the owner,
+   2026-12-22).*
 9. **What is an hour worth** by default (`usd_per_hour_saved`)? It only matters with `auto`. For comparison,
    an hour on 8 vCPU / 32 GiB costs about $0.75. *Recommend 5.*
+10. **One retry after a lost machine, and none after anything else** (§10.2)? *Recommend yes.*
 
 Left for later on purpose: `RemoteNode`'s protocol, and any choice of node beyond §8.3 (labels, priorities).
 
@@ -683,17 +771,18 @@ It gets the next free ID in the [decision log](../decisions.md) when it is accep
 > each for an offer (time and price) and weighs them by the user's rule; there is no scheduling service. A
 > task packs itself into a folder and the node decides how the folder travels, so neither knows the other.
 > Nothing leaves the computer unless a command asks for it. Time limits are checked before a launch
-> against the provider's own records and the run's worst-case timeout, which the provider enforces. The
-> first task is the FEM solve (`solve_cases`); meshing, judging and pictures stay local. The first cloud
-> backend is Google Cloud Run.
+> against the provider's own records and the run's worst-case timeout, which the provider enforces. A run
+> whose machine was lost is tried once more, as a new run under the same limits; no other failure is
+> retried, and a run that can't be reached isn't taken for a failed one. The first task is the FEM solve
+> (`solve_cases`); meshing, judging and pictures stay local. The first cloud backend is Google Cloud Run.
 
 ## 14. Plan
 
 | phase | what | done when |
 |---|---|---|
-| 0 | **Spike, by hand** (no cadder code): a Cloud Run job on `python:3.14-slim`, with the bucket mounted and an ephemeral disk, that installs the environment (§7.3) and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | the start's time, scaling, memory per unknown, price, the speed of mount and disk, the PaStiX gain and the difference from the local results are measured; the machine sizes, the first backend (Cloud Run or Batch) and mount or download are settled, and the threshold is confirmed or brought back to the owner |
+| 0 | **Spike, by hand** (no cadder code; it also cancels, deletes, starves and times out a run, §9): a Cloud Run job on `python:3.14-slim`, with the bucket mounted and an ephemeral disk, that installs the environment (§7.3) and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | the start's time, scaling, memory per unknown, price, the speed of mount and disk, the PaStiX gain and the difference from the local results are measured; the machine sizes, the first backend (Cloud Run or Batch) and mount or download are settled, and the threshold is confirmed or brought back to the owner |
 | 1 | **Tasks and the local node:** `ComputationTask`, `ComputationNode` with its offers, `LocalNode`, the package, the worker; `SolveTask` and `RunOptions.node` | FEM checks run through `LocalNode` with unchanged results and time; the fixture part gives an equal `Solved` through the package and a worker process; a changed file, a wrong signature and another version are refused |
-| 2 | **The cloud node and the dispatcher, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, settings; `Dispatcher`, the expected times in the memory pool; a fake backend for tests | tests of the guard (spent, reserved, worst case, races), of the cleanup after success, failure, Ctrl-C and a killed client, and of the choice: the table of §8.3, and many processes that start at once spread over two nodes |
+| 2 | **The cloud node and the dispatcher, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, settings; `Dispatcher`, the expected times in the memory pool; a fake backend for tests | tests of the guard (spent, reserved, worst case, races), of each row of §10.1 (the fake backend can fail in all these ways), of the retry and the cleanup, with Ctrl-C and a killed client, and of the choice: the table of §8.3, and many processes that start at once spread over two nodes |
 | 3 | **Google Cloud Run:** `cadder.compute.google`, the `gcp` extra, `cadder compute …` | the REST layer is tested against a fake HTTP server; `selftest` passes on the owner's account |
 | 4 | **FEM on it:** `--node` with `ask` and `auto`, `--estimate`, calibration | `--stale` with `auto` on a real project uses both nodes and is done sooner than locally; real parts checked in the cloud, one of them with push-only supports: same verdicts, and criteria as close as phase 0 says to expect |
 | 5 | `docs/design/compute.md` and its row in the design index, [`design/fem.md`](../design/fem.md), [`guide/fem.md`](../guide/fem.md) (Running a check), the reference (`make cli-reference`, environment variables, API pages), `cadder-project` skill and `fem-analyst` text, the decision (§13) in [`decisions.md`](../decisions.md) | docs and `make check test` green |
