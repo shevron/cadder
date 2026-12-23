@@ -8,12 +8,11 @@ own process (:mod:`cadder.studio.worker`).
 import dataclasses
 import hashlib
 import inspect
-import itertools
 import json
 import math
 import re
 import struct
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -185,17 +184,16 @@ def _matrix(matrix: Matrix) -> list[list[float]]:
 def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
     """Everything the information panel shows about a part: its serialized form, fields,
     size, mass estimate, handles and where it is defined."""
-    points, _ = part.solid().mesh()
-    low = np.min(np.asarray(points), axis=0) if points else np.zeros(3)
-    high = np.max(np.asarray(points), axis=0) if points else np.zeros(3)
-    volume = _volume(part)
+    vertices, faces = part.solid().mesh()
+    points = np.asarray(vertices, dtype=float).reshape(-1, 3)
+    volume = _volume(points, np.asarray(faces, dtype=int).reshape(-1, 3))
     info: dict[str, object] = {
         "id": ids.id(part),
         **_part_label(part),
         "data": part.to_dict(),
         "fields": part_fields(part),
         "volume_mm3": round(volume, 1),
-        "bbox": [[round(float(v), 3) for v in low], [round(float(v), 3) for v in high]],
+        "bbox": _box(points) if len(points) else [[0.0] * 3, [0.0] * 3],
         "source": _source(part, project.root),
         "handles": [_handle_dict(name, found) for name, found in part.all_handles().items()],
         "registered": part.name in project.parts() and project.parts()[part.name] == part,
@@ -203,22 +201,63 @@ def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
     }
     if isinstance(part, MaterialPart):
         info["material"] = part.material.name
-        info["mass_g"] = round(volume / 1000 * part.material.density_g_cm3, 1)
+        info["mass_g"] = round(_grams(volume, part), 1)
     if isinstance(part, PrintedPart):
         info["profile"] = part.profile.name
         info["build_direction"] = list(part.build_direction)
     return info
 
 
-def _volume(part: Part) -> float:
-    points, faces = part.solid().mesh()
-    total = 0.0
-    for face in faces:
-        a = points[face[0]]
-        for i, j in itertools.pairwise(face[1:]):
-            b, c = points[i], points[j]
-            total += float(np.dot(a, np.cross(b, c)))
-    return total / 6
+def assembly_info(model: AssemblyModel, mesh: Callable[[Part], bytes]) -> dict[str, object]:
+    """What the information panel shows about an assembly besides its scene: its size in its own
+    frame, mass estimate and materials. ``mesh`` gives a part's :func:`mesh_bytes`.
+
+    Reference geometry (:attr:`~cadder.part.PartKind.REFERENCE`) doesn't count. The mass is that of
+    the parts whose material data (density) is known; ``unweighed`` is how many have none.
+    """
+    measured: dict[Part, tuple[np.ndarray, float]] = {}
+    corners: list[np.ndarray] = []
+    materials: set[str] = set()
+    mass, unweighed = 0.0, 0
+    for placed in model.walk():
+        part = placed.part
+        if not part.kind.listed:
+            continue
+        if part not in measured:
+            points, faces = _mesh_arrays(mesh(part))
+            measured[part] = points, _volume(points, faces)
+        points, volume = measured[part]
+        if len(points):
+            matrix = np.asarray(placed.placement, dtype=float)
+            moved = points @ matrix[:3, :3].T + matrix[:3, 3]
+            corners += [moved.min(axis=0), moved.max(axis=0)]
+        if isinstance(part, MaterialPart):
+            materials.add(part.material.name)
+            mass += _grams(volume, part)
+        else:
+            unweighed += 1
+    return {
+        "bbox": _box(np.asarray(corners)) if corners else None,
+        "mass_g": round(mass, 1) if materials else None,
+        "unweighed": unweighed,
+        "materials": sorted(materials),
+    }
+
+
+def _box(points: np.ndarray) -> list[list[float]]:
+    """The lowest and the highest corner of the points' bounding box."""
+    return [[round(float(v), 3) for v in corner] for corner in (points.min(axis=0), points.max(axis=0))]
+
+
+def _volume(points: np.ndarray, faces: np.ndarray) -> float:
+    """The volume (mm³) inside a closed triangle mesh."""
+    a, b, c = (points[faces[:, i]] for i in range(3))
+    return float(np.einsum("ij,ij->", a, np.cross(b, c))) / 6
+
+
+def _grams(volume_mm3: float, part: MaterialPart) -> float:
+    """The mass of ``volume_mm3`` of the part's material."""
+    return volume_mm3 / 1000 * part.material.density_g_cm3
 
 
 def _source(part: Part, root: Path) -> dict[str, object] | None:
@@ -271,6 +310,15 @@ def mesh_bytes(part: Part) -> bytes:
     ]
     data = b"".join(out)
     return data + b"\0" * (-len(data) % 4)
+
+
+def _mesh_arrays(data: bytes) -> tuple[np.ndarray, np.ndarray]:
+    """The vertices and triangles of :func:`mesh_bytes`."""
+    vertices, triangles, _ = struct.unpack_from("<3I", data, len(MESH_MAGIC))
+    start = len(MESH_MAGIC) + struct.calcsize("<3I")
+    points = np.frombuffer(data, "<f4", vertices * 3, start).reshape(-1, 3).astype(float)
+    faces = np.frombuffer(data, "<u4", triangles * 3, start + vertices * 12).reshape(-1, 3)
+    return points, faces
 
 
 def _uncolored(rgba: Iterable[float]) -> bool:

@@ -7,6 +7,7 @@ const LABELS: Record<string, string> = {
   size: "Size",
   volume: "Volume",
   material: "Material",
+  materials: "Materials",
   mass: "Mass",
   profile: "Print profile",
   print_profile: "Print profile",

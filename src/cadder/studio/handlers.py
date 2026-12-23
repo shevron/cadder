@@ -5,8 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from cadder import layout
-from cadder.assembly import Assembly
+from cadder.assembly import Assembly, AssemblyModel
 from cadder.fem.report import fem_state
+from cadder.part import Part
 from cadder.project import load_project
 from cadder.studio import downloads, scene
 from cadder.studio.sources import NotFoundError, source_folders, sources_hash
@@ -38,6 +39,10 @@ class Handlers:
         assembly, known = self._find_assembly(name, values)
         return scene.assembly_scene(assembly, known, self.ids, self.project.ledger())
 
+    def _assembly_info(self, name: str, values: Mapping[str, float], path: str) -> dict[str, object]:
+        """Size, mass and materials of the assembly, or of its sub-assembly at ``path``."""
+        return scene.assembly_info(self._submodel(name, values, path), self._mesh_of)
+
     def _plates(self, name: str, values: Mapping[str, float], printer: Printer) -> dict[str, object]:
         return layout.layout_dict(self._layout(name, values, printer), self.ids.id)
 
@@ -50,17 +55,21 @@ class Handlers:
 
     def _assembly_download(self, name: str, key: str, values: Mapping[str, float], path: str) -> downloads.Download:
         """The assembly, or its sub-assembly at ``path``, as a file of the format ``key``."""
-        assembly, known = self._find_assembly(name, values)
-        try:
-            model = assembly.model(**known).submodel(path)
-        except KeyError as error:
-            raise NotFoundError(error.args[0]) from None
+        model = self._submodel(name, values, path)
         return downloads.assembly_download(self.project, model, path.rpartition("/")[2] or name, key)
 
     def _layout(self, name: str, values: Mapping[str, float], printer: Printer) -> layout.Layout:
         assembly, known = self._find_assembly(name, values)
         bed, height, gap = printer
         return layout.pack(layout.printed_parts(assembly.model(**known)), bed, gap, height)
+
+    def _submodel(self, name: str, values: Mapping[str, float], path: str) -> AssemblyModel:
+        """The assembly built with ``values``, or its sub-assembly at ``path``."""
+        assembly, known = self._find_assembly(name, values)
+        try:
+            return assembly.model(**known).submodel(path)
+        except KeyError as error:
+            raise NotFoundError(error.args[0]) from None
 
     def _find_assembly(self, name: str, values: Mapping[str, float]) -> tuple[Assembly, dict[str, float]]:
         """The assembly, and those of ``values`` that are its parameters."""
@@ -84,7 +93,10 @@ class Handlers:
         return str(self.project.path("fem"))
 
     def _mesh(self, part_id: str) -> bytes:
-        part = self._find(part_id)
+        return self._mesh_of(self._find(part_id))
+
+    def _mesh_of(self, part: Part) -> bytes:
+        """The part's mesh, from the cache if it is there."""
         path = self.cache_dir / self.sources / f"{scene.fingerprint(part)}.mesh"
         if path.is_file():
             return path.read_bytes()

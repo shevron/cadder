@@ -137,6 +137,14 @@ export interface PartInfo extends PartLabel {
   build_direction?: number[];
 }
 
+/** An assembly's size, mass and materials (scene.assembly_info); reference geometry doesn't count. */
+export interface AssemblyInfo {
+  bbox: [number[], number[]] | null; // in the assembly's own frame (null: no geometry)
+  mass_g: number | null; // of the parts whose density is known (null: there are none)
+  unweighed: number; // how many parts have no known density
+  materials: string[];
+}
+
 /** A part on a print plate: its footprint's corner at x, y on the bed (mm), turned 90° or not. */
 export interface PlacedData {
   part: string; // the part's id
@@ -250,6 +258,8 @@ export const api = {
   project: () => json<ProjectData>("api/project"),
   assembly: (name: string, values: Record<string, number>) =>
     json<SceneData>(`api/assembly/${encodeURIComponent(name)}?values=${encodeURIComponent(JSON.stringify(values))}`),
+  assemblyInfo: (name: string, values: Record<string, number>, path: string) =>
+    json<AssemblyInfo>(`api/assembly/${encodeURIComponent(name)}/info?${new URLSearchParams({ values: JSON.stringify(values), path })}`),
   part: (id: string) => json<PartInfo>(`api/part/${encodeURIComponent(id)}`),
   mesh: async (id: string) => decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
   plates: (query: PlatesQuery) => json<PlatesData>(platesUrl(query, "plates")),
