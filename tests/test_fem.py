@@ -1497,7 +1497,7 @@ def lever_part(pin: Support) -> PrintedPart:
 def lever_solid():
     """The lever: 90 x 20 x LEVER_THICKNESS, its hole at the origin."""
     bar = cube([90, 20, LEVER_THICKNESS]).translate([-10, -10, 0])
-    return bar - cylinder(d=PIN_DIA, h=LEVER_THICKNESS + 2, fn=32).translate([0, 0, -1])
+    return bar - cylinder(d=PIN_DIA, h=LEVER_THICKNESS + 2).translate([0, 0, -1])
 
 
 #: The hole's wall, short of its ends so that it takes no face of the lever's top or bottom.

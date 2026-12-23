@@ -295,7 +295,7 @@ class TubularMotor(Hardware):
         body = cylinder(d=self.dia, h=self.length - self.head_length).translate([0, 0, self.head_length])
         motor = head.color("WhiteSmoke") | body.color("Silver")
         if self.manual_override:
-            eye = cylinder(d=12, h=6, fn=6).translate([0, 0, -6])
+            eye = cylinder(d=12, h=6, sides=6).translate([0, 0, -6])
             motor = motor | eye.color("#2a2a2a")
         return motor
 

@@ -8,6 +8,10 @@ build123d (OpenCASCADE) for exact solids and manifold3d for meshes.
 **Why a facade:** a project's parts outlive the library behind them. The geometry library has been
 replaced once without rewriting any part.
 
+For the same reason there is **no documented way through it** to the build123d object, such as a `.native`
+property (C21): a part that used one would depend on an API that cadder doesn't control. What a part needs and
+the facade lacks is added to the facade.
+
 ## Meshes first, the B-rep when needed
 
 A `Solid` has two forms:
@@ -59,8 +63,8 @@ diff and the FEM geometry hashes rely on it.
 
 ## Differences from OpenSCAD
 
-- Circles are exact. `fn=` above 8 is ignored with a deprecation warning; up to 8 it makes a polygon
-  (`fn=6` for a nut).
+- Circles are exact, so there is no `fn=`. A regular polygon is asked for by name: `sides=` of `circle` and
+  `cylinder`, 3 or more (`sides=6` for a nut), inscribed in the circle with a corner on +x.
 - `linear_extrude` has no `twist` or `scale`, `polygon` no `paths`, and `scale` is uniform.
 - A 3D hull is faceted in the B-rep too; a 2D one is exact.
 

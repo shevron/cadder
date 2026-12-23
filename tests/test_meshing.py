@@ -38,7 +38,7 @@ def cove_block() -> Solid:
     wall = cube([WIDTH, 6, 16]).translate([0, WALL_Y, 0])
     corner = cube([WIDTH, COVE_RADIUS + 0.01, COVE_RADIUS + 0.01]).translate([0, WALL_Y - COVE_RADIUS, PLATE - 0.01])
     cove = (
-        cylinder(r=COVE_RADIUS, h=WIDTH + 2, fn=COVE_FACETS)
+        cylinder(r=COVE_RADIUS, h=WIDTH + 2, sides=COVE_FACETS)
         .rotate([0, 90, 0])
         .translate([-1, WALL_Y - COVE_RADIUS, PLATE + COVE_RADIUS])
     )

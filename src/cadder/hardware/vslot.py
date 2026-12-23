@@ -224,7 +224,7 @@ class EccentricSpacer(Hardware):
         spec = ECCENTRIC_SPEC
         body = (
             cylinder(d=spec.boss_dia, h=spec.boss_length).translate([0, 0, -spec.boss_length])
-            | cylinder(d=spec.hex_across_corners, h=spec.length, fn=6)
+            | cylinder(d=spec.hex_across_corners, h=spec.length, sides=6)
             | cylinder(d=spec.boss_dia, h=spec.stack)
         )
         bore = cylinder(d=spec.bore, h=20).translate([spec.offset, 0, -5]).rotate([0, 0, self.rot])
