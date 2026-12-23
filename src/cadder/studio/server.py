@@ -5,6 +5,7 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 |---|---|
 | ``GET /api/project`` | name, parts, assemblies (with parameters), their trees, settings defaults, download formats |
 | ``GET /api/assembly/{name}?values={json}`` | the tree, placements, connections, BOM, problems |
+| ``GET /api/assembly/{name}/info?values=&path=`` | its size, mass and materials (or those of a sub-assembly) |
 | ``GET /api/part/{id}`` | the part's information (handles, size, mass, source) |
 | ``GET /api/part/{id}/fem?geometry=false`` | its FEM state (:func:`cadder.fem.report.fem_state`) |
 | ``GET /api/part/{id}/fem?geometry=true`` | the same with its current geometry compared (an export: seconds; cached) |
@@ -118,6 +119,10 @@ def create_app(
     @app.get("/api/assembly/{name}")
     def assembly(name: str, values: str = Query("{}", description="parameter values as a JSON object")) -> Any:
         return ask("assembly", name, _values(values))
+
+    @app.get("/api/assembly/{name}/info")
+    def assembly_info(name: str, values: str = "{}", path: str = "") -> Any:
+        return ask("assembly_info", name, _values(values), path)
 
     @app.get("/api/assembly/{name}/plates")
     def plates(

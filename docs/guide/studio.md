@@ -32,8 +32,12 @@ parameters.
 | Selected | Shown |
 |---|---|
 | A part | Size, handles, material and print data, connections, its FEM verdict |
-| An assembly | Problems, bill of materials, print plates |
-| A sub-assembly | Problems, bill of materials |
+| An assembly | Size, materials, mass, problems, bill of materials, print plates |
+| A sub-assembly | Size, materials, mass, problems, bill of materials |
+
+**Mass** is an estimate: every part solid, at its material's density. An assembly's leaves out the parts of
+unknown density, such as most bought ones, and says how many they are. Its size is along its own axes, at the
+current parameters. Reference geometry counts in neither.
 
 **Show on its own** opens a part without its assembly.
 

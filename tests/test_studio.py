@@ -86,6 +86,33 @@ def test_part_info_and_mesh(client):
     assert len(data) == -(-(16 + 12 * vertices + 12 * triangles + 16 * colors + 2 * triangles) // 4) * 4
 
 
+def test_assembly_info_has_size_mass_and_materials(client):
+    def info(name, **params):
+        response = client.get(f"/api/assembly/{name}/info", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def mass(part):
+        return client.get(f"/api/part/{_part_id(client, part)}").json()["mass_g"]
+
+    slide = info("slide")
+    assert slide["materials"] == ["petg"]
+    assert slide["unweighed"] == 3  # the bought rail and two screws
+    assert slide["mass_g"] == pytest.approx(sum(map(mass, ("sled", "cover", "tab", "tab_right"))), abs=0.3)
+    assert slide["bbox"][0][0] == 0 and slide["bbox"][1][0] == 100  # the sled is within the rail's length
+    sled = info("slide", path="sled")
+    assert sled["mass_g"] == slide["mass_g"] and sled["unweighed"] == 2
+    assert sled["bbox"][1][0] - sled["bbox"][0][0] == pytest.approx(20)
+    assert client.get("/api/assembly/slide/info", params={"path": "rail"}).status_code == 404  # a part
+
+
+def test_assembly_info_leaves_out_reference_geometry(client):
+    stack = client.get("/api/assembly/stack/info").json()
+    assert stack["materials"] == ["petg", "steel"]
+    assert stack["unweighed"] == 1  # the leg only names its material; the floor doesn't count
+    assert stack["bbox"][1][0] - stack["bbox"][0][0] < 60  # the floor is 60 wide
+
+
 def test_unknown_names_are_404(client):
     assert client.get("/api/assembly/nothing").status_code == 404
     assert client.get("/api/part/nothing").status_code == 404

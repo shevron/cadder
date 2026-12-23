@@ -40,6 +40,8 @@ A part is meshed once however many instances it has.
   drag into the latest value.
 - Meshes are a small binary format (`scene.mesh_bytes`: positions, indices, a palette and a color index
   per triangle), cached in `build/studio/meshes/` by a hash of the sources and the part's fields.
+- An assembly's size and mass (`scene.assembly_info`) need every part's mesh, so they are a request of their
+  own. They are computed from the cached meshes, and the page asks once the view has loaded them.
 - A part's id is its name as a slug, with a number when different parts share a name.
 
 ## Front end
