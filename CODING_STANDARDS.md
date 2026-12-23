@@ -32,7 +32,7 @@ process of a project is in [its guide](docs/guide/working-process.md), cadder's 
   the constant's own name. One or two letters are fine only in a very narrow scope
   (comprehensions, short loops, temporaries) or where the short name is the convention, such
   as coordinate letters (`x`, `y`, `z`, `u`, `v`). The wider the scope, the more descriptive
-  the name. Allowed abbreviations: names set by a library (such as OpenSCAD's `fn`),
+  the name. Allowed abbreviations: names set by a library (such as OpenSCAD's `r` and `h`),
   `min`, `max`, `id`, `dia` (diameter), `tol` (tolerance), `rect` (rectangle) and unit
   suffixes (`_mm`, `_mpa`, `_g`, `_deg`). Names that belong to a file format or external
   interface (CPSK, TOML keys, `--json` output, the CLI) keep their spelling.
@@ -246,9 +246,8 @@ building blocks are in [Setting up a project](docs/guide/project-setup.md#buildi
 - Each part module starts with a docstring: purpose, required hardware (with
   quantities), print settings (material, layer height, infill, orientation). A part defined as a
   `PrintedPart` names its print profile instead of repeating the settings.
-- Circles are exact: **don't pass `fn=`** (deprecated and ignored above 8).
-  The one exception is a regular polygon, `fn` up to 8: `cylinder(d=across_corners, h=t, fn=6)` is a
-  hex nut.
+- Circles are exact: there is no facet count to set. A regular polygon or prism is a `circle` or
+  `cylinder` with `sides`: `cylinder(d=across_corners, h=thickness, sides=6)` is a hex nut.
 - 3D booleans and hulls are computed on meshes; their exact B-rep is built only for STEP
   export, the FreeCAD export and the FEM export. So a `cadder.cad.BooleanError`, which means
   OpenCASCADE cannot compute a boolean, appears in `cadder step`, `cadder freecad` and

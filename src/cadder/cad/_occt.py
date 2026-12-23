@@ -8,8 +8,8 @@ made, and builds its exact B-rep from that only when something needs it: STEP ex
 and extrusions are B-rep solids from the start, and 2D sketches are B-rep faces throughout.
 
 Colors are kept per face: a face a boolean splits keeps its color, a face a tool makes takes
-the tool's, as OpenSCAD does. ``fn=`` is accepted and ignored: circles are exact in the B-rep,
-and the tessellation tolerance (``CADDER_MESH_TOL``) says how finely meshes cut them.
+the tool's, as OpenSCAD does. There is no ``fn=``: circles are exact in the B-rep, and the
+tessellation tolerance (``CADDER_MESH_TOL``) says how finely meshes cut them.
 
 Known differences from OpenSCAD (``docs/design/geometry.md``): round holes are exact, not
 polygons; ``linear_extrude`` has no twist or scale.
@@ -26,7 +26,6 @@ import math
 import numbers
 import os
 import tempfile
-import warnings
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeIs
@@ -104,27 +103,10 @@ __all__ = [
 ]
 
 
-#: ``fn`` up to this builds the regular polygon (a hex nut is ``fn=6``); more is a facet count
-POLYGON_FN_MAX = 8
-
-
-def _polygon_fn(fn: int | None) -> int | None:
-    """The side count when ``fn`` asks for a polygon; otherwise warn that ``fn`` is deprecated
-    (circles are exact here) and return ``None``."""
-    if fn is None:
-        return None
-    if fn <= POLYGON_FN_MAX:
-        return fn
-    warnings.warn(
-        "fn= above 8 is ignored by the OCCT backend (circles are exact) and is deprecated",
-        DeprecationWarning,
-        stacklevel=3,
-    )
-    return None
-
-
 def _regular_polygon(radius: float, sides: int) -> Face:
-    """A regular polygon with its first corner on +x, as OpenSCAD makes a circle of ``fn`` facets."""
+    """A regular polygon inscribed in a circle of ``radius``, its first corner on +x."""
+    if sides < 3:
+        raise ValueError(f"a regular polygon has at least 3 sides, not {sides}")
     corners = [
         (radius * math.cos(2 * math.pi * i / sides), radius * math.sin(2 * math.pi * i / sides), 0.0)
         for i in range(sides)
@@ -781,33 +763,35 @@ def cylinder(
     d: float | None = None,
     d1: float | None = None,
     d2: float | None = None,
-    fn: int | None = None,
+    sides: int | None = None,
 ) -> Solid:
     """A cylinder or cone along +z from the origin (``center``: centered on it), with OpenSCAD's
     arguments: ``r1``/``d1`` and ``r2``/``d2`` are the radii of the two ends, each taking
     ``r``/``d`` when not given. Without those, the bottom radius is 1 and the top one equals
-    the bottom one."""
-    sides = _polygon_fn(fn)
+    the bottom one.
+
+    ``sides`` makes it a regular prism instead, with that many sides (3 or more): the radius or
+    diameter is then the one across its corners, the first of which is on +x. A hex nut is
+    ``cylinder(d=across_corners, h=height, sides=6)``."""
     both_ends = r if r is not None else (d / 2 if d is not None else None)
     start = r1 if r1 is not None else (d1 / 2 if d1 is not None else both_ends)
     start = 1.0 if start is None else start
     end = r2 if r2 is not None else (d2 / 2 if d2 is not None else both_ends)
     end = start if end is None else end
     if math.isclose(start, end):  # OpenCASCADE takes no cone with equal radii
-        if sides:
+        if sides is not None:
             return linear_extrude(Solid(_regular_polygon(start, sides), flat=True), height=h, center=center)
         shape = b3d.Solid.make_cylinder(start, h)
     else:
-        if sides:
-            raise NotImplementedError("a polygonal cone is not supported by the OCCT backend")
+        if sides is not None:
+            raise NotImplementedError("a cone with sides (a pyramid) is not supported")
         shape = b3d.Solid.make_cone(start, end, h)
     solid = Solid(shape)
     return solid.translate([0, 0, -h / 2]) if center else solid
 
 
-def sphere(r: float | None = None, d: float | None = None, fn: int | None = None) -> Solid:
+def sphere(r: float | None = None, d: float | None = None) -> Solid:
     """A sphere centered on the origin."""
-    _polygon_fn(fn)
     return Solid(b3d.Solid.make_sphere(r if r is not None else (d / 2 if d is not None else 1.0)))
 
 
@@ -820,11 +804,11 @@ def square(size: float | Vec = 1, center: bool = False) -> Solid:
     return sketch.translate([-width / 2, -height / 2]) if center else sketch
 
 
-def circle(r: float | None = None, d: float | None = None, fn: int | None = None) -> Solid:
-    """A 2D circle centered on the origin."""
+def circle(r: float | None = None, d: float | None = None, sides: int | None = None) -> Solid:
+    """A 2D circle centered on the origin; with ``sides`` (3 or more), the regular polygon inscribed
+    in it, its first corner on +x."""
     radius = r if r is not None else (d / 2 if d is not None else 1.0)
-    sides = _polygon_fn(fn)
-    if sides:
+    if sides is not None:
         return Solid(_regular_polygon(radius, sides), flat=True)
     return Solid(b3d.Face(b3d.Wire.make_circle(radius)), flat=True)
 
@@ -868,17 +852,12 @@ def multmatrix(objects: Solid | Sequence[Solid], m: Sequence[Sequence[float]]) -
 def rotate_extrude(
     sketch: Solid | Sequence[Solid],
     angle: float = 360,
-    fn: int | None = None,
     convexity: int | None = None,
 ) -> Solid:
     """A 2D sketch (or a list of them, united) revolved about the z axis, as OpenSCAD does it: the
     sketch's x is the radius and its y becomes z; ``angle`` (degrees) is measured from +x,
     counterclockwise (clockwise if negative), and 360 or more is a full turn. The sketch must lie
     on one side of the axis (x ≥ 0, or x ≤ 0)."""
-    if _polygon_fn(fn):
-        raise NotImplementedError(
-            "a rotate_extrude of fn <= 8 (a polygonal turn) is not supported by the OCCT backend"
-        )
     flat = sketch if isinstance(sketch, Solid) else union(*sketch)
     bounds = flat.shape.bounding_box()
     if bounds.min.X < -1e-6 and bounds.max.X > 1e-6:
@@ -915,7 +894,6 @@ def linear_extrude(
     scale: float | None = None,
     convexity: int | None = None,
     slices: int | None = None,
-    fn: int | None = None,
 ) -> Solid:
     """A 2D sketch (or a list of them, united) extruded ``height`` along +z (``center``: about z = 0)."""
     if twist or (scale not in (None, 1)):
@@ -1196,11 +1174,10 @@ def _corners(face: Face) -> list[tuple[float, float]]:
 # --- sketches and files ------------------------------------------------------------------------
 
 
-def osimport(path: str, fn: int | None = None) -> Solid:
+def osimport(path: str) -> Solid:
     """A 2D sketch from an SVG file: 1 user unit = 1 mm, the viewBox's bottom-left corner is the
     origin. Every closed outline is a filled area however it is painted (an unclosed one only if
     it is filled); sub-paths of one element cut holes, and separate elements are united."""
-    _polygon_fn(fn)
     if Path(path).suffix.lower() != ".svg":
         raise ValueError(f"osimport reads SVG files here, not {Path(path).suffix}")
     faces = _import_svg(path)

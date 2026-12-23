@@ -39,7 +39,6 @@ def box(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float) -> Sol
 
 def load_sketch(
     path: str | Path,
-    fn: int | None = None,
     *,
     params: Mapping[str, float | str] | None = None,
     strict: bool = False,
@@ -62,8 +61,7 @@ def load_sketch(
     errors (:class:`cadder.cpsk.CpskSolveError`).
 
     A sketch normally lives next to the module that uses it:
-    ``load_sketch(Path(__file__).with_name("vslot_2020.svg"))``. ``fn`` sets the
-    facet count of curves (default: the importer's own, about 28 per circle).
+    ``load_sketch(Path(__file__).with_name("vslot_2020.svg"))``.
     """
     path = Path(path).resolve()  # the importer needs an absolute path
     if not path.is_file():
@@ -73,7 +71,7 @@ def load_sketch(
         path, offset = _solve_cpsk(path, params or {}, strict)
     elif params:
         raise ValueError(f"params are only valid for .cpsk sketches, not {path.name}")
-    sketch = osimport(str(path)) if fn is None else osimport(str(path), fn=fn)
+    sketch = osimport(str(path))
     return sketch.translate([*offset, 0]) if offset != (0.0, 0.0) else sketch
 
 

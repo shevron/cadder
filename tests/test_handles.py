@@ -27,7 +27,7 @@ IDENTITY = handle([0, 0, 0])
 @pytest.mark.parametrize("rotation", [(0, 0, 0), (90, 0, 0), (-90, 0, 0), (0, -90, 0), (0, 0, 90)])
 def test_align_to_handle_matches_rotate_and_translate(rotation):
     """``align(handle(p, r))`` places a part exactly like ``rotate(r).translate(p)``."""
-    part = cylinder(d=2, h=5, fn=16).translate([0.5, 0, 0])
+    part = cylinder(d=2, h=5).translate([0.5, 0, 0])
     expected = bounding_box(part.rotate(list(rotation)).translate([1, 2, 3]))
     actual = bounding_box(part.align(handle([1, 2, 3], rotation)))
     assert [*actual[0], *actual[1]] == pytest.approx([*expected[0], *expected[1]], abs=1e-9)
@@ -49,7 +49,7 @@ def _plate_with_hole(size: float = 3) -> Part:
     return Part(
         name="plate",
         description="",
-        builder=lambda: cube([20, 20, 5]) - cylinder(d=size + 0.4, h=7, fn=16).translate([10, 10, -1]),
+        builder=lambda: cube([20, 20, 5]) - cylinder(d=size + 0.4, h=7).translate([10, 10, -1]),
         handles={"hole": Handle(face_handle([10, 10, 5], (0, 0, 1)), "hole", size, symmetric=True)},
     )
 

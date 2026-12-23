@@ -8,7 +8,6 @@ before (#41), so they are OpenSCAD's: boxy shapes agree to rounding, round ones 
 import json
 import math
 import time
-import warnings
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -228,12 +227,28 @@ def test_the_mesh_faces_outward() -> None:
     assert volume == pytest.approx(24)
 
 
-def test_fn_is_deprecated_on_the_occt_backend() -> None:
-    with pytest.warns(DeprecationWarning, match="fn="):
-        _occt.cylinder(d=3, h=5, fn=32)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        _occt.cylinder(d=3, h=5)
+@pytest.mark.parametrize("sides", [3, 6, 8, 9, 16])
+def test_sides_make_a_regular_polygon_or_prism_of_any_count(sides: int) -> None:
+    radius, height = 5, 4
+    area = sides / 2 * radius**2 * math.sin(math.tau / sides)
+
+    outline = _occt.circle(r=radius, sides=sides)
+    assert len(outline.mesh()[0]) == sides
+    assert outline_area(outline)[0] == pytest.approx(area)
+
+    prism = _occt.cylinder(d=2 * radius, h=height, sides=sides, center=True)
+    assert len(prism.shape.faces()) == sides + 2
+    volume, low, high = stats(prism)
+    assert volume == pytest.approx(area * height)
+    assert high[0] == pytest.approx(radius)  # a corner on +x
+    assert (low[2], high[2]) == pytest.approx((-height / 2, height / 2))
+
+
+@pytest.mark.parametrize("sides", [0, 2])
+def test_a_polygon_has_at_least_three_sides(sides: int) -> None:
+    for build in (_occt.circle, _occt.cylinder):
+        with pytest.raises(ValueError, match="at least 3 sides"):
+            build(d=3, sides=sides)
 
 
 def test_an_oversized_difference_of_many_tools_is_one_fast_operation() -> None:

@@ -333,7 +333,7 @@ class HexBolt(_StockLength, Hardware):
         return ("HEX", "ISO4017", self.spec, self.grade)
 
     def build(self) -> Solid:
-        head = cylinder(d=metric(self.size).nut_across_corners, h=HEX_HEAD_HEIGHT[self.size], fn=6)
+        head = cylinder(d=metric(self.size).nut_across_corners, h=HEX_HEAD_HEIGHT[self.size], sides=6)
         shank = cylinder(d=self.size, h=self.length).translate([0, 0, -self.length])
         return (head | shank).color("Silver")
 
@@ -367,7 +367,7 @@ class HexNut(Hardware):
 
     def build(self) -> Solid:
         metric_size = metric(self.size)
-        body = cylinder(d=metric_size.nut_across_corners, h=metric_size.nut_height, fn=6)
+        body = cylinder(d=metric_size.nut_across_corners, h=metric_size.nut_height, sides=6)
         bore = cylinder(d=self.size, h=metric_size.nut_height + 2).translate([0, 0, -1])
         return (body - bore).color("Silver")
 

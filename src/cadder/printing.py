@@ -108,6 +108,6 @@ def nut_slot(
     across_flats = metric(size).nut_across_flats + tol.nut_slot  # across flats (the print comes out ~0.1 narrow)
     across_corners = across_flats / cos_deg(30)
     thickness = tol.nut_trap_height(size) + extra_thickness
-    hexagon = cylinder(d=across_corners, h=thickness, fn=6).rotate([90, 0, 0]).translate([0, thickness / 2, 0])
+    hexagon = cylinder(d=across_corners, h=thickness, sides=6).rotate([90, 0, 0]).translate([0, thickness / 2, 0])
     walls = cube([across_corners, thickness, reach + EPS]).translate([-across_corners / 2, -thickness / 2, -EPS])
     return (hexagon | walls).rotate(list(_ROTATIONS[axis, entrance]))
