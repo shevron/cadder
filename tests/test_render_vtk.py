@@ -2,6 +2,7 @@
 
 import math
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -218,5 +219,6 @@ def test_the_command_renders_close_ups_of_each_point(tmp_path: Path) -> None:
 def test_a_close_up_that_cannot_be_drawn_is_an_error(args: list[str], message: str, tmp_path: Path) -> None:
     result = run_render(*args, out=tmp_path)
     assert result.returncode != 0
-    assert message in result.stderr and "Traceback" not in result.stderr
+    errors = re.sub(r"\x1b\[[\d;]*m", "", result.stderr)  # styled on GitHub, even though it is no terminal
+    assert message in errors and "Traceback" not in errors
     assert not list(tmp_path.rglob("*.png"))
