@@ -83,10 +83,14 @@ decision log, so the next review doesn't raise them again.
 
 ## Sheet metal
 
+Before designing or changing a part cut from sheet and bent, read `${CLAUDE_PLUGIN_ROOT}/reference/sheet-metal.md`
+(the default rules, and which value wins) and the project's own rules, `docs/sheet-metal.md`
+(`Project.notes["sheet_metal"]`).
+
 For every new or changed part cut from sheet and bent, ask the **`cadder:sheet-metal-expert`** sub-agent
-with the part's name, what changed and any values the project's `docs/sheet-metal.md`
-(`Project.notes["sheet_metal"]`) lacks. It answers ACCEPT, CHANGES REQUIRED or REJECT. Fix and send it the
-changes until it accepts, before the official FEM check; take a REJECT to the owner.
+with the part's name, what changed and any values the project's rules lack. It answers ACCEPT, CHANGES REQUIRED,
+REJECT or NEEDS INPUT. Fix and send it the changes until it accepts, before the official FEM check. Take a REJECT,
+and missing values you don't have, to the owner.
 
 ## FEM
 

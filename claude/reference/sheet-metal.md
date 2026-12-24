@@ -21,7 +21,8 @@ designing or reviewing one. The `cadder:sheet-metal-expert` sub-agent reads it f
 | Inside bend radius `r` | none: must be given (the shop's tooling) |
 | Corner radius | 5 mm |
 | Gap between edges that meet | 0.1 mm |
-| Relief slot: width, length | 1 mm (round end, 0.5 mm radius), 3 mm |
+| Relief slot: width | `t`, and at least 1 mm (round end, radius half the width) |
+| Relief slot: depth past the bend's tangent line | `t` + `r` |
 | Anything else: brake length, die opening, shortest flange, cutting process, finish, joining | not assumed |
 
 A missing value with no default is a question for the owner, not a guess.
@@ -37,17 +38,30 @@ A missing value with no default is a question for the owner, not a guess.
    edges from meeting.
 4. **Edges that should meet, nearly touch:** the gap between meeting edges, and no more. Bending is
    no reason for a wider one.
-   - Two panels **at an angle** meet **outer corner to corner**, not edge to face: each ends at the
-     plane of the other's inner face, so only their inner corner lines face each other, the gap apart,
-     and a `t` x `t` notch stays open outside. Neither edge face rests on the other panel's face, and
-     they don't overlap.
+   - Two panels **at an angle** meet **corner to corner**, not edge to face: each ends at the plane of
+     the other's inner face. Only the corner lines on the inside of the two panels come close, the gap
+     apart; outside them a `t` x `t` notch stays open. Neither edge face rests on the other panel's
+     face, and they don't overlap. In section, for panels at 90 degrees:
+
+     ```text
+          ┌───┐
+          │ B │
+          │   │   inside
+          └───┘┌──────────
+      notch    │ A
+      (t x t)  └──────────
+     ```
+
    - Two panels **in one plane** meet edge to edge, the gap apart.
+   - **The default gap is smaller than a brake's accuracy** (some tenths of a mm), so edges drawn that
+     close may touch or collide when bent. It is what the design aims at: ask the shop what gap it can
+     hold.
 5. **A relief only where one is needed:** where a bend stops and the sheet's edge carries on, straight
    or turning back past the bend line. Where the edge turns away (an outside corner of the blank), the
    bend runs right to the corner and there is no relief. A flange starts and ends where its bend does;
    no flap sticks out past it.
-6. **A relief is a narrow slot square to the bend line,** with a round end, of the stated width and
-   length, starting at the bend's tangent line. No larger, unless there is a stated reason (say,
+6. **A relief is a narrow slot square to the bend line,** with a round end, of the stated width,
+   reaching the stated depth past the bend's tangent line. No larger, unless there is a stated reason (say,
    stress at that spot), recorded in the decision log. Never two reliefs piled on one spot.
 7. **A part standing next to a flange or wall gets as close as bending allows** when the owner wants
    no gap: check the tool can still reach.
@@ -81,8 +95,8 @@ Sources differ, and tooling decides.
 | Inside radius that die forms | about 0.16 `V` |
 | Shortest flange | about 0.7 `V`; some say 3 `t`, or 2 `t` + `r` |
 | Hole or slot edge to bend tangent line | at least 2 `t` + `r` to 2.5 `t` + `r` |
-| Relief width | often `t` or more; a narrower slot needs laser or water jet and a shop that agrees |
-| Relief depth past the tangent line | often more than `r`, or `t` + `r` |
+| Relief width | `t` or more (the default); a narrower slot needs laser or water jet and a shop that agrees |
+| Relief depth past the tangent line | more than `r`, often `t` + `r` (the default) |
 | Flat length of a bend | angle (radians) x (`r` + `K` `t`), with `K` about 0.33 to 0.45 |
 | Brake accuracy | some tenths of a mm and about ±1 degree: a 0.1 mm gap is a design intent, not a promise |
 

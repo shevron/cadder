@@ -65,7 +65,7 @@ It is advice, not a gate.
 
 A part cut from sheet and bent is reviewed by the **`cadder:sheet-metal-expert`** sub-agent (C22): every new
 or changed one, before its official FEM check and before it is handed over or made. Unlike the design review
-it is a gate: it answers accept, changes required, or reject.
+it is a gate: it answers accept, changes required, reject, or needs input (a value is missing).
 
 - **State the values once,** in the project's sheet-metal rules (`docs/sheet-metal.md`, registered as
   `Project.notes["sheet_metal"]`): material, thickness, inside bend radius, and what differs from the defaults
