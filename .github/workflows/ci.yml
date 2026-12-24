@@ -1,4 +1,5 @@
-# `make check`, `make docs-site` and `make test` on every pull request and on every push to master.
+# The checks that a change needs, on every pull request and on every push to master. The documentation is
+# always checked; `ci_scope.py` says from the changed files which of the other jobs run (CONTRIBUTING.md, "CI").
 name: CI
 
 on:
@@ -9,14 +10,35 @@ on:
 permissions:
   contents: read
 
-# a newer push to the same pull request or branch cancels the run still going
+# a newer push to the same pull request cancels the run still going. Never on master: a run there checks
+# only what its own push changed, so the next one doesn't replace it
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Choose the checks
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.scope.outputs.python }}
+      studio: ${{ steps.scope.outputs.studio }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # a pull request is checked out merged into its base, which is the merge's first parent
+      - id: scope
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          python3 .github/ci_scope.py "$BASE" HEAD > scope.txt
+          tee -a "$GITHUB_OUTPUT" < scope.txt
+
   check:
     name: make check
+    needs: scope
+    if: needs.scope.outputs.python == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -29,8 +51,8 @@ jobs:
           enable-cache: true
       - run: make check
 
-  docs-site:
-    name: make docs-site
+  docs:
+    name: make test-docs docs-site
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -40,10 +62,27 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2  # publishes no major-version tag
         with:
           enable-cache: true
+      - run: make test-docs
       - run: make docs-site
+
+  studio:
+    name: make studio
+    needs: scope
+    if: needs.scope.outputs.studio == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: studio-app/package-lock.json
+      - run: make studio
 
   test:
     name: make test
+    needs: scope
+    if: needs.scope.outputs.python == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -68,3 +107,15 @@ jobs:
           key: cadder-tools-${{ runner.os }}-${{ hashFiles('src/cadder/tools.py', 'src/cadder/fem/install.py') }}
       - run: uv run --all-extras cadder fem-setup
       - run: make test
+
+  # the one check to require of a pull request: the jobs it doesn't need are skipped
+  result:
+    name: CI result
+    needs: [scope, check, docs, studio, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "Every check that this change needs passed"
