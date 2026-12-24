@@ -69,7 +69,8 @@ python-preference = "only-system"  # use the pyenv interpreter (.python-version)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["freecad-addon/CPSK", "docs"]  # the FreeCAD addon's package, tested without FreeCAD; cli_reference
+# the FreeCAD addon's package, tested without FreeCAD; cli_reference; ci_scope
+pythonpath = ["freecad-addon/CPSK", "docs", ".github"]
 addopts = "-ra"
 
 [tool.ruff]
