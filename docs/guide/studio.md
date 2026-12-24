@@ -44,8 +44,9 @@ current parameters. Reference geometry counts in neither.
 **FEM.** A part with a material shows its recorded verdict, whether it is stale, the latest result's
 criteria and pictures, and **Run the check** ([more](fem.md#running-a-check)).
 
-**Download.** A part as STL (as printed) or STEP; an assembly or sub-assembly as one STEP file or as its
-BOM in CSV.
+**Download.** A part as STEP, a printed one also as STL (as printed); an assembly or sub-assembly as one STEP
+file or as its BOM in CSV. The command for it is
+[`cadder export`](getting-started.md#exporting-files), which also writes an STL of a part that isn't printed.
 
 **Print plates.** **Lay out print plates** packs the assembly's printed parts on beds and offers the STLs.
 The bed, the largest print height and the gap are in Settings (the cog), kept in the browser; the defaults

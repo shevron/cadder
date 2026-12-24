@@ -4,12 +4,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from cadder import layout
+from cadder import formats, layout
 from cadder.assembly import Assembly, AssemblyModel
 from cadder.fem.report import fem_state
 from cadder.part import Part
 from cadder.project import load_project
-from cadder.studio import downloads, scene
+from cadder.studio import scene
 from cadder.studio.sources import NotFoundError, source_folders, sources_hash
 
 #: what plates are laid out for: the bed (x, y), the largest print height (None: any) and the gap
@@ -46,17 +46,25 @@ class Handlers:
     def _plates(self, name: str, values: Mapping[str, float], printer: Printer) -> dict[str, object]:
         return layout.layout_dict(self._layout(name, values, printer), self.ids.id)
 
-    def _plates_zip(self, name: str, values: Mapping[str, float], printer: Printer) -> bytes:
-        return layout.plates_zip(self._layout(name, values, printer))
+    def _plates_zip(self, name: str, values: Mapping[str, float], printer: Printer) -> formats.ExportedFile:
+        return formats.plates_file(self._layout(name, values, printer), name, "stl")
 
-    def _part_download(self, part_id: str, key: str) -> downloads.Download:
+    def _part_download(self, part_id: str, key: str) -> formats.ExportedFile:
         """The part as a file of the format ``key``."""
-        return downloads.part_download(self._find(part_id), key)
+        part = self._find(part_id)
+        try:
+            return formats.part_file(part, key)
+        except formats.UnknownFormatError as error:
+            raise NotFoundError(str(error)) from None
 
-    def _assembly_download(self, name: str, key: str, values: Mapping[str, float], path: str) -> downloads.Download:
+    def _assembly_download(self, name: str, key: str, values: Mapping[str, float], path: str) -> formats.ExportedFile:
         """The assembly, or its sub-assembly at ``path``, as a file of the format ``key``."""
         model = self._submodel(name, values, path)
-        return downloads.assembly_download(self.project, model, path.rpartition("/")[2] or name, key)
+        assembly = formats.NamedAssembly(model, path.rpartition("/")[2] or name, self.project.ledger())
+        try:
+            return formats.assembly_file(self.project, assembly, key)
+        except formats.UnknownFormatError as error:
+            raise NotFoundError(str(error)) from None
 
     def _layout(self, name: str, values: Mapping[str, float], printer: Printer) -> layout.Layout:
         assembly, known = self._find_assembly(name, values)

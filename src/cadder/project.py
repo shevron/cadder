@@ -82,6 +82,7 @@ DEFAULT_OUTPUTS: Mapping[str, str] = {
     "fem": "fem/results",
     "freecad": "freecad",
     "step": "step",
+    "export": "export",
     "drilling": "drawings",
     "build": "build",
     "docs": "build/docs",

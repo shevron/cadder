@@ -20,9 +20,9 @@ import numpy as np
 
 from cadder.assembly import Assembly, AssemblyModel, Instance
 from cadder.bom import bom
+from cadder.formats import ASSEMBLY_FORMATS, PART_FORMATS, NamedAssembly, menu
 from cadder.handles import Handle, compose
 from cadder.part import MaterialPart, Part, PrintedPart, part_fields, plain
-from cadder.studio import downloads
 
 if TYPE_CHECKING:
     from cadder.ledger import IpnLedger
@@ -60,8 +60,7 @@ class PartIds:
 
 def project_summary(project: Project, ids: PartIds) -> dict[str, object]:
     """The project's name, parts (registered ones, by name), assemblies with their
-    parameters, the trees of the assemblies no other one holds (the root's first), and the
-    formats of the Download menus."""
+    parameters, and the trees of the assemblies no other one holds (the root's first)."""
     parts = project.parts()
     assemblies = project.assemblies()
     return {
@@ -78,7 +77,6 @@ def project_summary(project: Project, ids: PartIds) -> dict[str, object]:
         "root_assembly": project.root_assembly,
         "assembly_trees": [tree.to_dict() for tree in project.assembly_trees()],
         "settings": {"bed_mm": list(project.print_bed_mm), "height_mm": project.print_height_mm},
-        "downloads": downloads.menus(),
     }
 
 
@@ -89,6 +87,7 @@ def _part_label(part: Part) -> dict[str, object]:
         "kind": _kind(part),
         "description": part.description,
         "fields": part_fields(part),
+        "downloads": menu(PART_FORMATS, part),
     }
 
 
@@ -111,7 +110,8 @@ def assembly_scene(
         "component": assembly.name,
         "class": "Assembly",
         "placement": _identity(),
-        "children": _children(model, _identity(), "", ids, connections),
+        "downloads": menu(ASSEMBLY_FORMATS, NamedAssembly(model, assembly.name, ledger)),
+        "children": _children(model, _identity(), "", ids, connections, ledger),
     }
     return {
         "name": assembly.name,
@@ -130,7 +130,12 @@ def _identity() -> Matrix:
 
 
 def _children(
-    model: AssemblyModel, frame: Matrix, prefix: str, ids: PartIds, connections: list[dict[str, object]]
+    model: AssemblyModel,
+    frame: Matrix,
+    prefix: str,
+    ids: PartIds,
+    connections: list[dict[str, object]],
+    ledger: IpnLedger | None,
 ) -> list[dict[str, object]]:
     """The nodes of ``model``'s instances, placed by ``frame``; adds its connections."""
     nodes = []
@@ -148,7 +153,10 @@ def _children(
         if instance.model is not None:
             node["kind"] = "assembly"
             node["description"] = instance.component.description
-            node["children"] = _children(instance.model, placement, f"{prefix}{instance.name}/", ids, connections)
+            node["downloads"] = menu(ASSEMBLY_FORMATS, NamedAssembly(instance.model, instance.name, ledger))
+            node["children"] = _children(
+                instance.model, placement, f"{prefix}{instance.name}/", ids, connections, ledger
+            )
         else:
             assert isinstance(instance.component, Part)
             node["kind"] = "part"
@@ -197,7 +205,6 @@ def part_info(part: Part, ids: PartIds, project: Project) -> dict[str, object]:
         "source": _source(part, project.root),
         "handles": [_handle_dict(name, found) for name, found in part.all_handles().items()],
         "registered": part.name in project.parts() and project.parts()[part.name] == part,
-        "stl": part.kind.printed,
     }
     if isinstance(part, MaterialPart):
         info["material"] = part.material.name

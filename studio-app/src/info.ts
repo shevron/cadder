@@ -87,7 +87,7 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData, details:
   const name = store.view.type === "assembly" ? store.view.name : "";
   const actions =
     store.view.type === "assembly"
-      ? renderDownloads(store, "assembly", (key) => assemblyDownloadUrl(name, key, store.values, node.path))
+      ? renderDownloads(store, node.downloads, (key) => assemblyDownloadUrl(name, key, store.values, node.path))
       : nothing;
   return { body, actions };
 }
@@ -152,13 +152,14 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
   const actions = html`${store.view.type === "assembly"
       ? button("Show on its own", { small: true, onClick: () => store.show({ type: "part", id: node.part! }) })
       : nothing}
-    ${renderDownloads(store, "part", (key) => partDownloadUrl(node.part!, key))}`;
+    ${renderDownloads(store, info?.downloads, (key) => partDownloadUrl(node.part!, key))}`;
   return { body, actions };
 }
 
-/** The Download menu: the formats the server offers for a part or an assembly. */
-function renderDownloads(store: Store, of: "part" | "assembly", url: (key: string) => string): TemplateResult {
-  const items = (store.project?.downloads[of] ?? []).map((format: DownloadFormat) => ({ label: format.label, hint: format.hint, url: url(format.key) }));
+/** The Download menu: the formats the server offers for this part or assembly (nothing without any). */
+function renderDownloads(store: Store, formats: DownloadFormat[] | undefined, url: (key: string) => string): TemplateResult | typeof nothing {
+  if (!formats?.length) return nothing;
+  const items = formats.map((format) => ({ label: format.label, hint: format.hint, url: url(format.key) }));
   return downloadMenu(items, items.some((item) => store.downloading.has(item.url)), (chosen) => void store.download(chosen));
 }
 

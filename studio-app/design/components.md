@@ -37,7 +37,7 @@ The Download button of the Details panel: a small secondary button with a caret 
 
 **Use**
 - One per panel, for the files of what is selected. A file that belongs to one section (the print plates' zip) keeps its own Download button there.
-- The server lists the formats (`cadder.studio.downloads`); the page has no list of its own.
+- The server lists the formats of each part and assembly (`cadder.formats`); the page has no list of its own.
 
 **Specs**
 - `wa-dropdown`, `top-start` (the button is at the panel's bottom): `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`.

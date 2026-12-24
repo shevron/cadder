@@ -40,5 +40,5 @@ is computed from the model with the shown parameter values, never from a file.
 
 1. Should a slider drag compute a plan with a small `effort`, or only a button?
 2. Should the plan use the project's inventory of leftovers, and say so? It should not write it.
-3. The studio's Download menu is a table of formats now (`cadder.studio.downloads`). Do the PDF and
+3. The studio's Download menu is a table of formats now (`cadder.formats`). Do the PDF and
    the CSV belong there instead of having endpoints of their own?

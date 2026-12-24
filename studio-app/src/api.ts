@@ -21,6 +21,7 @@ export interface PartLabel {
   kind: PartKind;
   description: string;
   fields: Record<string, unknown>;
+  downloads: DownloadFormat[];
 }
 
 /** A bill of materials (cadder.bom.Bom.to_dict): the assembly's parts with sub-assemblies included. */
@@ -59,10 +60,9 @@ export interface ProjectData {
   root_assembly: string | null; // the assembly that is the whole project, if the project names it
   assembly_trees: AssemblyTreeData[]; // the assemblies no other one holds, as trees (the root's first)
   settings: { bed_mm: [number, number]; height_mm: number | null };
-  downloads: { part: DownloadFormat[]; assembly: DownloadFormat[] };
 }
 
-/** A file format the server offers (cadder.studio.downloads). */
+/** A file format the server offers for a part or an assembly (cadder.formats). */
 export interface DownloadFormat {
   key: string;
   label: string;
@@ -79,6 +79,7 @@ export interface NodeData {
   color?: string | null;
   description?: string;
   part?: string;
+  downloads?: DownloadFormat[]; // an assembly's (a part's are in its label)
   children?: NodeData[];
 }
 
@@ -130,7 +131,6 @@ export interface PartInfo extends PartLabel {
   source: { module: string | null; file: string | null; line: number | null } | null;
   handles: HandleData[];
   registered: boolean;
-  stl: boolean;
   material?: string;
   mass_g?: number;
   profile?: string;

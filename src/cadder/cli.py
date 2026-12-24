@@ -9,6 +9,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder check                 # design checks + key numbers
     cadder stl [NAMES]           # parts → stl/
     cadder step [NAMES]          # parts and assemblies → step/*.step
+    cadder export [NAMES] --format stl,step  # parts and assemblies in the formats named → export/
     cadder render [NAMES]        # parts + assemblies → renders/*.png
     cadder render --inspect      # all views → renders/inspect/<name>_<view>.png
     cadder part --list           # parts with profile, material and FEM state
@@ -317,6 +318,28 @@ def _step_command(
 
     project: Project = ctx.obj
     export_steps(project, names, out, print_frame=print_frame, log=typer.echo)
+
+
+def _export_command(
+    ctx: typer.Context,
+    names: Annotated[
+        list[str] | None, typer.Argument(help="Part or assembly names (default: the assemblies and the made parts).")
+    ] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="Formats, separated by commas: stl, step, bom (assemblies only).")
+    ] = "",
+    out: OutDir = None,
+) -> None:
+    """Export parts and assemblies in one or more formats, into export/.
+
+    Without names, everything is written in those of the formats that fit it: an STL only for printed parts. A
+    part given by name is written in any format a part has. These are the files of the studio's Download menu.
+    """
+    from cadder.formats import export_files
+
+    project: Project = ctx.obj
+    keys = [key.strip().lower() for key in fmt.split(",") if key.strip()]
+    export_files(project, keys, names, out, log=typer.echo)
 
 
 def _render_command(
@@ -877,6 +900,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("check", _check_command),
     ("stl", _stl_command),
     ("step", _step_command),
+    ("export", _export_command),
     ("render", _render_command),
     ("part", _part_command),
     ("fem", _fem_command),
