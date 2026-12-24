@@ -295,11 +295,19 @@ def _filename(response):
     return response.headers["content-disposition"].partition("filename=")[2].strip('"')
 
 
-def test_the_project_lists_the_download_formats(client):
-    menus = client.get("/api/project").json()["downloads"]
-    assert [f["key"] for f in menus["part"]] == ["stl", "step"]
-    assert [f["key"] for f in menus["assembly"]] == ["step", "bom"]
-    assert all(f["label"] and f["hint"] for menu in menus.values() for f in menu)
+def test_every_part_and_assembly_lists_the_formats_that_fit_it(client):
+    def keys(of):
+        assert all(f["label"] and f["hint"] for f in of["downloads"])
+        return [f["key"] for f in of["downloads"]]
+
+    parts = client.get("/api/project").json()["parts"]
+    assert {p["kind"] for p in parts} >= {"printed", "sheet", "purchased", "reference"}
+    for part in parts:
+        assert keys(part) == (["stl", "step"] if part["kind"] == "printed" else ["step"])
+        assert keys(client.get(f"/api/part/{part['id']}").json()) == keys(part)
+    scene_data = client.get("/api/assembly/slide").json()
+    assert all(keys(n) == ["step", "bom"] for n in _walk(scene_data["root"]) if n["kind"] == "assembly")
+    assert {p["name"]: keys(p) for p in scene_data["parts"].values()}["rail"] == ["step"]
 
 
 def test_part_as_step(client, tmp_path):

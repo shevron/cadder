@@ -14,6 +14,7 @@ change them (`Project.outputs`), and most commands take `--out`.
 | [`check`](#check) | Run the design checks and print the project's key numbers. |
 | [`stl`](#stl) | Export the printed parts to STL, into stl/. |
 | [`step`](#step) | Export parts and assemblies to STEP, into step/. |
+| [`export`](#export) | Export parts and assemblies in one or more formats, into export/. |
 | [`render`](#render) | Render parts and assemblies to PNG, into renders/. |
 | [`part`](#part) | Show a part's print profile, material and FEM properties. |
 | [`fem`](#fem) | FEM check of parts, bonded checks and assembly checks (needs the fem extra and `fem-setup`). |
@@ -70,6 +71,22 @@ The files have exact surfaces, names, face colors and placements, and one shape 
 | `names...` | Part or assembly names (default: the assemblies and the made parts). |  |
 | `--out <path>` | Output folder. |  |
 | `--print-frame`, `--no-print-frame` | Export parts as they are printed (default: their model frame). |  |
+
+## `export`
+
+```text
+cadder export [OPTIONS] [names]...
+```
+
+Export parts and assemblies in one or more formats, into export/.
+
+Without names, everything is written in those of the formats that fit it: an STL only for printed parts. A part given by name is written in any format a part has. These are the files of the studio's Download menu.
+
+| Argument or option | What it does | Default |
+|---|---|---|
+| `names...` | Part or assembly names (default: the assemblies and the made parts). |  |
+| `--format <str>` | Formats, separated by commas: stl, step, bom (assemblies only). |  |
+| `--out <path>` | Output folder. |  |
 
 ## `render`
 

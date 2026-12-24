@@ -53,5 +53,6 @@ are not listed are for cadder's own use.
 | [`cadder.render`](render.rst) | STL files and renders |
 | [`cadder.illustrate`](illustrate.rst) | Pictures for instructions |
 | [`cadder.step`](step.rst) | STEP files |
+| [`cadder.formats`](formats.rst) | The export formats of parts, assemblies and print plates |
 | [`cadder.freecad`](freecad.rst) | FreeCAD assemblies |
 | [`cadder.cpsk`](cpsk.rst) | Sketches with constraints |

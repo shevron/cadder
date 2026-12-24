@@ -9,7 +9,7 @@ STL holds the parts as separate bodies (no union)::
     for i, plate in enumerate(layout.plates, 1):
         Path(f"plate_{i}.stl").write_bytes(stl_bytes(plate_mesh(plate)))
 
-Used by ``cadder plates`` and the studio's downloads.
+Used by ``cadder plates`` and the studio's print plates.
 """
 
 import io

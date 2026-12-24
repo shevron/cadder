@@ -47,7 +47,7 @@ A module uses those above it or beside it, not those below (type hints aside).
 | Object model | `handles`, `component`, `materials`, `naming`, `part`, `hardware`, `assembly` |
 | Derived data | `bom`, `ledger`, `cutlist`, `cutplan`, `layout`, `loads` |
 | Project | `project`, `checks` |
-| Outputs | `render`, `step`, `drilling`, `fem`, `freecad`, `diff`, `illustrate`, `docs`, `testing` |
+| Outputs | `render`, `step`, `formats`, `drilling`, `fem`, `freecad`, `diff`, `illustrate`, `docs`, `testing` |
 | Front ends | `cli`, `studio` |
 
 Beside them, `cpsk_core` stands alone (standard library only) with `cadder.cpsk` on top of it, and

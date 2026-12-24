@@ -19,7 +19,6 @@ build worker (imports the project)          jobs: a design diff, a FEM check
 | `server` | Routes (listed in its docstring), watching the sources |
 | `worker`, `handlers` | The subprocess that holds the project, and the requests it answers |
 | `scene` | The model as JSON and meshes; plain functions, no web server |
-| `downloads` | The formats of the Download menus |
 | `diffjob`, `femjob` | Long jobs in subprocesses of their own |
 
 - **Project code runs only in the worker and the jobs.** A crash there doesn't stop the server, and
@@ -64,9 +63,10 @@ STL holds separate bodies, not a union. A part too large for the bed is reported
 
 ## Downloads
 
-`studio.downloads` has a table of formats for parts and one for assemblies. The page builds its menus
-from them and one endpoint serves each table, so a new format is a function that returns bytes and an
-entry in a table.
+`cadder.formats` has a table of formats for parts, one for assemblies and one for print plates, which
+`cadder export` uses too. An entry says for which parts it makes sense, by their kind (C9): an STL only for a
+printed one. The scene lists the formats of each part and assembly, the page builds its menus from that, and one
+endpoint serves each table. So a new format is a function that returns bytes and an entry in a table.
 
 ## FEM
 
