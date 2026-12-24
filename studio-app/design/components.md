@@ -357,7 +357,7 @@ A tree row is one assembly or part in the project tree, with an expand chevron f
 - Indent 20px per level (starting at `space-2`). Assemblies are bold at the first level and carry a chevron; parts do not.
 - Printed parts show the `printed` dot before the name. The tree footer or the tooltip explains the dot, since color alone is not enough: the Parts list also names the kind in the inspector.
 - Selecting a row selects the node in 3D and fills the inspector at once. Keyboard: arrow keys move, Right and Left expand and collapse, Enter selects.
-- An eye at the row's end hides the node's parts in the 3D view and shows them again (`eye.svg`, `eye-off.svg`). An assembly's eye works on all its parts; a single part can then be shown alone. It does not select the row. Keyboard: H on the focused row. Parts of their own (the Parts list) have no eye.
+- An eye at the row's end hides the node's parts in the 3D view and shows them again (`eye.svg`, `eye-off.svg`). An assembly's eye works on all its parts; a single part can then be shown alone. Cmd+click (Ctrl+click off the Mac) shows only the node's parts; again, it goes back to what was hidden before, or shows everything. It does not select the row. Keyboard: H on the focused row, Shift+H to show only it. Parts of their own (the Parts list) have no eye.
 - The row under the filter holds "List hardware" (off: purchased parts leave the tree but stay in the 3D view; remembered) and, while parts are hidden, a ghost "Show all (n)".
 - Matching text from the tree filter is highlighted in `accent-soft`; non-matching rows hide, ancestors of a match stay.
 

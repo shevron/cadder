@@ -74,6 +74,8 @@ export class Store extends EventTarget {
   femPicture: { name: string; path: string; version: string; pictures: string[] } | null = null;
   /** The hidden parts' node paths by assembly: kept while the page is open, replaced on every change. */
   private hiddenParts = new Map<string, ReadonlySet<string>>();
+  /** By assembly, what the last "show only" hid and what was hidden before it. */
+  private beforeOnly = new Map<string, { only: ReadonlySet<string>; before: ReadonlySet<string> }>();
   private femLoading = new Set<string>();
   private femPolling = false;
   private femEpoch = 0; // counts clearFem(): an answer asked for before is dropped
@@ -146,6 +148,33 @@ export class Store extends EventTarget {
       else hidden.add(path);
     }
     this.hiddenParts.set(this.view.name, hidden);
+    this.changed();
+  }
+
+  /** Whether a node's parts are drawn and no others are. */
+  isOnlyShown(node: NodeData): boolean {
+    if (!this.scene) return false;
+    const own = new Set(partPaths(node));
+    return partPaths(this.scene.root).every((path) => this.hidden.has(path) !== own.has(path));
+  }
+
+  /** Show only a node's parts in the 3D view. If that is what is shown, go back to what was hidden
+   * before, or show everything if the parts were hidden one by one. */
+  toggleOnly(node: NodeData): void {
+    if (this.view.type !== "assembly" || !this.scene) return;
+    const name = this.view.name;
+    const last = this.beforeOnly.get(name);
+    // going from one node to another keeps what was hidden before the first; any other change since doesn't
+    const before = last?.only === this.hidden ? last.before : null;
+    if (this.isOnlyShown(node)) {
+      this.hiddenParts.set(name, before ?? NONE_HIDDEN);
+      this.beforeOnly.delete(name);
+    } else {
+      const own = new Set(partPaths(node));
+      const only = new Set(partPaths(this.scene.root).filter((path) => !own.has(path)));
+      this.beforeOnly.set(name, { only, before: before ?? this.hidden });
+      this.hiddenParts.set(name, only);
+    }
     this.changed();
   }
 
