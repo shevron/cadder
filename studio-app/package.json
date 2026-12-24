@@ -20,5 +20,8 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vite-plugin-singlefile": "^2.3.4"
+  },
+  "overrides": {
+    "parse5": "^8.1.1"
   }
 }
