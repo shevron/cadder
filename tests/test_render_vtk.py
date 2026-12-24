@@ -14,8 +14,11 @@ pytest.importorskip("vtk")
 from PIL import Image
 
 from cadder.cad import _occt
-from cadder.render import INSPECT_VIEWS
-from cadder.render_vtk import BACKGROUND, camera_direction, render_png, scene
+from cadder.handles import handle
+from cadder.part import Part
+from cadder.project import Project
+from cadder.render import INSPECT_VIEWS, cut_out, render_close_ups
+from cadder.render_vtk import BACKGROUND, Edges, camera_direction, render_png, scene
 
 FIXTURE = Path(__file__).parent / "fixture"
 
@@ -152,3 +155,68 @@ def test_inspect_renders_every_view(tmp_path: Path) -> None:
     result = run_render("stack", "--inspect", out=tmp_path)
     assert result.returncode == 0, result.stderr
     assert {p.name for p in (tmp_path / "inspect").glob("*.png")} == {f"stack_{v}.png" for v in INSPECT_VIEWS}
+
+
+def test_a_cut_out_is_solid_where_it_was_cut_and_keeps_its_color() -> None:
+    long = _occt.cube([100, 10, 2]).color("Red")
+    far = _occt.cube([5, 5, 5]).translate([80, 0, 0])
+    [piece] = cut_out([long, far], (50, 5, 1), 20)
+    assert piece.volume == pytest.approx(20 * 10 * 2)  # an open cut would enclose no such volume
+    assert piece.position == pytest.approx((40, 0, 0)) and piece.size == pytest.approx((20, 10, 2))
+    assert {tuple(color) for color in scene([piece])[2]} == {(1.0, 0.0, 0.0, 1.0)}
+
+
+def test_a_cut_out_leaves_out_what_only_touches_or_surrounds_the_cube() -> None:
+    touching = _occt.cube([10, 10, 10]).translate([10, 0, 0])
+    frame = _occt.cube([60, 60, 60], center=True) - _occt.cube([40, 40, 40], center=True)
+    assert cut_out([touching], (5, 5, 5), 10) == []
+    assert cut_out([frame], (0, 0, 0), 10) == []
+
+
+def test_edges_are_drawn_when_asked_for(tmp_path: Path) -> None:
+    box = _occt.cube([20, 20, 20]).color([0.8, 0.8, 0.8])
+    render_png([box], tmp_path / "plain.png", INSPECT_VIEWS["iso"])
+    render_png([box], tmp_path / "edges.png", INSPECT_VIEWS["iso"], edges=Edges())
+    dark = [(np.asarray(Image.open(tmp_path / name).convert("L")) < 80).sum() for name in ("plain.png", "edges.png")]
+    assert dark[0] == 0 and dark[1] > 1000
+
+
+def test_a_close_up_takes_its_point_in_the_model_frame(tmp_path: Path) -> None:
+    """A part that is turned for its output: the point is the one its source has."""
+    rod = Part(
+        name="rod",
+        description="",
+        builder=lambda: _occt.cube([100, 4, 4]),
+        print_pose=handle([0, 0, 0], [0, 90, 0]),
+    )
+    project = Project(name="turned", spec="", root=tmp_path, parts=lambda: {"rod": rod}, assemblies=dict)
+    written = render_close_ups(project, "rod", [(98, 2, 2)], 10, tmp_path, log=lambda _: None)
+    assert {p.name for p in written} == {f"rod_at_98_2_2_{view}.png" for view in INSPECT_VIEWS}
+    with pytest.raises(ValueError, match="nothing within"):
+        render_close_ups(project, "rod", [(2, 2, -98)], 10, tmp_path, log=lambda _: None)
+
+
+def test_the_command_renders_close_ups_of_each_point(tmp_path: Path) -> None:
+    result = run_render("stack", "--at", "0,0,0", "--at", "-1,0,2.5", "--size", "12", out=tmp_path)
+    assert result.returncode == 0, result.stderr
+    expected = {f"stack_at_{point}_{view}.png" for point in ("0_0_0", "-1_0_2.5") for view in INSPECT_VIEWS}
+    assert {p.name for p in tmp_path.rglob("*.png")} == expected
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--at", "0,0,0"], "name it"),
+        (["plate", "stack", "--at", "0,0,0"], "name it"),
+        (["plate", "--at", "0,0"], "three numbers"),
+        (["plate", "--at", "0,0,nan"], "three numbers"),
+        (["plate", "--at", "0,0,0", "--size", "0"], "above 0"),
+        (["plate", "--size", "5"], "goes with --at"),
+        (["plate", "--at", "500,0,0"], "nothing within"),
+    ],
+)
+def test_a_close_up_that_cannot_be_drawn_is_an_error(args: list[str], message: str, tmp_path: Path) -> None:
+    result = run_render(*args, out=tmp_path)
+    assert result.returncode != 0
+    assert message in result.stderr and "Traceback" not in result.stderr
+    assert not list(tmp_path.rglob("*.png"))
