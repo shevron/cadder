@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **State** | **DRAFT** |
-| **Version** | 0.2 |
+| **State** | **ACCEPTED** |
+| **Version** | 1.0 |
 | **Created** | 2026-12-24 |
 | **Updated** | 2026-12-24 |
 | **Decisions** | Builds on C4, C9 and C15 ([`decisions.md`](../decisions.md)) |
@@ -85,6 +85,8 @@ Written by cadder: a zip with three small XML files.
 - **Plate:** one file per plate, an object per distinct part and an item per copy, so the slicer shows named, separate
   parts. The 3MF core format has no notion of several plates; OrcaSlicer's and Bambu's own project
   files do, but that is their format and may change.
+- **Default for plates** (decision 5): `cadder plates` writes 3MF, and `--format stl` writes STL. In the studio the plates'
+  format is a setting, 3MF unless changed to STL.
 - **Assembly:** every part in place, sharing meshes as STEP does. A mirror image needs a mesh of its own here
   too.
 
@@ -95,7 +97,7 @@ is a `CIRCLE`. `cadder.outlines` can't be used: it reads the mesh, which is enou
 turns a hole into a polygon.
 
 A pocket or countersink is not in an outline. A part with one still gets its through-cuts, and the
-export says what is missing.
+export says what is missing. It is a warning only (decision 6).
 
 ### 5. Projected views
 
@@ -179,7 +181,8 @@ it. PDF uses `SvgDrawing` and `pdf_bytes` of `cadder.drawing`, as the cut plans 
 
 XS is a few lines, S one module or less, M a module with its own design questions, L several modules.
 
-**Order:** 1, 2, 3, then 4 or 5 by need. 7 fits anywhere.
+**Order:** 1, 2, 3, then 5. 4 stays small and comes when it is needed: how often it will be used isn't known yet. 7
+fits anywhere.
 
 ## Risks
 
@@ -190,7 +193,7 @@ XS is a few lines, S one module or less, M a module with its own design question
 
 ## Decided
 
-By the owner, on 2026-12-24. The rest of the RFC is still a draft.
+By the owner, on 2026-12-24, who then accepted the RFC.
 
 | | Question | Decision |
 |---|---|---|
@@ -198,9 +201,5 @@ By the owner, on 2026-12-24. The rest of the RFC is still a draft.
 | 2 | STL of parts that aren't printed, which the studio offers today | Dropped from the studio's menu; `cadder export` still writes it for a part given by name |
 | 3 | Third or first angle projection | Third by default, a project setting, with the symbol on the sheet |
 | 4 | `left` and `right` of `cadder render --inspect` | Swapped, to match the drawings. It changes what those two files show |
-
-## Open questions
-
-1. **Plates:** 3MF or STL as the default of `cadder plates` and the studio's main button? Recommendation: 3MF, with
-   STL one option away.
-2. **Pockets and countersinks in a DXF:** only a warning, or on a layer of their own? Recommendation: a warning first.
+| 5 | Default format of print plates | 3MF. STL by a setting in the studio and an argument of `cadder plates` |
+| 6 | Pockets and countersinks in a DXF | A warning only for now, to keep the work on DXF small |
