@@ -96,24 +96,16 @@ The hole-to-bend and `K` figures are general shop practice, not checked against 
 
 ## Looking closely
 
-Whole-part renders hide bend ends. Crop the part around **each end of each bend** and look from the
-side and from two angles. A scratch script outside the project (`mktemp -d`):
+Whole-part renders hide bend ends. Cut out **each end of each bend**, and each place where edges meet, and
+look at it from every side:
 
-```python
-import sys, types
-
-sys.modules["lzma"] = types.SimpleNamespace(LZMAFile=object, open=None)  # for Pythons built without lzma
-import pyvista as pv
-from cadder.cad import export
-
-export(solid, "part.stl")  # the part's solid, from the project's own module
-mesh = pv.read("part.stl")
-spot = mesh.clip_box((x - 16, x + 16, y - 16, y + 16, z - 16, z + 16), invert=False).extract_surface()
-plot = pv.Plotter(off_screen=True)
-plot.add_mesh(spot, color="lightgray")
-plot.add_mesh(spot.extract_feature_edges(25), color="black", line_width=2)
-plot.camera_position = "xz"
-plot.screenshot("spot.png")
+```bash
+uv run cadder render NAME --at X,Y,Z --at X,Y,Z --size 20 --out DIR
 ```
 
-Run it from the project's root: `uv run --with pyvista python /path/to/script.py`.
+- **The point** is in the part's model frame, as in its source, in mm. Repeat `--at` for each spot.
+- **`--size`** is the side of the cube that is cut out. A small one shows more: 20 for a bend end or a relief,
+  10 or less for a 0.1 mm gap.
+- **The pictures** are `DIR/inspect/NAME_at_X_Y_Z_VIEW.png`, seven views of each spot. `DIR` is a new folder
+  from `mktemp -d`, outside the project.
+- **The outer faces of a close-up** may be where the cube cut the part, not edges of the sheet.

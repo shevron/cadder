@@ -28,8 +28,10 @@ nowhere, ask for it and stop.
 - Read the part's source and parameters.
 - `uv run cadder render NAME --inspect`, and look at every view.
 - **List every bend** (its two panels, line, length, where it starts and stops) and **every place
-  where two edges meet or nearly meet**. Check each one: crop and look closely, as the background
-  shows. Both sides of a symmetric part count, once you have seen that it is symmetric.
+  where two edges meet or nearly meet**. Check each one in close-ups:
+  `uv run cadder render NAME --at X,Y,Z --size 20 --out DIR`, `DIR` your scratch folder (more under
+  "Looking closely" in the background). Both sides of a symmetric part count, once you have seen
+  that it is symmetric.
 - Measure, don't eyeball: gaps, slot sizes and distances from the parameters or the geometry. For
   true bend radii, export STEP (`uv run cadder export NAME --format step --out DIR`, `DIR` your
   scratch folder) and count its cylindrical faces and radii.
