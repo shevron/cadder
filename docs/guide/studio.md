@@ -49,7 +49,8 @@ BOM in CSV.
 
 **Print plates.** **Lay out print plates** packs the assembly's printed parts on beds and offers the STLs.
 The bed, the largest print height and the gap are in Settings (the cog), kept in the browser; the defaults
-are the project's. The command for it is [`cadder plates`](bom-and-cut-plans.md#print-plates).
+are the project's. An assembly without printed parts doesn't have this section. The command for it is
+[`cadder plates`](bom-and-cut-plans.md#print-plates).
 
 ## Changes
 

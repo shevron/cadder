@@ -127,7 +127,7 @@ How plans are made is in their [design](../design/cutplan.md).
 finds: `plates/<assembly>/plate_N.stl` and `parts.txt`. Parts of another material or print profile go on
 plates of their own. The bed and the largest print height are the project's (`print_bed_mm`,
 `print_height_mm`), or `--bed 220x220`, `--height 200`; `--gap` is the space between parts. The command
-exits with 1 if a part doesn't fit the printer.
+exits with 1 if a part doesn't fit the printer. For an assembly without printed parts it says so and writes nothing.
 
 ## Drilling templates
 

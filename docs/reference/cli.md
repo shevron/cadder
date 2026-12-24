@@ -208,7 +208,7 @@ cadder plates [OPTIONS] {assembly}
 
 Lay out an assembly's printed parts on print beds: one STL per plate and parts.txt.
 
-Each material and print profile gets plates of its own. The files go into plates/\<assembly\>/. Exits with 1 if a part doesn't fit the printer.
+Each material and print profile gets plates of its own. The files go into plates/\<assembly\>/. Exits with 1 if a part doesn't fit the printer. Writes nothing for an assembly without printed parts.
 
 Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 
