@@ -192,6 +192,7 @@ cadder's repository is a Claude Code plugin marketplace with one plugin, `cadder
 |---|---|
 | `cadder:fem-analyst` | A sub-agent: an independent FEM check of one or several parts (C6) |
 | `cadder:design-reviewer` | A sub-agent: advice on simpler and cheaper designs (C16) |
+| `cadder:sheet-metal-expert` | A sub-agent: a manufacturability review of cut-and-bent sheet metal parts (C22) |
 | `cadder-project` | A skill: how to work in a cadder project |
 
 A project enables it in its committed `.claude/settings.json`, which `cadder init` writes:

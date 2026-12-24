@@ -80,6 +80,13 @@ each suggestion taken up late costs new FEM checks. Check its claims, then bring
 with a recommendation; don't apply them unasked. Record rejected ones with their reason in the
 decision log, so the next review doesn't raise them again.
 
+## Sheet metal
+
+For every new or changed part cut from sheet and bent, ask the **`cadder:sheet-metal-expert`** sub-agent
+with the part's name, what changed and any values the project's `docs/sheet-metal.md`
+(`Project.notes["sheet_metal"]`) lacks. It answers ACCEPT, CHANGES REQUIRED or REJECT. Fix and send it the
+changes until it accepts, before the official FEM check; take a REJECT to the owner.
+
 ## FEM
 
 For a structural part that is new or whose load path changed: define or update its

@@ -86,7 +86,7 @@ The reasoning is in the [design of the FEM checks](docs/design/fem.md#principles
 ## The Claude Code plugin
 
 `claude/` is cadder's [Claude Code plugin](docs/guide/project-setup.md#claude-code), listed by
-`.claude-plugin/marketplace.json`: the `cadder:fem-analyst` and `cadder:design-reviewer` sub-agents and the
+`.claude-plugin/marketplace.json`: the `cadder:fem-analyst`, `cadder:design-reviewer` and `cadder:sheet-metal-expert` sub-agents and the
 `cadder-project` skill, shared by every project built on cadder.
 
 - **Keep them generic.** A project's specifics reach them through `cadder part NAME --json` (including the
