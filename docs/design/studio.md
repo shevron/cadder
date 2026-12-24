@@ -92,4 +92,4 @@ tab and `cadder diff`. The guide is [`docs/guide/diff.md`](../guide/diff.md).
 
 ## Open proposals
 
-[The cut plan in the studio](../rfc/cutplan-studio.md).
+[The cut plan in the studio](../rfc/cutplan-studio.md), and [export formats and technical drawings](../rfc/export-formats.md).
