@@ -82,7 +82,7 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData, details:
       )}
       <tr class="total"><td class="num">${bom.total}</td><td class="muted">in all, sub-assemblies included</td></tr>
     </table>
-    ${node.path === "" && store.view.type === "assembly" ? renderPlates(store) : nothing}
+    ${node.path === "" && store.view.type === "assembly" && hasPrintedParts(scene) ? renderPlates(store) : nothing}
   `;
   const name = store.view.type === "assembly" ? store.view.name : "";
   const actions =
@@ -91,6 +91,9 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData, details:
       : nothing;
   return { body, actions };
 }
+
+/** Whether there is anything to lay out on print plates. */
+const hasPrintedParts = (scene: SceneData): boolean => Object.values(scene.parts).some((part) => part.kind === "printed");
 
 /** The rows with an assembly's size, materials and mass; parts of unknown density are not in the mass. */
 function renderMeasured(result: AssemblyDetails["result"]): TemplateResult {

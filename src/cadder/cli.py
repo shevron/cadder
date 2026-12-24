@@ -569,7 +569,7 @@ def _plates_command(
     """Lay out an assembly's printed parts on print beds: one STL per plate and parts.txt.
 
     Each material and print profile gets plates of its own. The files go into plates/<assembly>/. Exits with 1
-    if a part doesn't fit the printer.
+    if a part doesn't fit the printer. Writes nothing for an assembly without printed parts.
     """
     from cadder.layout import pack, parse_bed, printed_parts, write_plates
 
@@ -581,7 +581,11 @@ def _plates_command(
         size = parse_bed(bed) if bed else project.print_bed_mm
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
-    layout = pack(printed_parts(assemblies[assembly].model()), size, gap, height or project.print_height_mm)
+    parts = printed_parts(assemblies[assembly].model())
+    if not parts:
+        typer.echo(f"{assembly} has no printed parts: nothing to lay out")
+        return
+    layout = pack(parts, size, gap, height or project.print_height_mm)
     for path in write_plates(layout, out or project.path("plates") / assembly):
         typer.echo(f"wrote {shown(project, path)}")
     typer.echo(layout.parts_list(), nl=False)
