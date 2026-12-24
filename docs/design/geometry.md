@@ -83,6 +83,8 @@ diff and the FEM geometry hashes rely on it.
   STEP placement can't mirror, and a repainted instance, since a color belongs to the shape.
   `read_step` reads a file back, for the tests.
 - **Renders** (`cadder.render_vtk`): meshes drawn off screen with VTK, from OpenSCAD's camera angles.
-  cadder shades the faces itself, so that a color looks the same from every side.
+  cadder shades the faces itself, so that a color looks the same from every side. A close-up
+  (`cadder render --at`) is the solid's intersection with a cube, not a clipped surface: a cut face is
+  closed, so sheet doesn't look hollow and no gap shows that isn't there.
 - **2D sketches** come from SVG files (`geometry.load_sketch`, C2) or CPSK files
   ([`cpsk.md`](cpsk.md)). One user unit is 1 mm and the view box's bottom-left corner is the origin.

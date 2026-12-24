@@ -23,7 +23,9 @@ itself is described in [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
 - `make check` and `make test` pass; `cadder stl` regenerates the STLs and `cadder render` the renders.
 - If geometry changed on purpose, review the STLs and renders, and **look at the change from all sides**:
   `cadder render --inspect NAMES` (rear, side and top views as well as the normal one) and open the PNGs.
-  Passing tests don't catch features that look wrong.
+  Passing tests don't catch features that look wrong. For a detail that is small on the whole part (a slot, a
+  gap, the end of a bend), `cadder render NAME --at X,Y,Z --size 20` cuts out the 20 mm cube round that point of
+  the model frame and draws it from every side.
 - [`cadder diff`](diff.md) shows what changed between revisions; changes you didn't intend show up there.
 - Structural parts have their [FEM check](#fem-checks).
 
