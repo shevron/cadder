@@ -61,6 +61,19 @@ It is advice, not a gate.
 - **Record a rejected suggestion** and its reason in the project's decision log, so the next review
   doesn't raise it again.
 
+## Sheet metal parts
+
+A part cut from sheet and bent is reviewed by the **`cadder:sheet-metal-expert`** sub-agent (C22): every new
+or changed one, before its official FEM check and before it is handed over or made. Unlike the design review
+it is a gate: it answers accept, changes required, reject, or needs input (a value is missing).
+
+- **State the values once,** in the project's sheet-metal rules (`docs/sheet-metal.md`, registered as
+  `Project.notes["sheet_metal"]`): material, thickness, inside bend radius, and what differs from the defaults
+  and rules of thumb in the plugin's `claude/reference/sheet-metal.md`.
+- **Iterate:** fix what it requires and send the changes to the same sub-agent. A disagreement left after three
+  rounds goes to the project's owner.
+- **The owner can overrule it;** record the exception and its reason in the decision log.
+
 ## FEM checks
 
 Structural parts are checked by FEM against their planned loads and allowed deflections (method:
