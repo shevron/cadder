@@ -231,14 +231,15 @@ class CadderStudio extends LitElement {
     else if (part !== undefined) store.show({ type: "part", id: part });
   }
 
-  /** H on a tree row hides its node in the 3D view, or shows it again. */
+  /** H on a tree row hides its node in the 3D view, or shows it again; Shift+H shows only it, or goes back. */
   private treeKey(event: KeyboardEvent): void {
     if (event.key.toLowerCase() !== "h" || event.ctrlKey || event.metaKey || event.altKey) return;
     const path = (event.target as HTMLElement).dataset?.node;
     const node = path === undefined ? null : this.store.nodeAt(path);
     if (!node) return;
     event.preventDefault();
-    this.store.toggleHidden(node);
+    if (event.shiftKey) this.store.toggleOnly(node);
+    else this.store.toggleHidden(node);
   }
 
   private treeExpanded(event: Event, open: boolean): void {

@@ -18,6 +18,8 @@ It needs the `studio` extra, and its page built once with `make studio` in the c
 - **Select** by clicking a part in the view or in the tree. Clicking it again selects its parent;
   clicking empty space, the whole assembly.
 - **Hide** a part with the eye on its row or with <kbd>H</kbd>. **Show all** brings everything back.
+- **Show only** a part or an assembly with <kbd>Cmd</kbd>+click (<kbd>Ctrl</kbd>+click on Windows and Linux)
+  on its eye, or with <kbd>Shift</kbd>+<kbd>H</kbd>. The same again goes back to what was shown before.
 - **Parameters** are sliders: the assembly's joint positions and build options.
 - **Tools** at the bottom: fit the view, a section along X, Y or Z, the selection's handles and
   connections, edges, **Ghost** (fades everything but the selection) and **Isolate** (shows only the

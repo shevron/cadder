@@ -116,9 +116,9 @@ check("tree focus-ring offset is inside (-2px)", ringInfo.trim() === "-2px", rin
 const row = (path) => `document.querySelector('wa-tree-item[data-node="${path}"]')`;
 const visibility = (path) => ev(`${row(path)}?.dataset.visibility`);
 const showAll = "[...document.querySelectorAll('.tree-options wa-button')].find(e=>e.textContent.trim().startsWith('Show all'))";
-const clickOn = async (element) => {
+const clickOn = async (element, modifiers = 0) => {
   const at = await ev(`(()=>{const r=${element}.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
-  for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1 });
+  for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1, modifiers });
   await sleep(300);
 };
 await open("#/assembly/slide/sled/cover", 1440, 900);
@@ -134,6 +134,35 @@ await clickOn(`${row("sled/cover")}.querySelector(":scope > .row-eye")`);
 check("a part of a hidden assembly can be shown alone", (await visibility("sled/cover")) === "shown" && (await visibility("sled")) === "partly");
 await clickOn(showAll);
 check("Show all shows everything and goes away", (await visibility("")) === "shown" && !(await ev(`!!${showAll}`)));
+// show only: Cmd+click (4 is Meta) or Shift+H
+const eyeOf = (path) => `${row(path)}.querySelector(":scope > .row-eye")`;
+const drawn = async () => (await Promise.all(["sled/cover", "sled/screw_0", "rail"].map(async (path) => ((await visibility(path)) === "shown" ? path : "")))).filter(Boolean).join(" ");
+await clickOn(eyeOf("sled/cover"), 4);
+check("Cmd+click on an eye shows only its part", (await drawn()) === "sled/cover", await drawn());
+check("Cmd+click leaves the selection alone", (await ev("location.hash")) === "#/assembly/slide/sled/cover", await ev("location.hash"));
+await clickOn(eyeOf("sled/cover"), 4);
+check("Cmd+click again shows everything", (await visibility("")) === "shown", await drawn());
+await clickOn(eyeOf("sled/screw_0"));
+await clickOn(eyeOf("rail"), 4);
+await clickOn(eyeOf("sled"), 4);
+check("Cmd+click on an assembly's eye shows all its parts, hidden ones too", (await drawn()) === "sled/cover sled/screw_0", await drawn());
+await clickOn(eyeOf("sled"), 4);
+check("Cmd+click again goes back to what was hidden before the first", (await drawn()) === "sled/cover rail", await drawn());
+await clickOn(eyeOf("rail"), 4);
+await clickOn(eyeOf("sled/cover"));
+await clickOn(eyeOf("rail"), 4);
+await clickOn(eyeOf("rail"), 4);
+check("a part shown in between is part of the state to go back to", (await drawn()) === "sled/cover rail", await drawn());
+await clickOn(showAll);
+await clickOn(eyeOf("sled"));
+for (const path of ["sled/cover", "rail"]) await clickOn(eyeOf(path));
+await clickOn(eyeOf("sled/cover"), 4);
+check("Cmd+click shows everything when the others were hidden by hand", (await visibility("")) === "shown", await drawn());
+await ev(`${row("rail")}.focus()`);
+await press("H", true);
+check("tree Shift+H shows only the row's part", (await drawn()) === "rail", await drawn());
+await press("H", true);
+check("tree Shift+H again goes back", (await visibility("")) === "shown", await drawn());
 await clickOn("document.querySelector('.tree-options wa-checkbox')");
 check("List hardware off: the screws leave the tree, not the view", !(await ev(`!!${row("sled/screw_0")}`)) && (await ev(`!!${row("sled/cover")}`)) && (await visibility("sled")) === "shown");
 await ev("location.reload()"); await sleep(4500);
