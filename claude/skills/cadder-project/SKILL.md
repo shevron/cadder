@@ -30,6 +30,7 @@ parts, loads, layout) → the project. cadder never imports a project.
 | `cadder stl [NAMES]` | Export the parts' STLs |
 | `cadder export [NAMES] --format stl,step,bom` | Parts and assemblies in the formats named, into `export/` |
 | `cadder render [NAMES] --inspect` | Every view of what you changed; look at the PNGs |
+| `cadder render NAME --at X,Y,Z [--size MM]` | Close-ups of a small detail, cut out round a point of the model frame (`--at` can be repeated) |
 | `cadder part [--list] [NAME] [--json]` | A part's print profile, material and FEM spec |
 | `cadder fem-summary [--stale]` | One line per check: verdict, fresh/stale, governing criterion, what changed (read this, not `report.md`) |
 | `cadder fem-status` | Which FEM verdicts are missing or stale |

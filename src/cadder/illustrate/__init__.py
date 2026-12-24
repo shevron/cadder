@@ -13,7 +13,7 @@ Needs the ``docs`` extra to draw arrows and letters into a PNG.
 """
 
 from cadder.illustrate.annotate import Arrow, ArrowStyle, Letter, LetterStyle, arrow_to
-from cadder.illustrate.draw import Edges, render
+from cadder.illustrate.draw import render
 from cadder.illustrate.framing import best_view, fit_scale
 from cadder.illustrate.picture import Picture
 from cadder.illustrate.scene import (
@@ -29,6 +29,7 @@ from cadder.illustrate.scene import (
     place,
     select,
 )
+from cadder.render_vtk import Edges
 
 __all__ = [
     "GHOST",
