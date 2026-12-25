@@ -176,7 +176,7 @@ Optional features are extras of the cadder dependency: `cadder[diff,fem,studio]`
 
 | Extra | For | Also needs |
 |---|---|---|
-| `diff` | The [design diff](diff.md) | `make studio` once, for the HTML report |
+| `diff` | The [design diff](diff.md); installs nothing more, kept for the projects that name it | `make studio` once, for the HTML report |
 | `docs` | [Booklets](booklet.md), and the arrows and letters `cadder.illustrate` draws into PNGs | Pango, for the PDF |
 | `fem` | [FEM checks](fem.md) | CalculiX: `cadder fem-setup` |
 | `photo` | [Measuring from photos](photo.md) | |

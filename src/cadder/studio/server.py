@@ -27,7 +27,6 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 
 import asyncio
 import contextlib
-import importlib.util
 import json
 import threading
 import webbrowser
@@ -198,8 +197,6 @@ def create_app(
 
     @app.post("/api/diff")
     def start_diff(a: str = "HEAD", b: str = WORKTREE) -> Any:
-        if importlib.util.find_spec("manifold3d") is None:
-            raise HTTPException(400, "the design diff needs the diff extra (manifold3d)")
         if state.diff is not None:
             state.diff.stop()
         state.diff = DiffJob(spec, a, b, root / "build" / "diff")

@@ -11,11 +11,11 @@ license = "LGPL-3.0-or-later"
 license-files = ["LICENSE", "LICENSES/*.txt"]
 requires-python = ">=3.14"
 dependencies = [
-    "build123d>=0.14",  # the geometry backend: OpenCASCADE (cadder.cad)
+    "build123d>=0.14,<0.15",  # the geometry backend: OpenCASCADE (cadder.cad); 0.15 is on nanocct, not on OCP
     "cadquery-ocp-novtk>=8.0",
-    "manifold3d>=3.0",  # hulls of 3D solids, mesh repair
+    "manifold3d>=3.0,<4",  # hulls of 3D solids, mesh repair; 4 has no Manifold.compose
     "numpy>=2",
-    "ocpsvg>=0.7",  # SVG outlines as OpenCASCADE faces (cadder.cad)
+    "ocpsvg>=0.7,<0.8",  # SVG outlines as OpenCASCADE faces (cadder.cad); 0.8 is on nanocct, not on OCP
     "planegcs>=0.9.6",  # FreeCAD's sketch solver (CPSK); macOS builds it from source: brew install eigen boost
     "rectpack>=0.2.2",
     "reportlab>=5.1.2",
@@ -28,9 +28,9 @@ dependencies = [
 module-name = ["cadder", "cpsk_core"]
 
 [project.optional-dependencies]
-diff = ["manifold3d>=3.0"]
+diff = []  # `cadder diff` needs only the dependencies above; kept for the projects that ask for `cadder[diff]`
 # cadder.fem: the mesher, the picture renderer and the installer of CalculiX (``cadder fem-setup``)
-fem = ["gmsh>=4.15", "manifold3d>=3.0", "py-rattler>=0.29", "pytetwild>=0.4.2", "vtk>=9.7"]
+fem = ["gmsh>=4.15", "py-rattler>=0.29", "pytetwild>=0.4.2", "vtk>=9.7"]
 # cadder.docs (``cadder docs``: booklets as HTML and PDF; WeasyPrint needs Pango) and the arrows
 # and letters cadder.illustrate draws into PNGs
 docs = ["docutils>=0.21", "myst-parser>=5", "pillow>=11", "pyyaml>=6", "sphinx>=9", "weasyprint>=70"]
