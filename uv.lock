@@ -324,17 +324,17 @@ site = [
 
 [package.metadata]
 requires-dist = [
-    { name = "build123d", specifier = ">=0.14" },
+    { name = "build123d", specifier = ">=0.14,<0.15" },
     { name = "cadquery-ocp-novtk", specifier = ">=8.0" },
     { name = "docutils", marker = "extra == 'docs'", specifier = ">=0.21" },
     { name = "fastapi", marker = "extra == 'studio'", specifier = ">=0.165.0" },
     { name = "gmsh", marker = "extra == 'fem'", specifier = ">=4.15" },
-    { name = "manifold3d", specifier = ">=3.0" },
-    { name = "manifold3d", marker = "extra == 'diff'", specifier = ">=3.0" },
-    { name = "manifold3d", marker = "extra == 'fem'", specifier = ">=3.0" },
+    { name = "manifold3d", specifier = ">=3.0,<4" },
+    { name = "manifold3d", marker = "extra == 'diff'", specifier = ">=3.0,<4" },
+    { name = "manifold3d", marker = "extra == 'fem'", specifier = ">=3.0,<4" },
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=5" },
     { name = "numpy", specifier = ">=2" },
-    { name = "ocpsvg", specifier = ">=0.7" },
+    { name = "ocpsvg", specifier = ">=0.7,<0.8" },
     { name = "opencv-python-headless", marker = "extra == 'photo'", specifier = ">=4.10" },
     { name = "pillow", marker = "extra == 'docs'", specifier = ">=11" },
     { name = "pillow", marker = "extra == 'photo'", specifier = ">=11" },
