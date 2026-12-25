@@ -1,6 +1,6 @@
 # FEM checks
 
-How cadder checks that a part (or several parts glued together) withstands its loads: how to write
+How cadder checks that a part (or several parts joined together) withstands its loads: how to write
 a part's FEM specification, how to run a check, and how to read a result. Code: `cadder.fem` (the
 runner), `cadder.part` (the specification), `cadder.regions` (where loads, supports and limits act).
 A project keeps its own list of which parts need a check, its materials and print profiles, and its
@@ -392,7 +392,7 @@ from the recorded member results, and also after a `fem` of all its members. It 
 `fem/results/<assembly>/report.md` and `result.json` and records the verdict in
 `fem/verdicts.toml`; `fem-status` flags it stale when a member's recorded verdict changed.
 
-## Bonded checks: parts glued together
+## Bonded checks: parts joined together
 
 A part's own check holds what it is fastened to as supports. That is wrong where parts are glued
 over whole faces, such as a plywood skin on timber stringers: each stiffens the other, and a part
@@ -438,13 +438,63 @@ BondedCheck(
   lists it after the parts. A structural part with no spec of its own that a bonded check covers
   is listed as checked there.
 
+### Members that slide and lift: contacts
+
+A `Bond` is glue. Where members only lie on each other, or are screwed in slots so that wood can swell, a bond
+makes them bend as one deep section and **overstates their strength**. Use a `Contact` there: the faces push on
+each other but never pull, without friction, so the members slide along them and lift off.
+
+```python
+BondedCheck(
+    ...,
+    bonds=(),
+    contacts=(
+        Contact(
+            "board",
+            "batten",
+            Box(...),  # a thin box around the touching faces, as for a Bond
+            "batten under the board, screwed in slots",
+            fastenings=(
+                Fastening("front", Cylinder(...)),
+                Fastening("middle", Cylinder(...), slip_n_mm=1500),  # a round hole: holds along the faces too
+                Fastening("back", Cylinder(...)),
+            ),
+        ),
+    ),
+)
+```
+
+| Field | Means | Default |
+|---|---|---|
+| `Contact.stiffness_n_mm3` | The faces give: pressure (MPa) per mm they sink into each other, as for an elastic support | 0: rigid |
+| `Fastening.pull_n_mm` | The screw's stiffness against parting the faces, over its region | 0: rigid |
+| `Fastening.slip_n_mm` | The screw's stiffness along the faces, in every direction, such as its slip modulus (EN 1995's K_ser) | 0: free, a slot |
+
+- **To switch a `Bond` to a `Contact`,** move it from `bonds` to `contacts` with the same members, region and
+  description, add a `Fastening` for each screw, and make sure that something holds each member along the faces.
+  The check's verdict goes stale, as its spec changed. Checks without contacts keep theirs.
+- **Every member must be held.** Without friction a board that only lies on battens can slide off them, and the
+  check stops with an error that names the member and its motion: *board can slide in any direction across
+  (0, 0, 1)*. Hold it as in reality: a support, or a fastening with `slip_n_mm` where the screw's hole is round. A
+  fastening in a slot holds only across the faces. Where the load lifts a member off and nothing holds it down, the
+  error says that too.
+- **Fastening regions** reach over the screw's place on the contact: its clamped area rather than its hole. The mesh is
+  fine there, as at a support; a region that holds no node of the contact is an error.
+- **The search** for what is in contact is the one of push-only supports, and starts on a rough mesh too, so a check
+  with contacts takes several solves.
+- **In the report,** a note per load case says how much of each contact touches and what each fastening carries across
+  and along the faces, for checking the screws by hand. Strength is judged away from the outline of each contact and
+  fastening.
+- **Not modeled:** friction, the screws' tightening force, a gap between the faces at the start (they must touch, within
+  0.2 mm) and the strength of the screws.
+
 ## Limits of the method
 
 - FDM parts are not solid: the infill knockdown is a guess, and layer adhesion and under-extrusion
   vary. Expect ±30-50 % on stress and stiffness; hence the large safety factors.
 - No friction or nonlinear material; bolted joints are supports, rigid bodies bonded on their
-  seats, or preloads on a push-only base. Contact is only the push-only supports: frictionless, against a rigid
-  base, with no gap at the start.
+  seats, or preloads on a push-only base. Contact is only the push-only supports, against a rigid base, and the contacts
+  between the members of a bonded check: frictionless, with no gap at the start.
 - Loads are uniform traction over the covered area unless `bearing=True` (axle bores); a flat
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin
@@ -453,7 +503,7 @@ BondedCheck(
   surfaces are polygons, and a fillet's stress concentration is only as accurate as its facets
   and the elements across it. A part fTetWild meshed (see *Meshing*) gives slightly different
   results on each run; read a verdict near a threshold with that in mind.
-- One part at a time, or glued parts in one bonded check: effects across a machine (shaft sag,
+- One part at a time, or joined parts in one bonded check: effects across a machine (shaft sag,
   beam bending) need hand calculations or an assembly check. A bond is a glue line that holds:
-  the glue itself is not checked, and screws or other fasteners between members are not modeled
-  (only supports, or the bond).
+  the glue itself is not checked. Screws between members are modeled only as the fastenings of a contact, and
+  are not checked either.

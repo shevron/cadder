@@ -60,7 +60,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
   a bond says they are glued (no slip, no gap). Strength is judged per member
   (`strength/<member>/<case>`), also away from each bond's outline (where a glued part ends on
   the other). Read each criterion against its member's material. The glue itself is not
-  checked, and fasteners between members are not modeled.
+  checked. Members joined by a contact (`contacts`) are not glued: they only push on each other,
+  slide and lift off, but for their fastenings. Those are not checked; the notes give the force each
+  carries, so report the largest. A bond where parts are only screwed overstates the strength: say so.
 - The FEM code is cadder's `cadder.fem` package (only if a tool error needs explaining).
 
 ## Workflow

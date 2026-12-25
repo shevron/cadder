@@ -5,13 +5,13 @@
   design diff and the bill of materials.
 * :class:`AssemblyCheck`: parts checked together on the sum of their FEM deflections and the
   play between them (:mod:`cadder.assembly.checks`).
-* :class:`BondedCheck`: parts glued together, checked in one FEM model, each by its own material
-  (:mod:`cadder.assembly.bonded`).
+* :class:`BondedCheck`: parts glued together or pressing on each other, checked in one FEM model,
+  each by its own material (:mod:`cadder.assembly.bonded`).
 
 FreeCAD assemblies with rigid bodies and joints are :mod:`cadder.freecad`.
 """
 
-from cadder.assembly.bonded import Bond, BondedCheck, Member
+from cadder.assembly.bonded import Bond, BondedCheck, Contact, Fastening, Member
 from cadder.assembly.builder import Assembly, AssemblyBuilder, InstanceRef, handedness_problems, registration_problems
 from cadder.assembly.checks import AssemblyCheck, AssemblyLimit, AssemblyTerm
 from cadder.assembly.model import (
@@ -39,6 +39,8 @@ __all__ = [
     "Bond",
     "BondedCheck",
     "Connection",
+    "Contact",
+    "Fastening",
     "Fixed",
     "HandleRef",
     "Instance",
