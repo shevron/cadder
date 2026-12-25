@@ -112,4 +112,5 @@ conda-forge, without conda (C5). FreeCAD's copies are the last resort.
 ## Open proposals
 
 [Meshing the exact geometry](../rfc/fem-from-brep.md) would remove the STL steps and `*TIE`;
-[a third mesh](../rfc/fem-third-mesh.md) is deferred.
+[members that slide and lift](../rfc/fem-sliding-contact.md) would let a bonded check join parts that are not
+glued; [a third mesh](../rfc/fem-third-mesh.md) is deferred.
