@@ -96,8 +96,8 @@ and missing values you don't have, to the owner.
 
 For a structural part that is new or whose load path changed: define or update its
 `PrintedPart` or `MaterialPart` FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part names and what changed.
-Parts glued together over whole faces are checked together as a `BondedCheck` (cadder's
-`docs/guide/fem.md`, "Bonded checks"); the sub-agent takes its name like a part's.
+Parts glued together over whole faces (`Bond`), or lying on each other and screwed (`Contact`), are
+checked together as a `BondedCheck` (cadder's `docs/guide/fem.md`, "Bonded checks"); the sub-agent takes its name like a part's.
 Several parts: **one sub-agent for all the parts the change touched** (about 6 at most), not one per
 part: it runs `cadder fem --stale` once (one process per part, all at once, within the machine-wide
 memory pool; `cadder fem A B C` would run them one after another) and returns one report with a short

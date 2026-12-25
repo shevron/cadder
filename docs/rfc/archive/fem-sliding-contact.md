@@ -2,16 +2,17 @@
 
 | | |
 |---|---|
-| **State** | **ACCEPTED** |
+| **State** | **IMPLEMENTED** |
 | **Version** | 1.0 |
 | **Created** | 2026-12-25 |
 | **Updated** | 2026-12-25 |
-| **Decisions** | Extends C12 ([`decisions.md`](../decisions.md)) |
+| **Decisions** | Extends C12 ([`decisions.md`](../../decisions.md)) |
+| **Design** | [`design/fem.md`](../../design/fem.md) |
 
 ## Problem
 
 A `BondedCheck` can only join its members with a `Bond`: the faces are tied fully, as by glue
-([`design/fem.md`](../design/fem.md)). Many joints are not glue. An example is a wide solid-wood board with
+([`design/fem.md`](../../design/fem.md)). Many joints are not glue. An example is a wide solid-wood board with
 battens across its grain, screwed in slots so that the wood can swell. Tied, board and batten bend as one deep
 section, and the check **overstates the strength**: 48 % of the limit in one such case, where a separate
 calculation with battens that only press on the board, held at three screws each, gives 72 %.

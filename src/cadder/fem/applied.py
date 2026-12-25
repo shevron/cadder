@@ -21,6 +21,10 @@ class SpecError(ValueError):
     """The part's FEM spec doesn't fit its mesh (a region selects nothing, ...)."""
 
 
+class CoarseMeshError(SpecError):
+    """A region selects nothing of a mesh this coarse; a finer one may do."""
+
+
 def _cover(mesh: Mesh, region: Region, what: str) -> list[Cover]:
     """The faces and sample points a region covers; an empty cover is a spec error."""
     covers = cover_region(mesh, region)
