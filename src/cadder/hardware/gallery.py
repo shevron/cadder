@@ -11,7 +11,7 @@ from cadder.handles import handle
 from cadder.hardware.bearings import B608, B623, B625, LM6UU, LM8UU
 from cadder.hardware.belts import IDLER_SPEC, Gt2Belt, Gt2Idler, Gt2Pulley
 from cadder.hardware.electrical import C14Inlet, Xt60Female
-from cadder.hardware.fasteners import HexBolt, HexNut, LargeWasher, SocketHeadScrew, Washer, WoodTNut
+from cadder.hardware.fasteners import HexBolt, HexNut, SocketHeadScrew, Washer, WoodTNut
 from cadder.hardware.fixings import CornerBracket, FurnitureFoot
 from cadder.hardware.hinges import Hinge
 from cadder.hardware.linear_motion import Scs10uu, Shaft, Sk10
@@ -42,7 +42,14 @@ def _define_gallery(asm: AssemblyBuilder, extra: Sequence[Part]) -> None:
     for i, (part, z) in enumerate(first_row):
         asm.place(part, at=handle([i * GRID, 0, z]))
     for i, part in enumerate(
-        (HexBolt(8, 30), HexNut(8), LargeWasher(8), WoodTNut(), CornerBracket(), FurnitureFoot(30, 15))
+        (
+            HexBolt.iso4017(8, 30),
+            HexNut.iso4032(8),
+            Washer.iso7093(8),
+            WoodTNut(),
+            CornerBracket(),
+            FurnitureFoot(30, 15),
+        )
     ):
         asm.place(part, at=handle([i * 45, -100, 30]))
     profiles = [
@@ -59,9 +66,9 @@ def _define_gallery(asm: AssemblyBuilder, extra: Sequence[Part]) -> None:
     for part, x in profiles:
         asm.place(part, at=handle([x, 60, 0]))
     for i, m in enumerate((2.5, 3, 4, 5)):
-        asm.place(SocketHeadScrew(m, 12), at=handle([i * 20, -60, 12]))
-        asm.place(HexNut(m), at=handle([i * 20, -45, 0]))
-        asm.place(Washer(m), at=handle([i * 20, -30, 0]))
+        asm.place(SocketHeadScrew.iso4762(m, 12), at=handle([i * 20, -60, 12]))
+        asm.place(HexNut.iso4032(m), at=handle([i * 20, -45, 0]))
+        asm.place(Washer.iso7089(m), at=handle([i * 20, -30, 0]))
     for x, bearing in ((100, B608), (130, B625), (155, B623), (180, LM8UU), (205, LM6UU)):
         asm.place(bearing, at=handle([x, -60, 0]))
     asm.place(C14Inlet(), at=handle([0, -120, 0]))

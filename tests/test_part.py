@@ -231,5 +231,5 @@ def test_fixture_part_handles_sit_on_their_faces(part):
 
 
 def test_equal_parts_share_one_solid_and_different_ones_do_not():
-    assert SocketHeadScrew(3, 8).solid() is SocketHeadScrew(3, 8).solid()
-    assert SocketHeadScrew(3, 8).solid() is not SocketHeadScrew(3, 10).solid()
+    assert SocketHeadScrew.iso4762(3, 8).solid() is SocketHeadScrew.iso4762(3, 8).solid()
+    assert SocketHeadScrew.iso4762(3, 8).solid() is not SocketHeadScrew.iso4762(3, 10).solid()
