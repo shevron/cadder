@@ -278,9 +278,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-diff = [
-    { name = "manifold3d" },
-]
 docs = [
     { name = "docutils" },
     { name = "myst-parser" },
@@ -291,7 +288,6 @@ docs = [
 ]
 fem = [
     { name = "gmsh" },
-    { name = "manifold3d" },
     { name = "py-rattler" },
     { name = "pytetwild" },
     { name = "vtk" },
@@ -330,8 +326,6 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'studio'", specifier = ">=0.165.0" },
     { name = "gmsh", marker = "extra == 'fem'", specifier = ">=4.15" },
     { name = "manifold3d", specifier = ">=3.0,<4" },
-    { name = "manifold3d", marker = "extra == 'diff'", specifier = ">=3.0,<4" },
-    { name = "manifold3d", marker = "extra == 'fem'", specifier = ">=3.0,<4" },
     { name = "myst-parser", marker = "extra == 'docs'", specifier = ">=5" },
     { name = "numpy", specifier = ">=2" },
     { name = "ocpsvg", specifier = ">=0.7,<0.8" },

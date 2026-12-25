@@ -185,7 +185,7 @@ cadder fem NAME... [--viz] [--refine auto|always|never] [--size MM] [--uniform]
                    [--quick | --bypass-quick-run]
 ```
 
-It needs cadder's `fem` extra (the gmsh, pytetwild, manifold3d and VTK Python packages, and
+It needs cadder's `fem` extra (the gmsh, pytetwild and VTK Python packages, and
 py-rattler) and CalculiX:
 `cadder fem-setup` installs conda-forge's build (about 26 MB, no conda needed) into
 `~/.cache/cadder/tools` (`CADDER_TOOLS_DIR`) and lists the tools a check would use. CalculiX is

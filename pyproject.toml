@@ -28,9 +28,9 @@ dependencies = [
 module-name = ["cadder", "cpsk_core"]
 
 [project.optional-dependencies]
-diff = ["manifold3d>=3.0,<4"]
+diff = []  # `cadder diff` needs only the dependencies above; kept for the projects that ask for `cadder[diff]`
 # cadder.fem: the mesher, the picture renderer and the installer of CalculiX (``cadder fem-setup``)
-fem = ["gmsh>=4.15", "manifold3d>=3.0,<4", "py-rattler>=0.29", "pytetwild>=0.4.2", "vtk>=9.7"]
+fem = ["gmsh>=4.15", "py-rattler>=0.29", "pytetwild>=0.4.2", "vtk>=9.7"]
 # cadder.docs (``cadder docs``: booklets as HTML and PDF; WeasyPrint needs Pango) and the arrows
 # and letters cadder.illustrate draws into PNGs
 docs = ["docutils>=0.21", "myst-parser>=5", "pillow>=11", "pyyaml>=6", "sphinx>=9", "weasyprint>=70"]
