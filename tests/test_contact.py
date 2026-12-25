@@ -218,8 +218,9 @@ def test_a_fastening_round_a_pinned_hole_passes_its_force_to_the_pin(tmp_path):
     pull along the faces goes through the screw into the pin. The nodes at the hole's rim have the
     pin's cylindrical axes in CalculiX."""
     pull, slip = 100.0, 1e4
-    # short of the upper layer, whose face it would hold too
-    pin = Cylinder((L / 2, W / 2, LAYER / 2), (0, 0, 1), 2.1, LAYER / 2 - 0.1, inner_radius=1.9)
+    # solid, as a coarse mesh cuts across the hole's round wall; short of the upper layer, whose face
+    # it would hold too
+    pin = Cylinder((L / 2, W / 2, LAYER / 2), (0, 0, 1), 2.1, LAYER / 2 - 0.1)
     side = Box((-0.5, -1, -1), (0.5, W + 1, LAYER - 0.1), facing=(-1, 0, 0))
     floors = [
         Support(f"floor_{x}", Box((x, -1, -0.1), (x + 31, W + 1, 0.1), facing=(0, 0, -1)), "", (False, False, True))
