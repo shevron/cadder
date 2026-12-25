@@ -111,11 +111,13 @@ def test_a_lifted_beam_comes_off_the_other(tmp_path):
 
 
 @needs_solvers
-@pytest.mark.parametrize("pull", [0.0, LAYER_STIFFNESS])
-def test_a_fastening_holds_a_lifted_beam(tmp_path, pull):
+@pytest.mark.parametrize(("pull", "slip"), [(0.0, 0.0), (LAYER_STIFFNESS, 0.0), (0.0, 1.0)])
+def test_a_fastening_holds_a_lifted_beam(tmp_path, pull, slip):
     """Lifted by its end, the upper beam takes the lower one along through the fastening there: with
-    half the load if that is rigid, with a third if it is as stiff as each beam."""
-    tips, result = solve(stacked((0, 0, LOAD_N), Fastening("end", LAST, pull_n_mm=pull)), tmp_path)
+    half the load if that is rigid, with a third if it is as stiff as each beam. A slip stiffness
+    too small to carry shear changes nothing."""
+    end = Fastening("end", LAST, pull_n_mm=pull, slip_n_mm=slip)
+    tips, result = solve(stacked((0, 0, LOAD_N), end), tmp_path)
     carried = LOAD_N / 3 if pull else LOAD_N / 2
     assert tips["lower_tip"] == pytest.approx(carried / LAYER_STIFFNESS, rel=0.06)
     assert tips["upper_tip"] == pytest.approx((LOAD_N - carried) / LAYER_STIFFNESS, rel=0.06)
@@ -216,14 +218,16 @@ def test_a_fastening_round_a_pinned_hole_passes_its_force_to_the_pin(tmp_path):
     pull along the faces goes through the screw into the pin. The nodes at the hole's rim have the
     pin's cylindrical axes in CalculiX."""
     pull, slip = 100.0, 1e4
-    pin = Cylinder((L / 2, W / 2, LAYER / 2), (0, 0, 1), 2.1, LAYER / 2 + 0.05, inner_radius=1.9)
+    # short of the upper layer, whose face it would hold too
+    pin = Cylinder((L / 2, W / 2, LAYER / 2), (0, 0, 1), 2.1, LAYER / 2 - 0.1, inner_radius=1.9)
     side = Box((-0.5, -1, -1), (0.5, W + 1, LAYER - 0.1), facing=(-1, 0, 0))
     floors = [
         Support(f"floor_{x}", Box((x, -1, -0.1), (x + 31, W + 1, 0.1), facing=(0, 0, -1)), "", (False, False, True))
         for x in (-1, 70)  # clear of the hole's rim
     ]
     screw = Fastening("screw", Box((L / 2 - 6, -1, 0), (L / 2 + 6, W + 1, H)), slip_n_mm=slip)
-    check = resting((screw,))
+    clip = Fastening("clip", FACE)  # the pull is off the pin's height: it would bend the layers apart
+    check = resting((screw, clip))
     end = dataclasses.replace(UPPER_END, facing=(1, 0, 0))
     fem = dataclasses.replace(
         check.fem,

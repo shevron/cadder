@@ -480,7 +480,8 @@ def with_gap_forces(
     """``results`` (under the nodal ``loads``, the body load's included) with the force each gap puts
     on its node, along the gap's axes, as the reaction of its extra node, and with the reactions of
     supported nodes that a contact also loads made whole. CalculiX reports for a gap held at zero the
-    force on its node with the load applied there, and leaves the forces of an equation out of the
+    force on its node with the load applied there, but 0 if the gap also has springs along the faces:
+    that force is then read at the node itself. It leaves the forces of an equation out of the
     reactions of the nodes in it."""
     if not joints:
         return results
@@ -488,13 +489,16 @@ def with_gap_forces(
     reaction = {n: list(r) for n, r in results.reaction.items()}
     for joint in joints:
         force = {g.gap_node: [0.0, 0.0, 0.0] for g in joint.gaps}
-        shut = joint.shut
+        shut, sliding = joint.shut, joint.slip_nodes
         for gap in joint.gaps:
             if gap.node in shut:
+                away = gap.axes[0]
+                if gap.node in sliding:
+                    held = sum(f * c for f, c in zip(results.reaction[gap.node], away, strict=True))
+                else:
+                    held = results.reaction[gap.gap_node][0]
                 applied = loads.get(gap.node, (0.0, 0.0, 0.0))
-                force[gap.gap_node][0] = results.reaction[gap.gap_node][0] - sum(
-                    f * c for f, c in zip(applied, gap.axes[0], strict=True)
-                )
+                force[gap.gap_node][0] = held - sum(f * c for f, c in zip(applied, away, strict=True))
         for spring in joint.springs():
             force[spring.node][spring.axis] = -spring.stiffness * results.tie_motion[spring.node][spring.axis]
         for gap in joint.gaps:
