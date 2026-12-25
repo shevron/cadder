@@ -38,6 +38,17 @@ B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → Ca
 gmsh is preferred because it gives the same mesh each time. fTetWild meshes anything closed, but
 differently on each run, so results near a limit may vary; the report says when it was used.
 
+gmsh remeshes a surface on a flat map of it. A closed wall much longer than it is round (a tube, a
+rod) has no usable map, so cadder splits it into strips and gives gmsh those as its surfaces. gmsh can
+split such walls itself (`ClassifySurfaces` with `forReparametrization`), but version 5.0 no longer does,
+and with it 4.15 fails on some brackets that it meshes otherwise. The split is the second attempt, and
+only for an STL whose curved walls have facets over 5 times the element size, so that the other parts
+keep their meshes and results.
+
+A mesher that reports success may still have lost the part: fTetWild may move the surface by 0.1 % of
+the diagonal, which on a 3.3 m tube is more than its 2.6 mm wall, and it returned 1 % of the tube. So
+`check_mesh` compares each mesh with the STL's volume and the size field.
+
 ### Two meshes
 
 A load case with a criterion between 0.6 and 1.6 of its limit is solved again on a mesh 1.6 times
