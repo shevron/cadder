@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **State** | **DRAFT** |
-| **Version** | 0.1 |
+| **State** | **ACCEPTED** |
+| **Version** | 1.0 |
 | **Created** | 2026-12-25 |
 | **Updated** | 2026-12-25 |
-| **Decisions** | Would extend C12 ([`decisions.md`](../decisions.md)) |
+| **Decisions** | Extends C12 ([`decisions.md`](../decisions.md)) |
 
 ## Problem
 
