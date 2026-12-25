@@ -238,12 +238,12 @@ class AssemblyBuilder:
         return added
 
     def press_nuts(self, traps: Sequence[HandleRef], name: str, size: float = 3) -> list[HandleRef]:
-        """Metric hex nuts of ``size`` mm (5: M5) pressed into ``traps`` (``nut_trap`` handles: on the wall each nut
+        """ISO 4032 hex nuts of ``size`` mm (5: M5) pressed into ``traps`` (``nut_trap`` handles: on the wall each nut
         bears on, the one toward the screw's head), named ``name`` (``name_0``, ``name_1``... for
         several). Returns the nuts' faces toward the heads: the ``thread`` to :meth:`fasten` into."""
         faces = []
         for i, trap in enumerate(traps):
-            nut = self.add(HexNut(size), name=f"{name}_{i}" if len(traps) > 1 else name)
+            nut = self.add(HexNut.iso4032(size), name=f"{name}_{i}" if len(traps) > 1 else name)
             nut.connect("bottom", trap)
             faces.append(nut.handle("bottom"))
         return faces

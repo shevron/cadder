@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from cadder.hardware import metric
+from cadder.hardware import ISO_4762
 from cadder.printing import Tolerances
 
 #: Print tolerances: cadder's defaults; replace values with ones measured on your prints.
@@ -44,7 +44,7 @@ def design_checks() -> Iterator[tuple[bool, str]]:
     """The design rules: ``(ok, message)`` pairs, run by ``cadder check`` and every export."""
     yield BRACKET.thickness >= TOL.min_wall, "Bracket thinner than the minimum wall"
     yield (
-        BRACKET.screw_edge >= metric(BRACKET.screw_size).head_dia / 2 + 1,
+        BRACKET.screw_edge >= ISO_4762[BRACKET.screw_size].head_dia / 2 + 1,
         "Foot screw head runs off the foot's end",
     )
     yield BRACKET.foot_length <= BASE_PLATE.length, "Bracket foot longer than the base plate"

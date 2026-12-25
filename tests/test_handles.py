@@ -17,7 +17,7 @@ from cadder.handles import (
     shift_handle,
     slide_depth,
 )
-from cadder.hardware import CountersunkScrew, HexNut, SocketHeadScrew, metric
+from cadder.hardware import ISO_4762, CountersunkScrew, HexNut, SocketHeadScrew
 from cadder.part import Part
 from cadder.testing import bounding_box, handle_problems
 
@@ -95,15 +95,15 @@ def _mated(part: Part, own: str, target: Handle | list[list[float]], **options: 
 
 def test_screw_seated_in_a_hole_sits_flush():
     """The screw's seat on the hole's handle: head on the plate's top face, shank through it."""
-    screw = SocketHeadScrew(3, 10)
+    screw = SocketHeadScrew.iso4762(3, 10)
     solid, _ = _mated(screw, "seat", _plate_with_hole().handle("hole"))
     low, high = bounding_box(solid)
     assert low == pytest.approx([7.25, 7.25, -5], abs=0.01)  # 10 mm shank from the top face at z = 5
-    assert high[2] == pytest.approx(5 + metric(3).head_height)
+    assert high[2] == pytest.approx(5 + ISO_4762[3].head_height)
 
 
 def test_mate_refuses_a_screw_of_the_wrong_size():
-    screw = SocketHeadScrew(5, 10)
+    screw = SocketHeadScrew.iso4762(5, 10)
     with pytest.raises(ValueError, match="size 5"):
         mate(screw.solid(), screw.handle("seat"), _plate_with_hole(3).handle("hole"))
 
@@ -112,7 +112,7 @@ def test_mate_offset_angle_and_aligned():
     """``offset`` leaves a gap along the target's normal, ``angle`` turns about it, ``aligned``
     keeps the z axes the same way."""
     target = face_handle([0, 0, 0], (0, 0, 1))
-    _, found = _mated(HexNut(3), "bottom", target, offset=1, angle=90)
+    _, found = _mated(HexNut.iso4032(3), "bottom", target, offset=1, angle=90)
     assert found.origin == pytest.approx((0, 0, 1))
     assert [row[0] for row in found.matrix[:3]] == pytest.approx([0, 1, 0])  # x turned a quarter
     flush, head = _mated(CountersunkScrew(3, 10, 6), "head", target, aligned=True)
@@ -123,7 +123,7 @@ def test_mate_offset_angle_and_aligned():
 def test_mate_to_a_mirrored_frame():
     """A mirrored (left-handed) target frame still puts the faces together."""
     target = frame_handle([5, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1])
-    solid, seat = _mated(SocketHeadScrew(3, 10), "seat", target)
+    solid, seat = _mated(SocketHeadScrew.iso4762(3, 10), "seat", target)
     assert seat.origin == pytest.approx((5, 0, 0))
     assert bounding_box(solid)[0][2] == pytest.approx(-10)
 

@@ -206,7 +206,7 @@ building blocks are in [Setting up a project](docs/guide/project-setup.md#buildi
   `PartKind.CUT` (stock cut to length; `cadder.hardware` stock for a plain piece), `SHEET` (cut
   from sheet; give its `stock`, e.g. "Plywood 18 mm"), `PURCHASED`, or `REFERENCE` for existing
   geometry modeled for context, such as a wall (C11).
-- Hardware is parts: `cadder.hardware` classes (`SocketHeadScrew(5, 20).solid()`), never
+- Hardware is parts: `cadder.hardware` classes (`SocketHeadScrew.iso4762(5, 20).solid()`), never
   functions returning bare solids. Code works with parts and reaches solids through
   `part.solid()`; don't set attributes on a part's solid (it is cached).
 - Assemblies in the project's `assemblies/` package are registered in its `ASSEMBLIES` as

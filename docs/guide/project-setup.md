@@ -102,7 +102,7 @@ buy ("SHCS M5×42 (ISO 4762)"), and each class's docstring lists its handles.
 
 | Group | Classes |
 |---|---|
-| Screws, nuts, washers | `SocketHeadScrew(5, 42)`, `LowHeadScrew` (DIN 7984), `HexBolt`, `CountersunkScrew`, `HexNut`, `Washer`, `LargeWasher`, `TNut`, `WoodTNut` |
+| Screws, nuts, washers | `SocketHeadScrew`, `HexBolt`, `HexNut`, `Washer`, `CountersunkScrew`, `TNut`, `WoodTNut` |
 | Fixings | `CornerBracket`, `FurnitureFoot`, `LevelingFoot` (a swiveling pad on a threaded stud), `Hinge` (the fixed leaf and pin; `moving_leaf()` is reference geometry, placed with what it is screwed to) |
 | Motion | `Bearing` (`B608`, ...), `Shaft`, `Sk10`, `Scs10uu`, `Gt2Pulley`, `Gt2Idler`, `Gt2Belt`, `SwivelPulley` (for a rope from a changing direction) |
 | Profiles | `VSlot` (SVG profiles), `VWheel`, `EccentricSpacer` |
@@ -111,7 +111,13 @@ buy ("SHCS M5×42 (ISO 4762)"), and each class's docstring lists its handles.
 | Electrical | `C14Inlet`, `Xt60Female`, `EndstopBoard` |
 | Metal stock cut to length | `RectTube`, `RoundTube`, `AngleBar`, `FlatBar` (`material=` is optional): cut parts, on the cut list |
 
-- **Screw lengths** are ones that are sold: `HexBolt.at_least(8, 37.5)`, `stock_length`,
+- **Standard fasteners** come from a class method per standard: `SocketHeadScrew.iso4762(5, 42)`,
+  `SocketHeadScrew.din7984` (low head), `HexBolt.iso4017`, `HexNut.iso4032(4)`, `Washer.iso7089`,
+  `Washer.iso7093` (large). Sizes run from M2 or M3 to M20; the dimensions alone are in the tables
+  (`ISO_4032[4].height`).
+- **Any other fastener** is made from its dimensions: `HexNut(7, across_flats=11, height=5.5)`. The bill of
+  materials names it by them.
+- **Screw lengths** are ones that are sold: `HexBolt.iso4017(8, stock_length(37.5))`,
   `through_nut_length`.
 - **Stock sections** (`rect_tube_section`, ..., extruded by `along_x`) are for a project's own cut and
   welded parts.
