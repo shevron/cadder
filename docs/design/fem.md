@@ -99,7 +99,7 @@ names.
 ## Beyond one part
 
 - **`AssemblyCheck`** adds the recorded displacements of several parts and the play between them. It
-  solves nothing.
+  solves nothing. [A draft](../rfc/fem-condensed-parts.md) would solve the parts' stiffness together.
 - **`BondedCheck`** (C12) solves glued parts in one model. Each member has its own mesh and material,
   tied on the glued faces with CalculiX's `*TIE`, because an STL doesn't tell which faces two parts
   share.
