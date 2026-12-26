@@ -20,7 +20,8 @@ inventory ───────────────────────�
 | `request` | What is asked, as data that converts from and to JSON (`CutRequest`) |
 | `service` | `plan_request`: looks up the request's assembly, parts and stock in the project, and has them planned |
 | `spec` | The stock catalog: sizes sold, kerf, trim, grain, prices (`BarSpec`, `SheetSpec`) |
-| `inventory` | The file of leftovers from earlier jobs |
+| `inventory` | The file of the stock on hand |
+| `on_hand` | The stock on hand as the planners take it: board by board, in tiers by priority |
 | `bars`, `interlock`, `sheets` | The packers |
 | `plan`, `plan_bars`, `plan_sheets`, `model` | Rows and catalog in, a `CutPlan` of plain frozen data out |
 | `report`, `draw` | The plan as text, CSV, data and PDF |
@@ -35,7 +36,8 @@ inventory ───────────────────────�
 - **The JSON is a contract** (`plan_dict`, with a `schema` number): it holds all that is needed to draw
   a board.
 - **Problems are data.** Stock with no spec or a piece that fits nothing is in `CutPlan.problems`, with
-  the rest still planned; the command then exits 1. Nothing is guessed for missing stock.
+  the rest still planned; the command then exits 1. Nothing is guessed for stock to buy. `CutPlan.uncut` lists
+  every piece asked for that is on no board, so nothing is lost; with `buy=False` that is an answer, not a problem.
 - **The same input gives the same plan.** The search is seeded, and `effort` counts restarts, not
   seconds, or the plan would depend on the machine.
 
@@ -56,7 +58,18 @@ own.
 
 Pieces are cut by **guillotine cuts** only: each cut goes right through the piece of sheet it divides,
 as on a table saw or a track saw. That also gives the order of the cuts (`cut_tree`): rips before
-crosscuts. `strips` limits it further, to rips over the whole sheet, then crosscuts, then trims.
+crosscuts. `CuttingRules` limit it further, for the project (`Project.cutting`) or a request:
+
+- **`layout`:** `rip-first` cuts in three stages: rips over the whole sheet, then crosscuts, then trims. `crosscut-first` is
+  the same packer with the axes swapped.
+- **`max_cut_mm`:** the longest cut the saw can make. Of the cuts possible at a step, one within the limit is made first,
+  which shortens the others; the search also tries layouts in stages, which avoid long cuts best. It is not
+  absolute: a piece longer than the limit is still cut, and its cut is marked (`SheetCut.too_long`).
+- **`order`:** with `middle-out`, the cut made first is the one that leaves the smaller larger half, so large stock is
+  divided early. In stages it only reorders the cuts of a stage; without, it may cross either side, which can take a few
+  more cuts. Bars are reordered the same way, with the pieces where they were. Each cut names the piece it divides
+  (`SheetCut.region`, `Cut.piece_start_mm`), as that is what there is to measure from. It relies on the kerf: a first
+  cut leaves room for several kerfs.
 
 - **Why not `rectpack`,** which lays out print plates: it can't keep one piece from turning, and has no
   kerf or cut tree.
@@ -66,12 +79,26 @@ crosscuts. `strips` limits it further, to rips over the whole sheet, then crossc
 
 ## What is a good plan
 
-In order: the lowest cost (by price, else by the amount bought), then the fewest cuts, then the free
-space gathered into large offcuts. Leftovers and stock on hand are used before anything is bought.
+In order:
+
+1. the least left uncut (only without buying, or for pieces that no stock holds)
+2. the fewest cuts longer than `max_cut_mm`
+3. the lowest cost, by price, else by the amount bought
+4. the most cut from the stock on hand, by priority
+5. the fewest boards, then the fewest cuts
+6. with `middle-out`, the least material handled: the area on the saw, added up over the cuts
+7. the free space gathered into large offcuts
+
+**Stock on hand** is filled one priority after the other, in several ways that leave different pieces. For each the
+cheapest stock for the rest is found, as what is left decides how much to buy: filling a leftover best can leave
+pieces that need one more sheet. So a way that packs all stock at once is always among them. A bar is filled exactly
+(a subset sum); sheets by many shuffled orders, as which pieces are chosen matters more than where they go.
+
 Everything adds up exactly: bought = pieces + kerf + kept offcuts + waste.
 
-Stock that is *sold* is in the project's code; leftovers change with each job, so they are in a file,
-and only `--update-inventory` changes it.
+Stock that is *sold* is in the project's code; what is on hand changes with each job, so it is in a file,
+and only `--update-inventory` changes it. Stock given in a request is for that plan only: it is not taken from the file,
+even if the file has the same size.
 
 ## Not in scope
 
@@ -79,5 +106,4 @@ Nesting of free outlines, toolpaths, edge banding, vendors' prices.
 
 ## Open proposals
 
-- [Requests: chosen parts, stock on hand and the way of cutting](../rfc/cutplan-requests.md)
 - [The cut plan in the studio](../rfc/cutplan-studio.md)

@@ -15,8 +15,8 @@ before the crosscuts.
 
 import random
 from collections import deque
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
 
 Rect = tuple[int, int, int, int]  #: x, y, width (along x), height (along y)
 Item = tuple[int, int, bool]  #: the extents along x and y it is cut in, and whether it may be turned 90°
@@ -52,6 +52,33 @@ class CutNode:
 
 
 @dataclass(frozen=True)
+class CutRules:
+    """Which cuts a sheet may be cut by."""
+
+    #: ``""``: any; ``"yxy"``: rips across the whole sheet, crosscuts of each strip, trims to width
+    #: (a table saw with a crosscut sled); ``"xyx"``: the same with the axes swapped
+    stages: str = ""
+    longest: int | None = None  #: the longest side of a region (a kerf included) to cut along, where that is possible
+    middle_out: bool = False  #: of the cuts that are possible, the one nearest the middle is made first
+
+    def breaks(self, axis: str, region: Rect) -> bool:
+        """A cut across ``axis`` of ``region`` is longer than it should be."""
+        return self.longest is not None and (region[3] if axis == "x" else region[2]) > self.longest
+
+    def long_cuts(self, cuts: Sequence[CutNode]) -> int:
+        """How many of the ``cuts`` are longer than they should be."""
+        return sum(1 for cut in cuts if self.breaks(cut.axis, cut.region))
+
+    def handled(self, cuts: Sequence[CutNode]) -> int:
+        """The area on the saw, added up over the ``cuts``: smaller, the sooner large pieces are divided
+        (0 if that doesn't matter: the cuts are made from the edge)."""
+        return sum(cut.region[2] * cut.region[3] for cut in cuts) if self.middle_out else 0
+
+
+ANY_CUTS = CutRules()
+
+
+@dataclass(frozen=True)
 class Packed:
     """A sheet of the packing: its boxes, its ``region`` (width, height) and, if it is one of the
     sheets given as ``ready``, which (an index into them)."""
@@ -67,14 +94,14 @@ def pack_sheets(
     effort: int = 100,
     seed: int = 0,
     ready: Sequence[tuple[int, int]] = (),
-    strips: bool = False,
+    rules: CutRules = ANY_CUTS,
 ) -> list[Packed]:
     """The items packed into as few new ``region`` (width, height) sheets as the search finds, then
     with the fewest cuts (rips first), then with the free space gathered on few sheets. ``ready``
     are sheets already there (regions of their own): they are filled first and cost nothing, and
-    the ones left empty are not returned. ``strips``: only layouts of rips across the whole sheet,
-    crosscuts of each strip, and trims to width, which is how a table saw with a crosscut sled
-    cuts. ``effort`` is the number of seeded random placements tried after the fixed ones."""
+    the ones left empty are not returned. ``rules`` limit the cuts; the fewest cuts longer than they
+    allow come before everything else. ``effort`` is the number of seeded random placements tried
+    after the fixed ones."""
     for item_width, item_height, may_turn in items:
         if not any(_fits(item_width, item_height, may_turn, *where) for where in (region, *ready)):
             raise ValueError("an item is larger than the sheet")
@@ -91,20 +118,112 @@ def pack_sheets(
             order[first], order[second] = order[second], order[first]
         orders.append(order)
     best: list[Packed] | None = None
-    best_key: tuple[int, int, int, int, int] | None = None
+    best_key: _Key | None = None
     for position, order in enumerate(orders):
-        if strips:
-            runs = [_run_strips(items, region, ready, order)]
-        elif position < len(decreasing):  # every placement and split rule on the sorted orders
-            runs = [_run(items, region, ready, order, place, split) for place in _PLACES for split in _SPLITS]
-        else:
-            runs = [_run(items, region, ready, order, generator.choice(_PLACES), generator.choice(_SPLITS))]
-        for found in runs:
-            key = _key(found, best_key, strips)
+        # every placement and split rule on the sorted orders, one of them on the others
+        for found in _passes(items, region, ready, order, rules, None if position < len(decreasing) else generator):
+            key = _key(found, best_key, rules)
             if key is not None and (best_key is None or key < best_key):
                 best, best_key = found, key
     assert best is not None
     return best
+
+
+@dataclass(frozen=True)
+class Filling:
+    """Sheets already there with what is cut from them (``Packed.ready`` numbers them through all
+    tiers), and the items that are left."""
+
+    sheets: tuple[Packed, ...]
+    rest: tuple[int, ...]
+
+
+def fill_sheets(
+    items: Sequence[Item],
+    tiers: Sequence[Sequence[tuple[int, int]]],
+    effort: int = 100,
+    seed: int = 0,
+    rules: CutRules = ANY_CUTS,
+    first: Sequence[int] = (),
+    keep: int = 4,
+) -> list[Filling]:
+    """Ways to fill sheets that are already there: ``tiers`` of regions, each filled as far as the search
+    finds before the next is used. It returns some ways that leave different items (the ``keep`` fullest
+    ones without long cuts, and a few with), as what is left decides how many sheets must be bought.
+    The items ``first`` are placed before the others (they fit no other sheet).
+    ``effort``: as in :func:`pack_sheets`."""
+    generator = random.Random(seed)
+    ways: list[tuple[tuple[int, ...], Filling]] = [((0,), Filling((), tuple(range(len(items)))))]
+    start = 0
+    for tier in tiers:
+        found: dict[tuple[Item, ...], tuple[tuple[int, ...], Filling]] = {}
+        for score, way in ways:
+            for sheets in _fill_runs(items, tier, way.rest, first, effort, generator, rules):
+                placed = {box.index for sheet in sheets for box in sheet.boxes}
+                numbered = tuple(replace(sheet, ready=start + (sheet.ready or 0)) for sheet in sheets)
+                filling = Filling((*way.sheets, *numbered), tuple(index for index in way.rest if index not in placed))
+                space = sum(sheet.region[0] * sheet.region[1] for sheet in sheets)
+                area = sum(_area(items[index]) for index in placed)
+                long = sum(rules.long_cuts(cut_tree((0, 0, *sheet.region), sheet.boxes, rules)[0]) for sheet in sheets)
+                key = (score[0] + long, *score[1:], -area, len(sheets), space)
+                left = tuple(sorted(items[index] for index in filling.rest))
+                if left not in found or key < found[left][0]:
+                    found[left] = key, filling
+        ways = sorted(found.values(), key=lambda way: way[0])
+        fullest = sorted(ways, key=lambda way: way[0][1:])  # maybe by a long cut, which some pieces need
+        ways = ways[:keep] + [way for way in fullest[: keep // 2] if way not in ways[:keep]]
+        start += len(tier)
+    return [filling for _, filling in ways]
+
+
+def _fill_runs(
+    items: Sequence[Item],
+    tier: Sequence[tuple[int, int]],
+    indices: Sequence[int],
+    first: Sequence[int],
+    effort: int,
+    generator: random.Random,
+    rules: CutRules,
+) -> Iterator[list[Packed]]:
+    """The items ``indices`` placed on the sheets of ``tier`` as far as they fit, in many orders: which
+    ones are chosen matters more here than where they go, so the random orders are fully shuffled."""
+    fitting = [index for index in indices if any(_fits(*items[index], *region) for region in tier)]
+    if not fitting:
+        yield []
+        return
+    urgent = set(first)
+    decreasing = [
+        sorted(fitting, key=lambda index: (index not in urgent, -measure(items[index]), index))
+        for measure in _MEASURES
+    ]
+    for order in decreasing:
+        yield from _passes(items, None, tier, order, rules)
+    for _ in range(effort):
+        shuffled = list(fitting)
+        generator.shuffle(shuffled)
+        shuffled.sort(key=lambda index: index not in urgent)
+        yield from _passes(items, None, tier, shuffled, rules, generator)
+
+
+def _passes(
+    items: Sequence[Item],
+    region: tuple[int, int] | None,
+    ready: Sequence[tuple[int, int]],
+    order: Sequence[int],
+    rules: CutRules,
+    generator: random.Random | None = None,
+) -> Iterator[list[Packed]]:
+    """The items placed in ``order`` as ``rules`` allow: by every placement and split rule, or with a
+    ``generator`` by one it picks. If long cuts are to be avoided, also in stages, which does it best."""
+    if not rules.stages:
+        if generator is None:
+            yield from (_run(items, region, ready, order, place, split) for place in _PLACES for split in _SPLITS)
+        else:
+            yield _run(items, region, ready, order, generator.choice(_PLACES), generator.choice(_SPLITS))
+    if rules.stages == "yxy" or (not rules.stages and rules.longest is not None):
+        yield _run_strips(items, region, ready, order)
+    if rules.stages == "xyx" or (not rules.stages and rules.longest is not None):
+        yield _run_sections(items, region, ready, order)
 
 
 def _fits(item_width: int, item_height: int, may_turn: bool, width: int, height: int) -> bool:
@@ -113,19 +232,23 @@ def _fits(item_width: int, item_height: int, may_turn: bool, width: int, height:
     )
 
 
-def _key(
-    sheets: Sequence[Packed], bound: tuple[int, int, int, int, int] | None, strips: bool = False
-) -> tuple[int, int, int, int, int] | None:
-    """Smaller is better: the sheets that are new, the sheets, the cuts, the sheets that start with
-    a crosscut instead of a rip, then the free space gathered on few sheets (the sum of the squares
-    of what is used). ``None`` if it cannot beat ``bound``, which spares the cuts' count."""
+_Key = tuple[int, int, int, int, int, int, int]
+
+
+def _key(sheets: Sequence[Packed], bound: _Key | None, rules: CutRules) -> _Key | None:
+    """Smaller is better: the cuts that are too long, the sheets that are new, the sheets, the cuts, the
+    material handled (only middle-out), the sheets that start with a crosscut instead of a rip, then
+    the free space gathered on few sheets (the sum of the squares of what is used). ``None`` if it
+    cannot beat ``bound``, which spares the cuts' count."""
     new = sum(1 for sheet in sheets if sheet.ready is None)
-    if bound is not None and new > bound[0]:
+    if bound is not None and rules.longest is None and new > bound[1]:
         return None
-    trees = [cut_tree((0, 0, *sheet.region), sheet.boxes, strips)[0] for sheet in sheets]
+    trees = [cut_tree((0, 0, *sheet.region), sheet.boxes, rules)[0] for sheet in sheets]
+    long = sum(rules.long_cuts(cuts) for cuts in trees)
     crosscut_first = sum(1 for cuts in trees if cuts and cuts[0].axis == "x")
     used = sum(sum(box.width * box.height for box in sheet.boxes) ** 2 for sheet in sheets)
-    return new, len(sheets), sum(len(cuts) for cuts in trees), crosscut_first, -used
+    handled = sum(rules.handled(cuts) for cuts in trees)
+    return long, new, len(sheets), sum(len(cuts) for cuts in trees), handled, crosscut_first, -used
 
 
 # --- how pieces are placed -------------------------------------------------------------------
@@ -210,14 +333,15 @@ class _Open:
 
 def _run(
     items: Sequence[Item],
-    region: tuple[int, int],
+    region: tuple[int, int] | None,
     ready: Sequence[tuple[int, int]],
     order: Sequence[int],
     place: Score,
     rule: str,
 ) -> list[Packed]:
     """One pass: the items in ``order``, each in the best free rectangle of any open sheet (the
-    ``ready`` sheets are open from the start; a new sheet if none holds it)."""
+    ``ready`` sheets are open from the start; a new sheet if none holds it, or if there is no
+    ``region`` for one, the item is left out)."""
     sheets = [_Open([(0, 0, *where)], [], where, number) for number, where in enumerate(ready)]
     for index in order:
         item_width, item_height, may_turn = items[index]
@@ -226,6 +350,8 @@ def _run(
             turns.append((item_height, item_width, True))
         found = _best_spot(sheets, turns, place)
         if found is None:
+            if region is None:
+                continue
             sheets.append(_Open([(0, 0, *region)], [], region, None))
             found = _best_spot(sheets[-1:], turns, place, offset=len(sheets) - 1)
         assert found is not None  # the item fits an empty sheet
@@ -267,11 +393,12 @@ class _Strips:
 
 
 def _run_strips(
-    items: Sequence[Item], region: tuple[int, int], ready: Sequence[tuple[int, int]], order: Sequence[int]
+    items: Sequence[Item], region: tuple[int, int] | None, ready: Sequence[tuple[int, int]], order: Sequence[int]
 ) -> list[Packed]:
     """One pass in strips: each item goes in the strip it fits best (the least space left across
     and along), or starts a strip the height of its own side; a piece shorter than its strip is
-    trimmed to width after it is cut to length (the third stage)."""
+    trimmed to width after it is cut to length (the third stage). Without a ``region`` for new
+    sheets, the items that fit no ``ready`` one are left out."""
     sheets = [_Strips(where, number, [], []) for number, where in enumerate(ready)]
     for index in order:
         item_width, item_height, may_turn = items[index]
@@ -280,6 +407,8 @@ def _run_strips(
             turns.append((item_height, item_width, True))
         found = _best_strip(sheets, turns)
         if found is None:
+            if region is None:
+                continue
             sheets.append(_Strips(region, None, [], []))
             found = _best_strip(sheets[-1:], turns, offset=len(sheets) - 1)
         assert found is not None  # the item fits an empty sheet
@@ -292,6 +421,26 @@ def _run_strips(
         sheet.boxes.append(Box(index, strip[2], strip[0], box_width, box_height, turned))
         strip[2] += box_width
     return [Packed(sheet.boxes, sheet.region, sheet.ready) for sheet in sheets if sheet.boxes]
+
+
+def _run_sections(
+    items: Sequence[Item], region: tuple[int, int] | None, ready: Sequence[tuple[int, int]], order: Sequence[int]
+) -> list[Packed]:
+    """One pass in sections, cut across the whole sheet and then ripped: strips, with the axes swapped."""
+    swapped = _run_strips(
+        [(height, width, may_turn) for width, height, may_turn in items],
+        None if region is None else (region[1], region[0]),
+        [(height, width) for width, height in ready],
+        order,
+    )
+    return [
+        Packed(
+            [Box(box.index, box.y, box.x, box.height, box.width, box.turned) for box in sheet.boxes],
+            (sheet.region[1], sheet.region[0]),
+            sheet.ready,
+        )
+        for sheet in swapped
+    ]
 
 
 def _best_strip(
@@ -318,13 +467,14 @@ def _best_strip(
 # --- the cuts --------------------------------------------------------------------------------
 
 
-def cut_tree(region: Rect, boxes: Sequence[Box], strips: bool = False) -> tuple[list[CutNode], list[Rect]]:
+def cut_tree(region: Rect, boxes: Sequence[Box], rules: CutRules = ANY_CUTS) -> tuple[list[CutNode], list[Rect]]:
     """The cuts that separate the boxes of a sheet and the free rectangles that are left, from the
     guillotine placement. Numbered in the order to make them: breadth first, along the length
-    (rips, cuts ``y = at``) before across it where both are possible. With ``strips``, in three
-    stages only: rips across the whole sheet, then crosscuts of each strip, then rips that trim
-    the pieces to width. Raises ``ValueError`` if the boxes cannot be separated by full cuts (no
-    packer here makes that), or, with ``strips``, in those stages."""
+    (rips, cuts ``y = at``) before across it where both are possible. With stages in the ``rules``, in
+    those only, one after the other. Without, a cut that is too long for the ``rules`` is only made
+    where there is no other. Middle-out, the cut that comes first is the one nearest the middle, across
+    either side if there are no stages. Raises ``ValueError`` if the boxes cannot be separated by full cuts (no
+    packer here makes that), or, with stages, in those."""
     queue: deque[tuple[Rect, list[Box], int]] = deque([(region, list(boxes), 0)])
     cuts: list[CutNode] = []
     free: list[Rect] = []
@@ -335,19 +485,17 @@ def cut_tree(region: Rect, boxes: Sequence[Box], strips: bool = False) -> tuple[
             continue
         if len(inside) == 1 and inside[0].rect == rect:
             continue
-        if strips:  # the stage is the depth's: 0 rips, 1 crosscuts, 2 trims; a stage may be skipped
-            choices = [(axis, stage) for stage, axis in enumerate(("y", "x", "y")) if stage >= depth]
+        if rules.stages:  # the depth is the stage's; a stage may be skipped
+            choices = [(axis, stage) for stage, axis in enumerate(rules.stages) if stage >= depth]
         else:
             choices = [
                 (axis, depth + 1) for axis in (("y", "x") if depth % 2 == 0 else ("x", "y"))
             ]  # alternate by depth
-        for axis, stage in choices:
-            at = _cut_position(rect, inside, axis)
-            if at is not None:
-                next_depth = stage
-                break
-        else:
+            choices.sort(key=lambda choice: rules.breaks(choice[0], rect))
+        possible = [(axis, stage, at) for axis, stage in choices for at in _cut_positions(rect, inside, axis)]
+        if not possible:
             raise ValueError("the boxes cannot be separated by cuts through the whole sheet")
+        axis, next_depth, at = _most_central(rect, possible, rules) if rules.middle_out else possible[0]
         cuts.append(CutNode(len(cuts) + 1, axis, at, rect))
         x, y, width, height = rect
         if axis == "y":
@@ -363,14 +511,31 @@ def cut_tree(region: Rect, boxes: Sequence[Box], strips: bool = False) -> tuple[
     return cuts, free
 
 
-def _cut_position(rect: Rect, inside: Sequence[Box], axis: str) -> int | None:
-    """The lowest line inside ``rect`` that is the edge of a box and crosses none, or ``None``."""
+def _most_central(rect: Rect, possible: Sequence[tuple[str, int, int]], rules: CutRules) -> tuple[str, int, int]:
+    """The cut (axis, stage, position) that leaves the smaller larger half, then the shorter one. It is
+    chosen from the first stage that is possible, and from the cuts that are not too long, if there are any."""
+    if rules.stages:
+        choices = [cut for cut in possible if cut[1] == possible[0][1]]
+    else:
+        choices = [cut for cut in possible if not rules.breaks(cut[0], rect)] or list(possible)
+
+    def larger_half(cut: tuple[str, int, int]) -> tuple[int, int]:
+        axis, _, at = cut
+        start, side, other = (rect[1], rect[3], rect[2]) if axis == "y" else (rect[0], rect[2], rect[3])
+        return max(at - start, start + side - at) * other, other
+
+    return min(choices, key=larger_half)
+
+
+def _cut_positions(rect: Rect, inside: Sequence[Box], axis: str) -> list[int]:
+    """The lines inside ``rect`` that are the edge of a box and cross none, the lowest first."""
     x, y, width, height = rect
     if axis == "y":
         lows, highs, start, end = [b.y for b in inside], [b.y + b.height for b in inside], y, y + height
     else:
         lows, highs, start, end = [b.x for b in inside], [b.x + b.width for b in inside], x, x + width
-    for at in sorted({*lows, *highs}):
-        if start < at < end and not any(low < at < high for low, high in zip(lows, highs, strict=True)):
-            return at
-    return None
+    return [
+        at
+        for at in sorted({*lows, *highs})
+        if start < at < end and not any(low < at < high for low, high in zip(lows, highs, strict=True))
+    ]

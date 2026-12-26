@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from cadder.cutplan.inventory import Leftover, inventory_toml
-from cadder.cutplan.model import Bar, CutPlan, GroupPlan, Sheet
+from cadder.cutplan.model import Bar, CutPlan, GroupPlan, PartLine, Sheet
 from cadder.miters import Miter, describe
 from cadder.outlines import Outline
 
@@ -59,7 +59,23 @@ def sheet_steps(sheet: Sheet) -> list[str]:
     for cut in sheet.cuts:
         _, _, length, width = cut.region
         kind, edge = ("Rip", "bottom") if cut.axis == "y" else ("Crosscut", "left")
-        steps.append(f"{cut.number}. {kind} {mm(length)} × {mm(width)} at {mm(cut.offset_mm)} from the {edge} edge")
+        long = f" (too long: a cut of {mm(cut.length_mm)} mm)" if cut.too_long else ""
+        steps.append(
+            f"{cut.number}. {kind} {mm(length)} × {mm(width)} at {mm(cut.offset_mm)} from the {edge} edge{long}"
+        )
+    return steps
+
+
+def bar_steps(bar: Bar) -> list[str]:
+    """The cuts of a bar in the order to make them: ``"2. Cut 1497 at 780 from its left end, saw at 45°"``
+    (each divides the piece of the bar it names)."""
+    steps = []
+    for cut in bar.cuts:
+        angle = f", saw at {cut.angle_deg:g}°" if cut.angle_deg else ""
+        shared = ", shared by two pieces" if cut.shared else ""
+        steps.append(
+            f"{cut.number}. Cut {mm(cut.piece_length_mm)} at {mm(cut.offset_mm)} from its left end{angle}{shared}"
+        )
     return steps
 
 
@@ -78,6 +94,12 @@ def leftover_text(item: Leftover) -> str:
     """``"2 × 1924 × 700 mm  Plywood 18 mm (birch)"``."""
     size = mm(item.length_mm) + ("" if item.width_mm is None else f" × {mm(item.width_mm)}")
     return f"{item.count} × {size} mm  {item.stock}"
+
+
+def uncut_text(line: PartLine) -> str:
+    """``"2 × shelf (600 × 300 mm), number 3"``."""
+    size = mm(line.length_mm) + ("" if line.width_mm is None else f" × {mm(line.width_mm)}")
+    return f"{line.count} × {line.part} ({size} mm), number {line.label}"
 
 
 def plan_text(plan: CutPlan) -> str:
@@ -104,6 +126,8 @@ def plan_text(plan: CutPlan) -> str:
         lines += ["", f"{group.title}: {group.board_count} {unit}{stock}, kerf {kerf_text(group)}"]
         lines.append(f"  {shares(group)}")
         lines += [_board_line(board, count) for board, count in group.boards]
+    if plan.uncut:
+        lines += ["", "Not cut:", *(f"  {uncut_text(line)}" for line in plan.uncut)]
     if plan.problems:
         lines += ["", "Problems:", *(f"  {problem}" for problem in plan.problems)]
     if plan.notes:
@@ -124,10 +148,12 @@ def _board_line(board: Bar | Sheet, count: int) -> str:
     pieces = " + ".join(
         f"{placement.label}:{mm(placement.length_mm)}×{mm(placement.width_mm)}" for placement in board.placements
     )
+    too_long = sum(1 for cut in board.cuts if cut.too_long)
+    long = f", {too_long} too long" if too_long else ""
     kept = [f"{mm(offcut.length_mm)}×{mm(offcut.width_mm)}" for offcut in board.offcuts if offcut.reusable]
     return (
         f"  {count:>3} × {mm(board.size.length_mm)}×{mm(board.size.width_mm)}{origin}: {pieces}  "
-        f"({len(board.cuts)} cuts; keep {', '.join(kept) if kept else 'nothing'})"
+        f"({len(board.cuts)} cuts{long}; keep {', '.join(kept) if kept else 'nothing'})"
     )
 
 
@@ -194,6 +220,7 @@ def plan_dict(plan: CutPlan, part_id: Callable[[str], str] = lambda name: name) 
         ],
         "leftovers_used": [_leftover_dict(item) for item in plan.leftovers_used()],
         "leftovers_kept": [_leftover_dict(item) for item in plan.leftovers_kept()],
+        "uncut": [{"label": line.label, "part": part_id(line.part), "count": line.count} for line in plan.uncut],
         "groups": [_group_dict(group, part_id) for group in plan.groups],
     }
 
@@ -215,7 +242,13 @@ def _group_dict(group: GroupPlan, part_id: Callable[[str], str]) -> dict[str, ob
 
 
 def _leftover_dict(item: Leftover) -> dict[str, object]:
-    return {"stock": item.stock, "length_mm": item.length_mm, "width_mm": item.width_mm, "count": item.count}
+    return {
+        "stock": item.stock,
+        "length_mm": item.length_mm,
+        "width_mm": item.width_mm,
+        "count": item.count,
+        "priority": item.priority,
+    }
 
 
 def _outline_dict(outline: Outline | None) -> dict[str, object] | None:
@@ -256,9 +289,18 @@ def _bar_dict(bar: Bar, count: int, part_id: Callable[[str], str]) -> dict[str, 
             for placement in bar.placements
         ],
         "cuts": [
-            {"number": cut.number, "at_mm": cut.at_mm, "angle_deg": cut.angle_deg, "shared": cut.shared}
+            {
+                "number": cut.number,
+                "at_mm": cut.at_mm,
+                "angle_deg": cut.angle_deg,
+                "shared": cut.shared,
+                "piece_start_mm": cut.piece_start_mm,
+                "piece_length_mm": cut.piece_length_mm,
+                "offset_mm": cut.offset_mm,
+            }
             for cut in bar.cuts
         ],
+        "steps": bar_steps(bar),
         "offcut_mm": bar.offcut_mm,
         "reusable": bar.reusable,
     }
@@ -294,6 +336,8 @@ def _sheet_dict(sheet: Sheet, count: int, part_id: Callable[[str], str]) -> dict
                 "offset_mm": cut.offset_mm,
                 "start_mm": cut.start_mm,
                 "end_mm": cut.end_mm,
+                "length_mm": cut.length_mm,
+                "too_long": cut.too_long,
                 "region": list(cut.region),
             }
             for cut in sheet.cuts

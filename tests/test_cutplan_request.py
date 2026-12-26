@@ -27,6 +27,8 @@ from cadder.cutplan import (
     plan_dict,
     plan_request,
 )
+from cadder.cutplan.inventory import Leftover, inventory_toml, load_inventory
+from cadder.cutplan.request import parse_stock
 from cadder.ledger import IpnLedger
 from cadder.part import Part, PartKind
 
@@ -150,6 +152,9 @@ def test_a_request_survives_json_with_every_field():
         name="recut",
         parts=(PartCount("shelf", 2), PartCount("side_panel")),
         cutting=CuttingRules(Layout.RIP_FIRST),
+        stock=(Leftover("Sheet 18 mm", 900, 800, 2, priority=1), Leftover("Square tube 20×20×2", 1500)),
+        use_inventory=False,
+        buy=False,
         kerf_mm=2.5,
         seed=3,
         effort=20,
@@ -176,6 +181,10 @@ def test_a_request_survives_json_with_every_field():
         ({"assembly": "a", "cutting": {"layout": "rip"}}, "did you mean 'rip-first'"),
         ({"assembly": "a", "kerf_mm": True}, "must be a number"),
         ({"assembly": "a", "default_sheet_mm": [2440]}, "two sizes"),
+        ({"assembly": "a", "stock": [{"stock": "b"}]}, "needs length_mm"),
+        ({"assembly": "a", "stock": [{"stock": "b", "length_mm": 0}]}, "larger than 0"),
+        ({"assembly": "a", "stock": [{"stock": "b", "length_mm": 9, "priority": 1.5}]}, "whole number"),
+        ({"assembly": "a", "buy": "no"}, "true or false"),
         ({"assembly": "a", "name": "../plan"}, "can't be a path"),
     ],
 )
@@ -207,7 +216,7 @@ def test_the_command_writes_a_partial_plan_beside_the_full_one(tmp_path: Path):
 
 
 def test_the_command_and_a_json_request_give_the_same_plan(tmp_path: Path):
-    options = _run("cabinet", "--part", "shelf=2", "--kerf", "4", "--strips", "--json")
+    options = _run("cabinet", "--part", "shelf=2", "--kerf", "4", "--layout", "rip-first", "--json")
     data = {
         "assembly": "cabinet",
         "parts": [{"part": "shelf", "count": 2}],
@@ -239,6 +248,9 @@ def test_options_override_the_request_they_are_given_with():
         ["cabinet", "--part", "shelf=two"],
         ["cabinet", "--part", "shelf", "--done", "side_panel"],
         ["--request", "missing.json"],
+        ["cabinet", "--stock", "Sheet 18 mm"],
+        ["cabinet", "--stock", "Sheet 18 mm=9x8x7"],
+        ["cabinet", "--stock", "Sheet 19 mm=900x800"],
     ],
 )
 def test_the_command_refuses_a_wrong_request(arguments: list[str]):
@@ -250,3 +262,50 @@ def test_a_partial_plan_of_the_demo_project_needs_only_that_parts_stock():
     project = replace(PROJECT, stock=lambda: {"Sheet 2 mm": SheetSpec((SheetSize(2000, 1000),))})
     found = plan_request(project, CutRequest(assembly="stack", parts=(PartCount(PLATE.name),)))
     assert found.problems == () and _cut(found) == {"plate": 1}
+
+
+# --- stock on hand --------------------------------------------------------------------------------
+
+
+def test_stock_is_read_from_text_with_the_side_along_the_grain_first():
+    assert parse_stock("Sheet 18 mm (birch)=800x900*2") == Leftover("Sheet 18 mm (birch)", 800, 900, 2)
+    assert parse_stock("Square tube 20×20×2=1500", 3) == Leftover("Square tube 20×20×2", 1500, None, 1, 3)
+
+
+def test_stock_given_for_a_plan_is_used_before_the_inventory_and_not_taken_from_it(tmp_path: Path):
+    inventory = tmp_path / "inventory.toml"
+    before = [Leftover("Sheet 18 mm", 700, 700, 1, priority=1)]
+    inventory.write_text(inventory_toml(before))
+    arguments = ["cabinet", "--part", "shelf=2", "--inventory", str(inventory), "--out", str(tmp_path)]
+    result = _run(*arguments, "--stock", "Sheet 18 mm=700x700", "--update-inventory")
+    assert result.exit_code == 0, result.output
+    data = json.loads((tmp_path / "cabinet-partial.json").read_text())
+    assert data["purchase"] == [] and data["stock_used"][0]["count"] == 1 and data["leftovers_used"] == []
+    assert load_inventory(inventory) == tuple(before)  # both were 700 × 700: the one in the file is still there
+
+
+def test_the_inventory_can_be_left_out(tmp_path: Path):
+    path = tmp_path / "inventory.toml"
+    path.write_text(inventory_toml([Leftover("Sheet 18 mm", 700, 700)]))
+    project = replace(CABINET, inventory=str(path))
+    asked = CutRequest(assembly="cabinet", parts=(PartCount("shelf", 1),))
+    assert plan_request(project, asked).purchase() == []
+    assert plan_request(project, replace(asked, use_inventory=False)).purchase() != []
+
+
+def test_without_buying_the_pieces_that_do_not_fit_are_uncut_and_no_problem(tmp_path: Path):
+    result = _run("cabinet", "--stock", "Sheet 18 mm=900x800", "--no-buy", "--out", str(tmp_path))
+    assert result.exit_code == 0, result.output
+    assert "Not cut:" in result.output and "Problems:" not in result.output
+    data = json.loads((tmp_path / "cabinet.json").read_text())
+    assert data["purchase"] == [] and data["problems"] == []
+    on_boards = {
+        piece["label"]: 0 for group in data["groups"] for board in group["boards"] for piece in board["pieces"]
+    }
+    for group in data["groups"]:
+        for board in group["boards"]:
+            for piece in board["pieces"]:
+                on_boards[piece["label"]] += board["count"]
+    uncut = {line["label"]: line["count"] for line in data["uncut"]}
+    for line in data["parts"]:  # every piece is on a board or uncut
+        assert on_boards.get(line["label"], 0) + uncut.get(line["label"], 0) == line["count"]

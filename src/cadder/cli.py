@@ -748,9 +748,38 @@ def _cutplan_command(
     default_sheet: Annotated[
         str | None, typer.Option(help="Size (LENGTHxWIDTH, mm) of sheets for stock that Project.stock does not list.")
     ] = None,
-    strips: Annotated[
-        bool | None,
-        typer.Option(help="Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width."),
+    layout: Annotated[
+        str | None,
+        typer.Option(
+            metavar="LAYOUT",
+            help="How sheets are cut: free (any cuts through the whole piece), rip-first (rip the whole sheet, "
+            "crosscut each strip, trim) or crosscut-first (crosscut the whole sheet, rip each section, trim) "
+            "(default: Project.cutting, or free).",
+        ),
+    ] = None,
+    order: Annotated[
+        str | None,
+        typer.Option(
+            metavar="ORDER",
+            help="Which cut of a sheet or bar comes first: edge (the pieces come off one by one) or middle-out "
+            "(halve it, then each half) (default: Project.cutting, or edge).",
+        ),
+    ] = None,
+    max_cut: Annotated[
+        float | None,
+        typer.Option(help="The longest cut of a sheet (mm) the saw can make; 0: any (default: Project.cutting)."),
+    ] = None,
+    stock: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stock",
+            metavar="STOCK=SIZE[*COUNT]",
+            help="Stock on hand for this plan, cut first and in the order given: 'Plywood 18 mm=900x800' "
+            "(along the grain first), or a bar's length (repeat for more).",
+        ),
+    ] = None,
+    buy: Annotated[
+        bool | None, typer.Option(help="Buy what the stock on hand doesn't hold, or list those pieces as not cut.")
     ] = None,
     inventory_file: Annotated[
         Path | None, typer.Option("--inventory", help="Leftover stock to cut first (default: Project.inventory).")
@@ -769,8 +798,9 @@ def _cutplan_command(
     the plan gives). Writes <assembly>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/.
     --part and --done plan some of the parts, into <assembly>-partial.*.
     The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file,
-    which the plan cuts first. With an inventory, <assembly>.inventory.toml is the inventory after the
-    plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
+    which the plan cuts first, by priority; --stock adds more for one plan. With an inventory,
+    <assembly>.inventory.toml is the inventory after the plan (--update-inventory writes it over the
+    inventory file). Exits with 1 if some part could not be planned.
     """
     from cadder.cutplan import (
         PAPERS,
@@ -797,7 +827,11 @@ def _cutplan_command(
             request_file,
             parts,
             done,
-            strips,
+            stock,
+            layout,
+            max_cut,
+            order,
+            buy=buy,
             assembly=assembly,
             name=name,
             kerf_mm=kerf,
@@ -834,27 +868,39 @@ def _cutplan_command(
 
 
 def _cut_request(
-    source: str | None, parts: list[str] | None, done: list[str] | None, strips: bool | None, **options: Any
+    source: str | None,
+    parts: list[str] | None,
+    done: list[str] | None,
+    stock: list[str] | None,
+    layout: str | None,
+    max_cut: float | None,
+    order: str | None,
+    **options: Any,
 ) -> CutRequest:
     """The request of ``cadder cutplan``: the JSON of ``source`` (a file, or ``-``: stdin), if there is
     one, with the options that are given (not ``None``) in place of its own."""
-    from cadder.cutplan import CutRequest, CuttingRules, Layout, PartCount, RequestError
+    from cadder.cutplan import CutRequest, CuttingRules, Layout, Order, PartCount, RequestError
+    from cadder.cutplan.request import parse_stock
 
     given = {name: value for name, value in options.items() if value is not None}
     if parts or done:  # a choice of parts replaces the file's
         given["parts"] = tuple(PartCount.parse(text) for text in parts or ())
         given["done"] = tuple(PartCount.parse(text) for text in done or ())
-    if strips is not None:
-        given["cutting"] = CuttingRules(Layout.RIP_FIRST if strips else Layout.FREE)
+    if stock:  # in the order given, the last of priority 0: before the stock of an inventory that starts at 1
+        given["stock"] = tuple(parse_stock(text, index - len(stock)) for index, text in enumerate(stock, 1))
+    cutting = CuttingRules(
+        None if layout is None else Layout.parse(layout), max_cut, None if order is None else Order.parse(order)
+    )
     if source is None:
         if "assembly" not in given:
             raise RequestError("name an assembly, or give a --request")
-        return CutRequest(**given)
+        return CutRequest(cutting=cutting, **given)
     try:
         text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
     except OSError as error:
         raise RequestError(f"can't read the request {source}: {error.strerror}") from None
-    return replace(CutRequest.from_json(text, given.get("assembly")), **given)
+    asked = CutRequest.from_json(text, given.get("assembly"))
+    return replace(asked, cutting=cutting.over(asked.cutting), **given)
 
 
 def _bom_command(

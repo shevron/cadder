@@ -7,15 +7,15 @@ project, and has :func:`cadder.cutplan.plan.plan` plan it::
     cut_plan = plan_request(project, request)
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from cadder.cutlist import CutRow, cut_list
+from cadder.cutlist import CutRow, cut_list, stock_groups
 from cadder.cutplan.inventory import Leftover, load_inventory
 from cadder.cutplan.model import CutPlan, PlanOptions
 from cadder.cutplan.plan import plan
-from cadder.cutplan.request import CutRequest, Layout, PartCount, RequestError, closest
+from cadder.cutplan.request import CutRequest, CuttingRules, Layout, Order, PartCount, RequestError, closest
 
 if TYPE_CHECKING:
     from cadder.project import Project
@@ -29,13 +29,30 @@ def plan_request(project: Project, request: CutRequest, inventory: Sequence[Left
     assemblies = project.assemblies()
     if request.assembly not in assemblies:
         raise RequestError(f"no assembly {request.assembly!r}: {closest(request.assembly, assemblies)}")
-    if inventory is None:
+    if not request.use_inventory:
+        inventory = ()
+    elif inventory is None:
         path = project.inventory_path()
         inventory = () if path is None else load_inventory(path)
-    rows = choose(cut_list(assemblies[request.assembly].model(), project.ledger()), request)
-    found = plan(list(rows.values()), project.stock(), _options(request), request.title, inventory, list(rows))
+    cutting = request.cutting.over(project.cutting or CuttingRules()).over(CuttingRules(Layout.FREE, order=Order.EDGE))
+    request = replace(request, cutting=cutting)
+    whole = cut_list(assemblies[request.assembly].model(), project.ledger())
+    rows, catalog = choose(whole, request), project.stock()
+    _check_stock(request, whole, catalog)
+    found = plan(
+        list(rows.values()), catalog, _options(request), request.title, inventory, list(rows), on_hand=request.stock
+    )
     notes = found.notes if rows or not request.partial else (*found.notes, "nothing is left to cut")
     return replace(found, notes=notes, request=request)
+
+
+def _check_stock(request: CutRequest, rows: Sequence[CutRow], catalog: Iterable[str]) -> None:
+    """The stock on hand is stock of the assembly or of the project."""
+    known = {*catalog, *(row.piece.stock for row in rows)}
+    known.update(f"{stock} ({material})" for stock, material in stock_groups(rows) if material)
+    for item in request.stock:
+        if item.stock not in known:
+            raise RequestError(f"no stock {item.stock!r}: {closest(item.stock, known)}")
 
 
 def _options(request: CutRequest) -> PlanOptions:
@@ -46,7 +63,8 @@ def _options(request: CutRequest) -> PlanOptions:
         effort=request.effort,
         default_bar_mm=request.default_bar_mm,
         default_sheet_mm=None if sheet is None else (max(sheet), min(sheet)),
-        strips=request.cutting.layout is Layout.RIP_FIRST,
+        cutting=request.cutting,
+        buy=request.buy,
     )
 
 

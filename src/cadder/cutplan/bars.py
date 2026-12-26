@@ -56,22 +56,73 @@ def pack(sizes: Sequence[int], capacity: int, effort: int = 100, seed: int = 0) 
     return [sorted(bin_, key=lambda index: (-sizes[index], index)) for bin_ in best]
 
 
-def fill_on_hand(sizes: Sequence[int], capacities: Sequence[int]) -> tuple[Bins, list[int]]:
-    """Pieces of ``sizes`` into bins of their own ``capacities`` (bars already there), the largest
-    piece first into the tightest bin that holds it: the bins (aligned with ``capacities``, empty
-    ones kept) and the indices of the pieces that fit none."""
-    bins: Bins = [[] for _ in capacities]
-    room = list(capacities)
+def fill_on_hand(sizes: Sequence[int], tiers: Sequence[Sequence[int]], longest: int) -> list[tuple[Bins, list[int]]]:
+    """Ways to put pieces of ``sizes`` into bars already there, given by their capacities in ``tiers``
+    that are to be filled one after the other: each way as the bins (aligned with the capacities of
+    all tiers, empty ones kept) and the indices of the pieces that are left. Pieces larger than
+    ``longest``, the capacity of the longest bar on sale, go first: they fit no other.
+
+    The first way takes no notice of the tiers and puts the largest piece first into the tightest bin,
+    which leaves the least to buy more often than filling every bar does."""
+    capacities = [capacity for tier in tiers for capacity in tier]
+    slots, start = [], 0
+    for tier in tiers:
+        slots.append(list(range(start, start + len(tier))))
+        start += len(tier)
+    found = []
+    for way in ("tightest of all", "tightest", "fullest, shortest first", "fullest, longest first"):
+        bins: Bins = [[] for _ in capacities]
+        room = list(capacities)
+        rest = sorted(range(len(sizes)), key=lambda piece: (-sizes[piece], piece))
+        kept = _put_tightest([piece for piece in rest if sizes[piece] > longest], sizes, bins, room, range(start))
+        rest = kept + [piece for piece in rest if sizes[piece] <= longest]
+        for tier_slots in [list(range(start))] if way == "tightest of all" else slots:
+            if way.startswith("tightest"):
+                rest = _put_tightest(rest, sizes, bins, room, tier_slots)
+                continue
+            for slot in sorted(tier_slots, key=lambda each: (room[each], each), reverse=way.endswith("longest first")):
+                taken = _fullest([sizes[piece] for piece in rest], room[slot])
+                bins[slot] += [rest[position] for position in taken]
+                room[slot] -= sum(sizes[rest[position]] for position in taken)
+                rest = [piece for position, piece in enumerate(rest) if position not in taken]
+        result = (bins, sorted(rest))
+        if result not in found:
+            found.append(result)
+    return found
+
+
+def _put_tightest(
+    pieces: Sequence[int], sizes: Sequence[int], bins: Bins, room: list[int], slots: Sequence[int]
+) -> list[int]:
+    """Put ``pieces`` in their order into the tightest of the ``slots`` that holds each; the ones left."""
     rest = []
-    for index in sorted(range(len(sizes)), key=lambda piece: (-sizes[piece], piece)):
-        fitting = [slot for slot, left in enumerate(room) if left >= sizes[index]]
+    for piece in pieces:
+        fitting = [slot for slot in slots if room[slot] >= sizes[piece]]
         if not fitting:
-            rest.append(index)
+            rest.append(piece)
             continue
-        slot = min(fitting, key=lambda candidate: (room[candidate] - sizes[index], candidate))
-        bins[slot].append(index)
-        room[slot] -= sizes[index]
-    return bins, sorted(rest)
+        slot = min(fitting, key=lambda candidate: (room[candidate] - sizes[piece], candidate))
+        bins[slot].append(piece)
+        room[slot] -= sizes[piece]
+    return rest
+
+
+def _fullest(sizes: Sequence[int], capacity: int) -> set[int]:
+    """The positions of the pieces that fill ``capacity`` best (exactly the best sum), of the first
+    pieces where there is a choice. Bit n of a number says that some of the pieces add up to n."""
+    if capacity <= 0:
+        return set()
+    mask = (1 << (capacity + 1)) - 1
+    sums = [1]
+    for size in sizes:
+        sums.append(sums[-1] | (sums[-1] << size) & mask)
+    left = sums[-1].bit_length() - 1
+    taken = set()
+    for position in range(len(sizes) - 1, -1, -1):
+        if not sums[position] >> left & 1:
+            taken.add(position)
+            left -= sizes[position]
+    return taken
 
 
 def _quality(bins: Bins, sizes: Sequence[int]) -> tuple[int, int]:

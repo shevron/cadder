@@ -2,11 +2,14 @@
 
 | | |
 |---|---|
-| **State** | **ACCEPTED** |
-| **Version** | 1.0 |
+| **State** | **IMPLEMENTED** |
+| **Version** | 1.1 |
 | **Created** | 2026-12-26 |
 | **Updated** | 2026-12-26 |
-| **Decisions** | Builds on C19 ([`decisions.md`](../decisions.md)) |
+| **Decisions** | C19 ([`decisions.md`](../../decisions.md)) |
+| **Design** | [`design/cutplan.md`](../../design/cutplan.md) |
+
+> An archived record: it says what was proposed and learned, not how cadder works now.
 
 ## Problem
 
@@ -67,7 +70,7 @@ Every field but `assembly` is optional; `{"assembly": "cabinet"}` is today's pla
   is right but can't be met in full is still a plan with `problems`, as now.
 - **The plan's JSON includes the request** with its defaults filled in, so a plan can be repeated or changed.
 - **"API" here is Python and JSON.** `cadder cutplan --request - --json` is enough for an agent. HTTP comes with
-  the studio, which would `POST` the same JSON instead of the query in [its RFC](cutplan-studio.md).
+  the studio, which would `POST` the same JSON instead of the query in [its RFC](../cutplan-studio.md).
 
 ### 2. Which parts
 
@@ -91,7 +94,7 @@ without one comes after the stock with one, and is chosen from freely. Stock to 
 given. For a sheet the first number is **along the grain**; `*2` at the end means two.
 
 - **Each priority is filled as far as possible** before the next one is used, unless that means buying more.
-- **Stock on hand needs no spec,** and may hold pieces that no size on sale can.
+- **Stock on hand needs no spec** (the plan then notes the kerf it assumes), and may hold pieces that no size on sale can.
 - **`--no-buy`** plans only what fits the stock on hand. The other pieces are listed as `uncut`, which is an answer
   and not a problem.
 
@@ -116,6 +119,9 @@ packers:
 | `free`, with the order of cuts avoiding long ones | 82 | 1238 | 2385 | 43 |
 | `rip-first` | 86 | 1146 | 2400 | 247 |
 | `crosscut-first` | 88 | 1361 | **1200** | **0** |
+
+As built, the search also looks for layouts without long cuts: `free` with `max_cut_mm` 1400 then takes 83 sheets and
+1204 cuts, none longer than 1393 mm. `middle-out` with `free` takes no more sheets, 10 % more cuts and 22 % less handling.
 
 So crosscutting first costs about 7 % more sheets and 25 % more cuts, and removes the long cuts. `middle-out` on top
 of it adds no cuts, and lowers the area of material handled, summed over the cuts, by 23 %.

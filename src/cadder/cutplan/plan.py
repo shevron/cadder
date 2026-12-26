@@ -11,8 +11,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 from cadder.cutlist import CutRow, stock_groups
-from cadder.cutplan.inventory import Leftover
-from cadder.cutplan.model import CutPlan, GroupPlan, PartLine, PlanOptions
+from cadder.cutplan.inventory import Leftover, merge
+from cadder.cutplan.model import Bar, CutPlan, GroupPlan, PartLine, PlanOptions, Sheet
+from cadder.cutplan.on_hand import OnHand, one_by_one
 from cadder.cutplan.plan_bars import plan_bars
 from cadder.cutplan.plan_sheets import plan_sheets
 from cadder.cutplan.spec import BarLength, BarSpec, SheetSize, SheetSpec, StockSpec, find_spec
@@ -26,10 +27,12 @@ def plan(
     name: str = "",
     inventory: Sequence[Leftover] = (),
     numbers: Sequence[int] | None = None,
+    on_hand: Sequence[Leftover] = (),
 ) -> CutPlan:
     """The cut plan of ``rows`` (:func:`cadder.cutlist.cut_list`) from the stock in ``catalog``
     (``Project.stock()``) and the ``inventory`` of leftovers (:func:`cadder.cutplan.inventory.load_inventory`),
-    which is cut first and never bought. ``numbers`` label the rows' pieces (``None``: 1, 2, ...)."""
+    which is cut first, by priority. So is the stock ``on_hand``, given for this plan only: it is not
+    taken from the inventory. ``numbers`` label the rows' pieces (``None``: 1, 2, ...)."""
     options = options or PlanOptions()
     numbers = range(1, len(rows) + 1) if numbers is None else numbers
     labels = {id(row): number for number, row in zip(numbers, rows, strict=True)}
@@ -37,6 +40,7 @@ def plan(
     problems: list[str] = []
     notes: list[str] = []
     groups: list[GroupPlan] = []
+    workshop = [*one_by_one(on_hand, listed=False), *one_by_one(inventory, listed=True)]
     for (stock, material), members in stock_groups(rows).items():
         title = stock + (f" ({material})" if material else "")
         by_label = {labels[id(row)]: row for row in members}
@@ -45,7 +49,18 @@ def plan(
             problems.append(f"{title}: some parts are cut to length and some from sheet")
             continue
         spec = _spec_for(catalog, stock, material, all(sheet_rows), options)
-        if spec is not None and isinstance(spec, SheetSpec) and not any(sheet_rows):
+        ready = [item for item in workshop if item.stock.stock in (title, stock)]
+        known = spec is not None
+        if spec is None:
+            spec = _assumed_spec(ready, all(sheet_rows))
+            if spec is None:
+                if ready:
+                    notes.append(_wrong_kind(title, all(sheet_rows)))
+                if options.buy:
+                    problems.append(_missing(title, all(sheet_rows)))
+                continue
+            notes.append(f"{title}: Project.stock doesn't list it, so {_assumptions(spec, options)}")
+        if isinstance(spec, SheetSpec) and not any(sheet_rows):
             strips = {label: _strip(row, spec) for label, row in by_label.items()}
             wrong = [f"{by_label[label].part}: {strip}" for label, strip in strips.items() if isinstance(strip, str)]
             if wrong:
@@ -57,34 +72,31 @@ def plan(
                 if not isinstance(strip, str)
             }
             pieces.update({label: row.piece for label, row in by_label.items()})
-            sheet_rows = [True] * len(members)
-        if spec is None:
-            problems.append(_missing(title, all(sheet_rows)))
-        elif isinstance(spec, SheetSpec) != all(sheet_rows):
-            stock_is, parts_are = (
-                ("sheet", "cut to length") if isinstance(spec, SheetSpec) else ("bars", "cut from sheet")
-            )
-            problems.append(f"{title}: its stock is {stock_is}, but the parts are {parts_are}")
-        else:
-            if options.kerf_mm is not None:
-                spec = replace(spec, kerf_mm=options.kerf_mm)
-            leftovers = [
-                item for item in inventory if item.stock in (title, stock) and item.is_sheet == all(sheet_rows)
-            ]
-            if isinstance(spec, SheetSpec):
-                found = plan_sheets(stock, material, spec, by_label, options, leftovers)
-            else:
-                found = plan_bars(stock, material, spec, by_label, options, leftovers)
-            if isinstance(found, str):
-                problems.append(f"{title}: {found}")
-            else:
-                groups.append(found)
-                in_spec = found.from_stock_count - sum(item.count for item in found.leftovers_used)
-                if in_spec > 0:
-                    notes.append(
-                        f"{title}: {in_spec} of the stock on hand is `on_hand` in Project.stock, which a plan cannot "
-                        "update: move it to the inventory file, or edit it there"
-                    )
+        elif isinstance(spec, BarSpec) and any(sheet_rows):
+            problems.append(f"{title}: its stock is bars, but the parts are cut from sheet")
+            continue
+        if options.kerf_mm is not None:
+            spec = replace(spec, kerf_mm=options.kerf_mm)
+        is_sheet = isinstance(spec, SheetSpec)
+        fitting = [item for item in ready if item.stock.is_sheet == is_sheet]
+        if len(fitting) < len(ready):
+            notes.append(_wrong_kind(title, is_sheet))
+        found = (
+            plan_sheets(spec, spec.sizes if known and options.buy else (), by_label, options, fitting)
+            if isinstance(spec, SheetSpec)
+            else plan_bars(spec, spec.lengths if known and options.buy else (), by_label, options, fitting)
+        )
+        for item in found.used:
+            workshop.remove(item)
+        if found.boards:
+            used = merge(item.stock for item in found.used if item.listed)
+            groups.append(GroupPlan(stock, material, spec, found.boards, used))
+        if long := _long_cuts(found.boards, options.cutting.max_cut_mm):
+            notes.append(f"{title}: {long}")
+        if found.problem:
+            problems.append(f"{title}: {found.problem}")
+        elif not known and options.buy and _count(found.boards) < sum(row.count for row in members):
+            problems.append(_missing(title, is_sheet))
     parts = tuple(
         PartLine(
             labels[id(row)],
@@ -134,6 +146,48 @@ def _spec_for(
     if spec is None and not is_sheet and options.default_bar_mm is not None:
         spec = BarSpec((BarLength(options.default_bar_mm),))
     return spec
+
+
+def _assumed_spec(on_hand: Sequence[OnHand], is_sheet: bool) -> StockSpec | None:
+    """A spec for stock on hand that the catalog doesn't list, with the default kerf (``None``: there is none)."""
+    sizes = [item.stock for item in on_hand if item.stock.is_sheet == is_sheet]
+    if not sizes:
+        return None
+    if is_sheet:
+        return SheetSpec(tuple(SheetSize(size.length_mm, size.width_mm or 0) for size in sizes))
+    return BarSpec(tuple(BarLength(size.length_mm) for size in sizes))
+
+
+def _wrong_kind(title: str, is_sheet: bool) -> str:
+    """The note about stock on hand of the other kind than the parts are cut from."""
+    given, needed = ("bars", "sheets") if is_sheet else ("sheets", "bars")
+    return f"{title}: the stock on hand given as {given} is not used, as the parts are cut from {needed}"
+
+
+def _assumptions(spec: StockSpec, options: PlanOptions) -> str:
+    kerf = spec.kerf_mm if options.kerf_mm is None else options.kerf_mm
+    turned = " and pieces may be turned across the grain" if isinstance(spec, SheetSpec) else ""
+    return f"a kerf of {kerf:g} mm is assumed{turned}"
+
+
+def _long_cuts(boards: Sequence[tuple[Bar | Sheet, int]], limit: float | None) -> str:
+    """The note about cuts that are longer than the saw can make (``""``: there are none)."""
+    lengths = [
+        cut.length_mm
+        for board, count in boards
+        if isinstance(board, Sheet)
+        for cut in board.cuts * count
+        if cut.too_long
+    ]
+    if not lengths:
+        return ""
+    cuts = "1 cut is" if len(lengths) == 1 else f"{len(lengths)} cuts are"
+    return f"{cuts} longer than max_cut_mm ({limit:g} mm): the longest is {max(lengths):g} mm"
+
+
+def _count(boards: Sequence[tuple[Bar | Sheet, int]]) -> int:
+    """How many pieces are on the boards."""
+    return sum(count * len(board.placements) for board, count in boards)
 
 
 def _missing(title: str, is_sheet: bool) -> str:
