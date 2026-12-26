@@ -1459,6 +1459,35 @@ def test_a_body_load_is_part_of_the_equilibrium_check(tmp_path, seat):
         assert float(body[1].split(",")[2]) == pytest.approx(-weight_n, rel=0.01)
 
 
+@needs_solvers
+@pytest.mark.parametrize("wall_holds_z", [False, True])
+def test_supports_that_share_nodes_split_the_reactions_there_per_axis(tmp_path, wall_holds_z):
+    """The wall and the base both hold the nodes of the edge between them. What only the base holds
+    there is the base's, and what both hold is counted once."""
+    part = weighted_beam_part("elastic")
+    assert part.fem is not None
+    wall, base = part.fem.supports
+    acceleration = 1000 * G_MM_S2  # the reactions are given to 0.001 N
+    fem = dataclasses.replace(
+        part.fem,
+        load_cases=(LoadCase("weight", "", (Acceleration((0, 0, acceleration)),), "test"),),
+        supports=(dataclasses.replace(wall, constrain=(True, True, wall_holds_z)), base),
+    )
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    result = analyze(dataclasses.replace(part, fem=fem), tmp_path / "out", options, lambda _: None, stl)
+    reactions = result.reactions["weight"]
+    balance = next(c for c in result.checks if c.name == "equilibrium/weight")
+    assert balance.ok, balance.detail
+    held = [float(c) for c in balance.detail.split("reactions (")[1].split(")")[0].split(",")]
+    assert [sum(force[i] for force in reactions.values()) for i in range(3)] == pytest.approx(held, abs=0.005)
+    if not wall_holds_z:  # the base alone carries the weight, evenly: no couple about its middle
+        weight_n = part.material.density_g_cm3 * 1e-9 * L * W * H * acceleration
+        assert reactions["base"][2] == pytest.approx(weight_n, rel=1e-3)
+        assert result.couples["weight"]["base"] == pytest.approx([0, 0, 0], abs=1e-3 * weight_n * L / 2)
+
+
 #: The lever of the pin tests: a bar along x on a pin at the origin (its hole PIN_DIA across), a
 #: narrow stop at STOP_X under its -y side (a wide one would carry a couple of its own), pushed
 #: toward -y by LEVER_LOAD_N at LEVER_LOAD_X.
