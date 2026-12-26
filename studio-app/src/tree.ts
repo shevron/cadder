@@ -2,7 +2,7 @@
 // holds it (the one shown expanded into its scene's nodes), and parts.
 
 import { html, nothing, type TemplateResult } from "lit";
-import type { AssemblyTreeData, NodeData } from "./api";
+import type { AssemblyTreeData, NodeData, ProjectData } from "./api";
 import { type Store } from "./store";
 import { changeBadge, icon } from "./ui";
 
@@ -78,19 +78,17 @@ export function renderTree(store: Store, state: TreeState, badges?: Badges): Tem
         ${project.parts
           .filter((part) => store.settings.listHardware || part.kind !== "purchased")
           .filter((part) => !query || part.name.toLowerCase().includes(query))
-          .map(
-            (part) => html`
-              <wa-tree-item
-                data-part=${part.id}
-                .selected=${view.type === "part" && view.id === part.id}
-                title=${part.description}
-              >
-                <span class="node part ${part.kind}">${part.name}</span>${badge(badges?.part(part.name) ?? null)}
-              </wa-tree-item>
-            `,
-          )}
+          .map((part) => renderPartItem(part, view.type === "part" && view.id === part.id, badges))}
       </wa-tree-item>
     </wa-tree>
+  `;
+}
+
+function renderPartItem(part: ProjectData["parts"][number], selected: boolean, badges?: Badges): TemplateResult {
+  return html`
+    <wa-tree-item data-part=${part.id} .selected=${selected} title=${part.description}>
+      <span class="node part ${part.kind}">${part.name}</span>${badge(badges?.part(part.name) ?? null)}
+    </wa-tree-item>
   `;
 }
 
@@ -130,35 +128,59 @@ function findShown(trees: AssemblyTreeData[], name: string): Shown | null {
  * another shows its top-level assembly, with the sub-assembly selected. */
 function renderAssembly(node: AssemblyTreeData, top: string, context: Context): TemplateResult {
   const { store, shown, badges } = context;
-  const here = shown?.top === top ? shown.path : null;
-  const isShown = here === node.path;
-  const holdsShown = here !== null && !isShown && (node.path === "" || here.startsWith(node.path + "/"));
-  const scene = isShown && store.scene?.root.kind === "assembly" ? store.scene.root : null;
-  const nested = node.path !== "" && !isShown;
-  const label =
-    node.path && node.name !== node.assembly
-      ? html`${node.name} <span class="component">${node.assembly}</span>`
-      : node.name;
-  const status = nested ? null : (badges?.assembly(node.assembly) ?? null);
+  const place = placeOf(node, top, shown);
+  const isShown = place === "shown";
+  const scene = isShown ? shownScene(store) : null;
+  const row = scene ? sceneRow(scene, store) : NO_SCENE;
+  const nested = node.path !== "" && !isShown; // listed under its top-level assembly, which shows it
   return html`
     <wa-tree-item
       data-assembly=${nested ? top : node.assembly}
       data-subpath=${nested ? node.path : nothing}
-      data-node=${scene ? scene.path : nothing}
-      data-visibility=${scene ? store.visibility(scene) : nothing}
-      aria-keyshortcuts=${scene ? "H Shift+H" : nothing}
+      data-node=${row.path}
+      data-visibility=${row.visibility}
+      aria-keyshortcuts=${row.keys}
       .selected=${isShown && store.selection === ""}
-      .expanded=${isShown || holdsShown}
+      .expanded=${place !== "elsewhere"}
       title=${node.description}
     >
-      <span class="node assembly">${label}</span>${badge(status)}${scene ? eye(scene, store) : nothing}
-      ${
-        scene
-          ? (scene.children ?? []).map((child) => renderNode(child, store, context.state, context.query, badges))
-          : node.children.map((child) => renderAssembly(child, top, context))
-      }
+      <span class="node assembly">${assemblyLabel(node)}</span
+      >${nested ? nothing : badge(badges?.assembly(node.assembly) ?? null)}${row.eye}
+      ${scene ? renderNodes(scene, context) : node.children.map((child) => renderAssembly(child, top, context))}
     </wa-tree-item>
   `;
+}
+
+/** Where an assembly of the tree `top` is: the one shown, one that holds it, or neither. */
+function placeOf(node: AssemblyTreeData, top: string, shown: Shown | null): "shown" | "above" | "elsewhere" {
+  if (shown?.top !== top) {
+    return "elsewhere";
+  }
+  if (shown.path === node.path) {
+    return "shown";
+  }
+  return node.path === "" || shown.path.startsWith(node.path + "/") ? "above" : "elsewhere";
+}
+
+/** What the row of the assembly shown has more than the others, once its scene is there. */
+function sceneRow(scene: NodeData, store: Store): Record<keyof typeof NO_SCENE, unknown> {
+  return { path: scene.path, visibility: store.visibility(scene), keys: "H Shift+H", eye: eye(scene, store) };
+}
+const NO_SCENE = { path: nothing, visibility: nothing, keys: nothing, eye: nothing };
+
+function assemblyLabel(node: AssemblyTreeData): TemplateResult | string {
+  return node.path ? nodeLabel(node.name, node.assembly) : node.name;
+}
+
+/** The root of the assembly shown, once its scene is there. */
+function shownScene(store: Store): NodeData | null {
+  const root = store.scene?.root;
+  return root?.kind === "assembly" ? root : null;
+}
+
+/** A node's name, with its component's when that is another. */
+function nodeLabel(name: string, component: string): TemplateResult | string {
+  return name === component ? name : html`${name} <span class="component">${component}</span>`;
 }
 
 /** Whether the tree lists a node: purchased parts only with "List hardware" on. */
@@ -180,13 +202,12 @@ function matches(node: NodeData, query: string, store: Store): boolean {
   return (node.children ?? []).some((child) => matches(child, query, store));
 }
 
-function renderNode(
-  node: NodeData,
-  store: Store,
-  state: TreeState,
-  query: string,
-  badges?: Badges,
-): TemplateResult | typeof nothing {
+function renderNodes(parent: NodeData, context: Context): (TemplateResult | typeof nothing)[] {
+  return (parent.children ?? []).map((child) => renderNode(child, context));
+}
+
+function renderNode(node: NodeData, context: Context): TemplateResult | typeof nothing {
+  const { store, state, query, badges } = context;
   if (!matches(node, query, store)) {
     return nothing;
   }
@@ -194,8 +215,6 @@ function renderNode(
   const onPath = selection.startsWith(node.path + "/");
   const expanded = Boolean(query) || onPath || state.expanded.has(node.path);
   const highlighted = store.highlight.has(node.path);
-  const label =
-    node.name === node.component ? node.name : html`${node.name} <span class="component">${node.component}</span>`;
   return html`
     <wa-tree-item
       data-path=${node.path}
@@ -206,8 +225,9 @@ function renderNode(
       .expanded=${expanded}
       class=${highlighted ? "highlighted" : ""}
     >
-      <span class="node ${node.kind}">${label}</span>${badge(badges?.node(node.path) ?? null)}${eye(node, store)}
-      ${node.kind === "assembly" ? (node.children ?? []).map((child) => renderNode(child, store, state, query, badges)) : nothing}
+      <span class="node ${node.kind}">${nodeLabel(node.name, node.component)}</span
+      >${badge(badges?.node(node.path) ?? null)}${eye(node, store)}
+      ${node.kind === "assembly" ? renderNodes(node, context) : nothing}
     </wa-tree-item>
   `;
 }

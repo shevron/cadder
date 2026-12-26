@@ -4,6 +4,8 @@
 // localStorage.
 
 import { storedLayout, type LayoutState } from "./layout";
+import { hashOf, parseHash, type View } from "./route";
+import { findNode, partPaths, partScene, walk } from "./scene";
 import { applyTheme, storedTheme, type Theme } from "./theme";
 import {
   api,
@@ -18,10 +20,6 @@ import {
   type ProjectData,
   type SceneData,
 } from "./api";
-
-export { type Theme } from "./theme";
-
-export type View = { type: "assembly"; name: string } | { type: "part"; id: string } | { type: "none" };
 
 export interface Settings {
   bedMm: [number, number] | null; // null: the project's default
@@ -55,6 +53,14 @@ export type Visibility = "shown" | "partly" | "hidden";
 
 const NONE_HIDDEN: ReadonlySet<string> = new Set();
 
+/** The picture of a FEM result that is shown large, and those to switch to. */
+export interface FemPicture {
+  name: string; // the part's
+  path: string;
+  version: string;
+  pictures: string[];
+}
+
 export class Store extends EventTarget {
   project: ProjectData | null = null;
   view: View = { type: "none" };
@@ -82,7 +88,7 @@ export class Store extends EventTarget {
   /** The FEM check started from the page (by anyone: the server runs one at a time). */
   femJob: FemJobData = { state: "none" };
   /** The FEM picture shown large (a path in femFileUrl's terms), or null. */
-  femPicture: { name: string; path: string; version: string; pictures: string[] } | null = null;
+  femPicture: FemPicture | null = null;
   /** The hidden parts' node paths by assembly: kept while the page is open, replaced on every change. */
   private hiddenParts = new Map<string, ReadonlySet<string>>();
   /** By assembly, what the last "show only" hid and what was hidden before it. */
@@ -262,15 +268,7 @@ export class Store extends EventTarget {
 
   /** The current scene's node at a path ("" is the root). */
   nodeAt(path: string): NodeData | null {
-    if (!this.scene) {
-      return null;
-    }
-    for (const node of walk(this.scene.root)) {
-      if (node.path === path) {
-        return node;
-      }
-    }
-    return null;
+    return this.scene && findNode(this.scene.root, path);
   }
 
   /** The bed size in use: the settings' or the project's. */
@@ -396,7 +394,7 @@ export class Store extends EventTarget {
     this.femEpoch++;
   }
 
-  showFemPicture(picture: Store["femPicture"]): void {
+  showFemPicture(picture: FemPicture | null): void {
     this.femPicture = picture;
     this.changed();
   }
@@ -497,19 +495,7 @@ export class Store extends EventTarget {
   }
 
   private writeHash(view: View, values: Record<string, number>, selection: string, replace = false): void {
-    let hash = "#/";
-    if (view.type === "assembly") {
-      hash += `assembly/${encodeURIComponent(view.name)}`;
-      if (selection) {
-        hash += "/" + selection.split("/").map(encodeURIComponent).join("/");
-      }
-      const query = new URLSearchParams(Object.entries(values).map(([k, v]) => [k, String(v)])).toString();
-      if (query) {
-        hash += `?${query}`;
-      }
-    } else if (view.type === "part") {
-      hash += `part/${encodeURIComponent(view.id)}`;
-    }
+    const hash = hashOf(view, values, selection);
     if (hash === window.location.hash) {
       return;
     }
@@ -523,25 +509,12 @@ export class Store extends EventTarget {
   }
 
   private async fromHash(): Promise<void> {
-    const [route, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
-    const [type, name, ...rest] = route.split("/").map(decodeURIComponent);
-    let view: View = { type: "none" };
-    if (type === "assembly" && name) {
-      view = { type: "assembly", name };
-    } else if (type === "part" && name) {
-      view = { type: "part", id: name };
-    }
-    const values: Record<string, number> = {};
-    for (const [k, v] of new URLSearchParams(query)) {
-      if (Number.isFinite(Number(v))) {
-        values[k] = Number(v);
-      }
-    }
+    const { view, values, selection } = parseHash(window.location.hash);
     const sameView = JSON.stringify(view) === JSON.stringify(this.view);
     const sameValues = JSON.stringify(values) === JSON.stringify(this.values);
     this.view = view;
     this.values = values;
-    this.selection = rest.join("/");
+    this.selection = selection;
     this.highlight = new Set();
     this.downloadError = null;
     if (!sameView) {
@@ -595,52 +568,6 @@ export class Store extends EventTarget {
     this.loading = false;
     this.changed();
   }
-}
-
-/** A part shown on its own: a scene of one node at the origin. */
-function partScene(info: PartInfo): SceneData {
-  const identity = [
-    [1, 0, 0, 0],
-    [0, 1, 0, 0],
-    [0, 0, 1, 0],
-    [0, 0, 0, 1],
-  ];
-  return {
-    name: info.name,
-    description: info.description,
-    parameters: [],
-    root: {
-      name: info.name,
-      path: "",
-      kind: "part",
-      component: info.name,
-      class: info.class,
-      placement: identity,
-      part: info.id,
-    },
-    connections: [],
-    boms: {},
-    problems: [],
-    parts: { [info.id]: info },
-  };
-}
-
-export function* walk(node: NodeData): Generator<NodeData> {
-  yield node;
-  for (const child of node.children ?? []) {
-    yield* walk(child);
-  }
-}
-
-/** The paths of the parts in a node (its own, if it is a part). */
-function partPaths(node: NodeData): string[] {
-  return [...walk(node)].filter((n) => n.kind === "part").map((n) => n.path);
-}
-
-/** The parent path of a node ("" for the root's children). */
-export function parentPath(path: string): string {
-  const at = path.lastIndexOf("/");
-  return at < 0 ? "" : path.slice(0, at);
 }
 
 function loadSettings(): Settings {

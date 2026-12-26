@@ -331,8 +331,9 @@ for components, [Lit's documentation](https://lit.dev/docs/). The rules below ad
 differ. The rules above on spelling, names, comments, import cycles and shadowed names hold here too.
 
 New code follows this section, and code that you change is moved toward it. Older code doesn't all follow it
-yet. `make studio-check` runs Prettier, [Oxlint](https://oxc.rs/docs/guide/usage/linter) and the type checks;
-CI runs it too. The rules are in `studio-app/.oxlintrc.jsonc`; what no rule there covers is checked in review.
+yet. `make studio-check` runs Prettier, [Oxlint](https://oxc.rs/docs/guide/usage/linter), the type checks and the
+tests; CI runs it too. The lint rules are in `studio-app/.oxlintrc.jsonc`, a rule of our own in `studio-app/lint/`;
+what no rule there covers is checked in review.
 
 An exception from a lint rule is written where it applies, with its reason:
 `// oxlint-disable-next-line RULE -- reason`. One that is no longer needed is an error.
@@ -407,5 +408,6 @@ button.addEventListener("click", showVisibleParts);
 
 ### Size
 
-Signs that code should be split, not targets to fill: 60 lines in a function, 500 in a file, 4 parameters,
-3 levels of nested blocks, a cyclomatic complexity of 12.
+The linter's limits, not targets to fill: 60 lines in a function, 500 in a file, 4 parameters,
+3 levels of nested blocks, a cyclomatic complexity of 12. When code reaches one, split it by what it does;
+don't raise the limit.

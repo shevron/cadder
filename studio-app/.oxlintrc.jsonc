@@ -5,10 +5,23 @@
   "plugins": ["typescript", "unicorn", "oxc", "import"],
   // the rules for Lit's templates and for custom elements; Oxlint's support for ESLint plugins is alpha,
   // so package.json pins the versions
-  "jsPlugins": ["eslint-plugin-lit", "eslint-plugin-wc"],
+  "jsPlugins": ["eslint-plugin-lit", "eslint-plugin-wc", "./lint/cadder-plugin.mjs"],
   "categories": { "correctness": "error", "suspicious": "error" },
   "options": { "typeAware": true, "denyWarnings": true, "reportUnusedDisableDirectives": "error" },
   "rules": {
+    // functions and closures
+    "func-style": ["error", "declaration", { "allowArrowFunctions": false }],
+    "max-nested-callbacks": ["error", { "max": 2 }],
+    "no-loop-func": "error",
+    "cadder/nested-function-length": ["error", 8],
+
+    // size
+    "complexity": ["error", { "max": 12 }],
+    "max-depth": ["error", { "max": 3 }],
+    "max-lines": ["error", { "max": 500, "skipBlankLines": true, "skipComments": true }],
+    "max-lines-per-function": ["error", { "max": 60, "skipBlankLines": true, "skipComments": true }],
+    "max-params": ["error", { "max": 4 }],
+
     // control flow and state
     "curly": ["error", "all"],
     "eqeqeq": "error",
@@ -48,9 +61,8 @@
 
     // later: they need more than a small change
     "typescript/no-unsafe-type-assertion": "off",
-    "unicorn/consistent-function-scoping": "off",
   },
   "overrides": [
-    { "files": ["vite*.config.ts"], "rules": { "import/no-default-export": "off" } }, // Vite reads the default export
+    { "files": ["vite*.config.ts", "lint/*.mjs"], "rules": { "import/no-default-export": "off" } }, // Vite and Oxlint read the default export
   ],
 }

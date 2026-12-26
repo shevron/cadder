@@ -135,17 +135,21 @@ const ringInfo = await ev(
 check("tree focus-ring offset is inside (-2px)", ringInfo.trim() === "-2px", ringInfo);
 
 // ---- 3b. hiding parts, and the hardware filter (the sled holds a cover and two screws)
-const row = (path) => `document.querySelector('wa-tree-item[data-node="${path}"]')`;
-const visibility = (path) => ev(`${row(path)}?.dataset.visibility`);
+function row(path) {
+  return `document.querySelector('wa-tree-item[data-node="${path}"]')`;
+}
+function visibility(path) {
+  return ev(`${row(path)}?.dataset.visibility`);
+}
 const showAll =
   "[...document.querySelectorAll('.tree-options wa-button')].find(e=>e.textContent.trim().startsWith('Show all'))";
-const clickOn = async (element, modifiers = 0) => {
+async function clickOn(element, modifiers = 0) {
   const at = await ev(`(()=>{const r=${element}.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
   for (const type of ["mousePressed", "mouseReleased"]) {
     await send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1, modifiers });
   }
   await sleep(300);
-};
+}
 await open("#/assembly/slide/sled/cover", 1440, 900);
 await ev(`${row("sled/cover")}.focus()`);
 await press("h");
@@ -176,15 +180,14 @@ check(
 await clickOn(showAll);
 check("Show all shows everything and goes away", (await visibility("")) === "shown" && !(await ev(`!!${showAll}`)));
 // show only: Cmd+click (4 is Meta) or Shift+H
-const eyeOf = (path) => `${row(path)}.querySelector(":scope > .row-eye")`;
-const drawn = async () =>
-  (
-    await Promise.all(
-      ["sled/cover", "sled/screw_0", "rail"].map(async (path) => ((await visibility(path)) === "shown" ? path : "")),
-    )
-  )
-    .filter(Boolean)
-    .join(" ");
+function eyeOf(path) {
+  return `${row(path)}.querySelector(":scope > .row-eye")`;
+}
+async function drawn() {
+  const paths = ["sled/cover", "sled/screw_0", "rail"];
+  const states = await Promise.all(paths.map(visibility));
+  return paths.filter((_path, i) => states[i] === "shown").join(" ");
+}
 await clickOn(eyeOf("sled/cover"), 4);
 check("Cmd+click on an eye shows only its part", (await drawn()) === "sled/cover", await drawn());
 check(
@@ -301,6 +304,12 @@ const m3 = await ev(
 check("view modes: Home and End jump", m2.endsWith("true") && m3.startsWith("true"), `${m2} | ${m3}`);
 const focusKept = await ev("__ae().getAttribute('role')");
 check("view modes: focus stays on the radio group", focusKept === "radio", focusKept);
+await press("ArrowRight");
+check(
+  "view modes: the focus follows the choice",
+  (await ev("__ae().getAttribute('aria-checked')")) === "true",
+  await desc(),
+);
 await ev("[...document.querySelectorAll('.ui-segment')].find(b=>b.textContent.trim()==='Browse').click()");
 await ev("document.querySelector('#settings-cog').focus()");
 await press("Enter");
@@ -339,6 +348,9 @@ const val = await ev("document.querySelector('.settings wa-input').value");
 check("settings: invalid value reverted after close", val === "220", val);
 
 // ---- 8. the Download menu, wide and at phone width
+function onItem(text) {
+  return `document.activeElement.tagName === 'WA-DROPDOWN-ITEM' && document.activeElement.textContent.trim().startsWith('${text}')`;
+}
 for (const [w, h, name] of [
   [1440, 900, "wide 1440"],
   [375, 700, "phone 375"],
@@ -348,8 +360,6 @@ for (const [w, h, name] of [
     await ev("document.querySelector('.column-open button')?.click()");
   }
   const trigger = "document.querySelector('.panel.info .ui-download wa-button')";
-  const onItem = (text) =>
-    `document.activeElement.tagName === 'WA-DROPDOWN-ITEM' && document.activeElement.textContent.trim().startsWith('${text}')`;
   await ev("window.__saved=[]; HTMLAnchorElement.prototype.click=function(){__saved.push(this.download)}");
   await until(`(${trigger}?.focus(), document.activeElement === ${trigger})`);
   await press("Enter");
@@ -405,8 +415,9 @@ check("more menu: Esc closes and returns focus to More", gone && ret === "d-more
 // two presses in a row, faster than the page draws: the first enters the menu, the second moves on
 const items = "[...document.querySelectorAll('.dock-menu .menu-item')]";
 const at = `${items}.indexOf(document.activeElement)`;
-const key = (name) =>
-  `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}", bubbles: true, cancelable: true }))`;
+function key(name) {
+  return `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}", bubbles: true, cancelable: true }))`;
+}
 await press("Enter");
 await until("!!document.querySelector('.dock-menu')");
 await ev(`${key("ArrowDown")}; ${key("ArrowDown")}`);

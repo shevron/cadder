@@ -67,7 +67,7 @@ freecad-addon:  ## Link the CPSK FreeCAD addon into FreeCAD's Mod folder (FREECA
 studio:  ## Build cadder studio's front end and the diff report's page (needs Node.js; studio-app -> src/cadder/studio/static)
 	cd studio-app && npm ci && npm run build
 
-studio-check:  ## Run the checks of the studio's front end (Prettier, Oxlint, types; needs Node.js)
+studio-check:  ## Run the checks of the studio's front end (Prettier, Oxlint, types, tests; needs Node.js)
 	cd studio-app && npm ci && npm run check
 
 studio-format:  ## Re-format the studio's front end (Prettier; needs Node.js)
