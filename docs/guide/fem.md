@@ -144,9 +144,10 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   hole's wall all round (`inner_radius` and `radius` a little either side of it, no `facing`),
   its `half_length` a little short of the hole's ends so that it takes no face of the part's flat
   sides; `constrain`, `pushes`, `preload`, `clearance_mm` and `stiffness_n_mm3` stay unset. A node
-  another support holds (the washer's, on the hole's rim) is left to that one. CalculiX holds the
-  nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in those
-  axes. The report's *Support reactions* give the force each support puts on the part.
+  another support holds (the washer's, on the hole's rim) is left to that one, and a face with such
+  a node bears on the pin through its others, so a wall one element high is held too. CalculiX
+  holds the nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in
+  those axes. The report's *Support reactions* give the force each support puts on the part.
 
   **Switching a fixed half-pin to it.** A pin held as a fixed `Support` on the half of the hole
   the load presses on (`Cylinder(..., facing=...)`) also stops the part turning on it, so it takes

@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cadder.fem.mesh import Mesh
+from cadder.fem.mesh import Mesh, TriFace
 from cadder.part import force_axis, push_axis
 from cadder.tools import find_ccx
 from cadder.types import Axes, Vec3
@@ -166,6 +166,15 @@ class Supports:
     #: a radial support's cylinder: its nodes are held along their radius only (``constrain`` is
     #: then all three axes, for the reactions)
     radial: Radial | None = None
+    #: the nodes of its region that another support holds instead of it (a radial support's: they
+    #: can't take its axes too)
+    shared: frozenset[int] = frozenset()
+
+    def own_nodes(self, face: TriFace) -> tuple[int, ...]:
+        """The nodes it holds of a boundary ``face`` in its region; empty for a face outside it, or
+        one that other supports hold altogether."""
+        own = tuple(n for n in face.nodes if n not in self.shared)
+        return own if self.nodes.issuperset(own) else ()
 
     @property
     def push_only(self) -> bool:

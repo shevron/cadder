@@ -433,13 +433,13 @@ def _patch_edges(spec: FemSpec, solved: Solved, case: str) -> dict[str, set[int]
     contact's outline is where a part ends on the other: a re-entrant corner. A fastening's is that
     of the faces it holds (all its nodes, if it holds no whole face)."""
     mesh = solved.mesh
-    touching = {s.name: s.nodes for s in solved.supports.get(case, ()) if s.push_only}
+    touching = {s.name: s for s in solved.supports.get(case, ()) if s.push_only}
     edges = {}
     for label, region in _named_regions(spec):
         faces = [c.face for c in cover_region(mesh, region)]
         held = touching.get(label.removeprefix("support ")) if label.startswith("support ") else None
         if held is not None:
-            faces = [f for f in faces if held.issuperset(f.nodes)]
+            faces = [f for f in faces if held.own_nodes(f)]
         edges[label] = patch_edge_nodes(faces)
     for label, (first, second) in (solved.bonded | solved.touching).items():
         edges[label] = patch_edge_nodes(first) | patch_edge_nodes(second)
