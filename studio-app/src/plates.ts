@@ -13,16 +13,24 @@ export function renderPlates(store: Store): TemplateResult {
   const query = store.platesQuery()!;
   const plates = store.currentPlates();
   const height = query.height !== null ? html`, up to ${mm(query.height)} mm high` : nothing;
-  const setup = html`<p class="muted">Its printed parts on ${mm(query.bed[0])} × ${mm(query.bed[1])} mm beds${height},
-    ${mm(query.gap)} mm apart, plates by material and print profile (Settings).</p>`;
+  const setup = html`<p class="muted">
+    Its printed parts on ${mm(query.bed[0])} × ${mm(query.bed[1])} mm beds${height}, ${mm(query.gap)} mm apart, plates
+    by material and print profile (Settings).
+  </p>`;
   if (!plates) {
-    return html`<h3>Print plates</h3>${setup}
-      <p class="actions">${button("Lay out print plates", { kind: "primary", small: true, onClick: () => void store.loadPlates() })}</p>`;
+    return html`<h3>Print plates</h3>
+      ${setup}
+      <p class="actions">
+        ${button("Lay out print plates", { kind: "primary", small: true, onClick: () => void store.loadPlates() })}
+      </p>`;
   }
   if (plates.error) {
-    return html`<h3>Print plates</h3>${setup}${message("danger", plates.error)}`;
+    return html`<h3>Print plates</h3>
+      ${setup}${message("danger", plates.error)}`;
   }
-  if (!plates.data) return html`<h3>Print plates</h3>${setup}<wa-spinner></wa-spinner> laying out…`;
+  if (!plates.data)
+    return html`<h3>Print plates</h3>
+      ${setup}<wa-spinner></wa-spinner> laying out…`;
   const data = plates.data;
   const count = data.plates.reduce((sum, plate) => sum + plate.parts.length, 0);
   return html`
@@ -30,9 +38,14 @@ export function renderPlates(store: Store): TemplateResult {
     ${setup}
     <p>${count} parts on ${data.plates.length} ${data.plates.length === 1 ? "plate" : "plates"}.</p>
     <p class="actions">${download("Download STLs (zip)", platesUrl(query, "plates.zip"), { small: true })}</p>
-    ${data.too_big.length
-      ? message("warning", `Too big for the printer: ${data.too_big.map((p) => `${p.name} (${p.size.map(mm).join(" × ")} mm)`).join(", ")}`)
-      : nothing}
+    ${
+      data.too_big.length
+        ? message(
+            "warning",
+            `Too big for the printer: ${data.too_big.map((p) => `${p.name} (${p.size.map(mm).join(" × ")} mm)`).join(", ")}`,
+          )
+        : nothing
+    }
     ${data.plates.map((plate, i) => renderPlate(store, data, plate, i + 1))}
   `;
 }
@@ -64,8 +77,12 @@ function renderPlate(
         )}
       </svg>
       <figcaption>
-        <strong>plate_${number}.stl</strong>${plate.setup ? html` <span class="muted">(${plate.setup})</span>` : nothing}:
-        ${[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, n]) => `${n} × ${name}`).join(", ")}
+        <strong>plate_${number}.stl</strong
+        >${plate.setup ? html` <span class="muted">(${plate.setup})</span>` : nothing}:
+        ${[...counts]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, n]) => `${n} × ${name}`)
+          .join(", ")}
       </figcaption>
     </figure>
   `;

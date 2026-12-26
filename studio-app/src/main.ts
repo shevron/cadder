@@ -24,7 +24,21 @@ import { type AssemblyDetails, renderInfo } from "./info";
 import { label } from "./labels";
 import { ShellLayout } from "./layout";
 import { columnToggles, divider } from "./shell";
-import { button, checkbox, collapseButton, dock, dockButton, type DockButton, dockGroup, dockMore, field, iconButton, message, segmented, slider } from "./ui";
+import {
+  button,
+  checkbox,
+  collapseButton,
+  dock,
+  dockButton,
+  type DockButton,
+  dockGroup,
+  dockMore,
+  field,
+  iconButton,
+  message,
+  segmented,
+  slider,
+} from "./ui";
 import { parentPath, Store, type Theme } from "./store";
 import "./theme";
 import { type Badges, renderTree, type TreeState } from "./tree";
@@ -100,19 +114,30 @@ class CadderStudio extends LitElement {
     const words = (text: string) => (this.layout.overlay ? nothing : text);
     const tip = (text: string) => html`<wa-tooltip for="sync-state" placement="bottom">${text}</wa-tooltip>`;
     if (store.reloading) {
-      return html`<span id="sync-state" class="sync" role="status"><wa-spinner></wa-spinner>Reloading…</span>${tip("Reloading the project from its sources.")}`;
+      return html`<span id="sync-state" class="sync" role="status"><wa-spinner></wa-spinner>Reloading…</span
+        >${tip("Reloading the project from its sources.")}`;
     }
     if (store.reloadFailed) {
-      return html`<span id="sync-state" class="sync failed" role="status"><span class="ui-icon circle-alert" aria-hidden="true"></span>Could not reload${button("Retry", { kind: "ghost", small: true, onClick: () => void store.reload() })}</span>${tip("The project could not be reloaded from its sources. Retry, or check the output of the studio.")}`;
+      return html`<span id="sync-state" class="sync failed" role="status"
+          ><span class="ui-icon circle-alert" aria-hidden="true"></span>Could not
+          reload${button("Retry", { kind: "ghost", small: true, onClick: () => void store.reload() })}</span
+        >${tip("The project could not be reloaded from its sources. Retry, or check the output of the studio.")}`;
     }
     if (store.sourcesChanged) {
-      return html`<span id="sync-state" class="sync warning" role="status"><span class="dot"></span>Sources changed${button("Reload", { small: true, onClick: () => void store.reload() })}</span>${tip("The project's sources changed since they were loaded. Reload to see the new design.")}`;
+      return html`<span id="sync-state" class="sync warning" role="status"
+          ><span class="dot"></span>Sources
+          changed${button("Reload", { small: true, onClick: () => void store.reload() })}</span
+        >${tip("The project's sources changed since they were loaded. Reload to see the new design.")}`;
     }
     if (store.statusUnknown) {
-      return html`<span id="sync-state" class="sync unknown" role="status" aria-label="Status unknown"><span class="dot"></span>${words("Status unknown")}</span>${tip("The studio cannot tell whether the sources changed: the server does not answer.")}`;
+      return html`<span id="sync-state" class="sync unknown" role="status" aria-label="Status unknown"
+          ><span class="dot"></span>${words("Status unknown")}</span
+        >${tip("The studio cannot tell whether the sources changed: the server does not answer.")}`;
     }
     const when = store.lastChecked ? ` Last checked at ${store.lastChecked.toLocaleTimeString()}.` : "";
-    return html`<span id="sync-state" class="sync" role="status" aria-label="Up to date"><span class="dot"></span>${words("Up to date")}</span>${tip(`The sources are as they were when the project was loaded.${when}`)}`;
+    return html`<span id="sync-state" class="sync" role="status" aria-label="Up to date"
+        ><span class="dot"></span>${words("Up to date")}</span
+      >${tip(`The sources are as they were when the project was loaded.${when}`)}`;
   }
 
   /** The settings popover sits popover-gap below the top bar: from the cog's bottom edge that is
@@ -167,8 +192,10 @@ class CadderStudio extends LitElement {
       this.assemblyDetails = this.assemblyAsked = null;
       return;
     }
-    if (this.assemblyDetails && (this.assemblyDetails.name !== scene.name || this.assemblyDetails.path !== path)) this.assemblyDetails = null;
-    if (scene !== this.loadedScene || (this.assemblyAsked?.scene === scene && this.assemblyAsked.path === path)) return;
+    if (this.assemblyDetails && (this.assemblyDetails.name !== scene.name || this.assemblyDetails.path !== path))
+      this.assemblyDetails = null;
+    if (scene !== this.loadedScene || (this.assemblyAsked?.scene === scene && this.assemblyAsked.path === path))
+      return;
     const asked = (this.assemblyAsked = { scene, path });
     const show = (result: AssemblyInfo | { error: string }) => {
       if (this.assemblyAsked !== asked) return;
@@ -176,7 +203,9 @@ class CadderStudio extends LitElement {
       this.requestUpdate();
     };
     const values = Object.fromEntries(scene.parameters.map((p) => [p.name, p.value ?? p.default]));
-    api.assemblyInfo(scene.name, values, path).then(show, (error: unknown) => show({ error: error instanceof Error ? error.message : String(error) }));
+    api
+      .assemblyInfo(scene.name, values, path)
+      .then(show, (error: unknown) => show({ error: error instanceof Error ? error.message : String(error) }));
   }
 
   /** A click in 3D: the deepest node; again (or alt-click) climbs to its parent. */
@@ -255,7 +284,9 @@ class CadderStudio extends LitElement {
     const store = this.store;
     return html`
       <header class="topbar">
-        <span class="brand"><img src=${markUrl} alt="" style="width: var(--brand-mark); height: var(--brand-mark)" />cadder studio</span>
+        <span class="brand"
+          ><img src=${markUrl} alt="" style="width: var(--brand-mark); height: var(--brand-mark)" />cadder studio</span
+        >
         <span class="project">${store.project?.name ?? ""}</span>
         <nav aria-label="Views">
           ${segmented(
@@ -273,8 +304,7 @@ class CadderStudio extends LitElement {
           )}
         </nav>
         <span class="state">
-          ${store.loading ? html`<wa-spinner></wa-spinner> building…` : nothing}
-          ${this.renderSync()}
+          ${store.loading ? html`<wa-spinner></wa-spinner> building…` : nothing} ${this.renderSync()}
           ${iconButton("settings", "Settings", () => {} /* wa-popover opens and closes itself on its anchor (`for`) */, { expanded: this.settingsOpen, id: "settings-cog", class: "settings-cog" })}
         </span>
       </header>
@@ -282,8 +312,7 @@ class CadderStudio extends LitElement {
         ${this.renderBrowse()}
         <cadder-changes class="workspace" .store=${this.diff} ?hidden=${this.tab !== "changes"}></cadder-changes>
       </main>
-      ${this.renderSettings()}
-      ${renderFemDialog(store)}
+      ${this.renderSettings()} ${renderFemDialog(store)}
     `;
   }
 
@@ -298,7 +327,7 @@ class CadderStudio extends LitElement {
     const info = renderInfo(store, this.partInfo, this.assemblyDetails);
     return html`
       <div class="workspace browse" ?hidden=${this.tab === "changes"}>
-        <div id="view" class="view" ></div>
+        <div id="view" class="view"></div>
         <div class="shell ${layout.columnOpen ? "" : "column-hidden"}">
           ${toggles.bar}${toggles.open}
           <aside class="panel tree ${treeFolded ? "collapsed" : ""}" aria-label="Project tree">
@@ -314,7 +343,8 @@ class CadderStudio extends LitElement {
                   this.tree.query = (e.target as HTMLInputElement).value ?? "";
                   this.requestUpdate();
                 }}
-              ><span slot="start" class="ui-icon search" aria-hidden="true"></span></wa-input>
+                ><span slot="start" class="ui-icon search" aria-hidden="true"></span
+              ></wa-input>
               ${collapseButton("Project tree", treeFolded, () => layout.toggleTree(), "left")}
             </div>
             ${this.renderTreeOptions()}
@@ -337,12 +367,13 @@ class CadderStudio extends LitElement {
             <div class="panel-body right">${info.body}</div>
             <div class="panel-actions">${info.actions}</div>
           </aside>
-          ${this.renderDock()}
-          ${this.renderParameters()}
+          ${this.renderDock()} ${this.renderParameters()}
           <div class="over">
-            ${store.selection === "" && store.scene && !store.error
-              ? html`<span class="chip">Click a part to select it; click again for its parent</span>`
-              : nothing}
+            ${
+              store.selection === "" && store.scene && !store.error
+                ? html`<span class="chip">Click a part to select it; click again for its parent</span>`
+                : nothing
+            }
             ${this.progress[0] < this.progress[1] ? html`<span class="chip">meshes ${this.progress[0]} / ${this.progress[1]}</span>` : nothing}
             ${store.error ? renderError(store.error) : nothing}
             ${store.downloadError ? renderError(store.downloadError) : nothing}
@@ -358,9 +389,16 @@ class CadderStudio extends LitElement {
     const hidden = store.hiddenCount();
     return html`<div class="tree-options">
       ${checkbox("List hardware", store.settings.listHardware, (listHardware) => store.updateSettings({ listHardware }))}
-      ${hidden
-        ? button(`Show all (${hidden})`, { kind: "ghost", small: true, title: "Show the hidden parts again", onClick: () => store.showAll() })
-        : nothing}
+      ${
+        hidden
+          ? button(`Show all (${hidden})`, {
+              kind: "ghost",
+              small: true,
+              title: "Show the hidden parts again",
+              onClick: () => store.showAll(),
+            })
+          : nothing
+      }
     </div>`;
   }
 
@@ -385,7 +423,13 @@ class CadderStudio extends LitElement {
   private renderDock(): TemplateResult {
     const settings = this.store.settings;
     const section = this.section;
-    const fit: DockButton = { id: "d-fit", icon: "fit", text: "Fit", tip: "Fit the selection (or everything) in view", onClick: () => this.viewer?.fit() };
+    const fit: DockButton = {
+      id: "d-fit",
+      icon: "fit",
+      text: "Fit",
+      tip: "Fit the selection (or everything) in view",
+      onClick: () => this.viewer?.fit(),
+    };
     const sections: DockButton[] = (["x", "y", "z"] as const).map((axis) => ({
       id: `d-section-${axis}`,
       icon: "section-plane",
@@ -395,10 +439,38 @@ class CadderStudio extends LitElement {
       pressed: section?.axis === axis,
       onClick: () => this.setSection(axis),
     }));
-    const handles: DockButton = { id: "d-handles", icon: "handles", text: "Handles", tip: "The selected part's handles (z: face normal)", pressed: settings.showHandles, onClick: () => this.toggle("showHandles") };
-    const connections: DockButton = { id: "d-connections", icon: "connections", text: "Connections", tip: "The selection's connections", pressed: settings.showConnections, onClick: () => this.toggle("showConnections") };
-    const edges: DockButton = { id: "d-edges", icon: "edges", text: "Edges", tip: "Draw edges", pressed: settings.edges, onClick: () => this.toggle("edges") };
-    const ghost: DockButton = { id: "d-ghost", icon: "ghost", text: "Ghost", tip: "Fade everything but the selection", pressed: settings.ghost, onClick: () => this.toggle("ghost") };
+    const handles: DockButton = {
+      id: "d-handles",
+      icon: "handles",
+      text: "Handles",
+      tip: "The selected part's handles (z: face normal)",
+      pressed: settings.showHandles,
+      onClick: () => this.toggle("showHandles"),
+    };
+    const connections: DockButton = {
+      id: "d-connections",
+      icon: "connections",
+      text: "Connections",
+      tip: "The selection's connections",
+      pressed: settings.showConnections,
+      onClick: () => this.toggle("showConnections"),
+    };
+    const edges: DockButton = {
+      id: "d-edges",
+      icon: "edges",
+      text: "Edges",
+      tip: "Draw edges",
+      pressed: settings.edges,
+      onClick: () => this.toggle("edges"),
+    };
+    const ghost: DockButton = {
+      id: "d-ghost",
+      icon: "ghost",
+      text: "Ghost",
+      tip: "Fade everything but the selection",
+      pressed: settings.ghost,
+      onClick: () => this.toggle("ghost"),
+    };
     const isolate: DockButton = {
       id: "d-isolate",
       icon: "isolate",
@@ -433,17 +505,31 @@ class CadderStudio extends LitElement {
       return dock(
         [
           dockGroup([fit, handles, connections, isolate].map(dockButton)),
-          dockMore([...sections, edges, ghost].map((b) => ({ text: b.text, axis: b.axis, icon: b.icon, pressed: b.pressed, onClick: b.onClick })), this.moreOpen, (open) => {
-            this.moreOpen = open;
-            this.requestUpdate();
-          }),
+          dockMore(
+            [...sections, edges, ghost].map((b) => ({
+              text: b.text,
+              axis: b.axis,
+              icon: b.icon,
+              pressed: b.pressed,
+              onClick: b.onClick,
+            })),
+            this.moreOpen,
+            (open) => {
+              this.moreOpen = open;
+              this.requestUpdate();
+            },
+          ),
         ],
         "Viewport tools",
         pill,
       );
     }
     return dock(
-      [dockGroup([dockButton(fit)]), dockGroup(sections.map(dockButton)), dockGroup([handles, connections, edges, ghost, isolate].map(dockButton))],
+      [
+        dockGroup([dockButton(fit)]),
+        dockGroup(sections.map(dockButton)),
+        dockGroup([handles, connections, edges, ghost, isolate].map(dockButton)),
+      ],
       "Viewport tools",
       pill,
     );
@@ -500,8 +586,11 @@ class CadderStudio extends LitElement {
       next[index] = Number(value);
       if (next.every((v) => v > 0)) store.updateSettings({ bedMm: next });
     };
-    const group = (title: string, reset: () => void, resetText: string, atDefault: boolean) => html`
-      <div class="group-head"><h3>${title}</h3>${button(html`<span class="ui-icon reset" aria-hidden="true"></span>${resetText}`, { kind: "ghost", small: true, disabled: atDefault, onClick: reset })}</div>`;
+    const group = (title: string, reset: () => void, resetText: string, atDefault: boolean) =>
+      html` <div class="group-head">
+        <h3>${title}</h3>
+        ${button(html`<span class="ui-icon reset" aria-hidden="true"></span>${resetText}`, { kind: "ghost", small: true, disabled: atDefault, onClick: reset })}
+      </div>`;
     const defaults = store.project?.settings;
     const theme = store.settings.theme;
     return html`
@@ -547,7 +636,9 @@ class CadderStudio extends LitElement {
             ${field({ label: "x", unit: "mm", number: true, value: String(bed[0]), error: errors.bedX, onChange: (v) => setBed(0, v), onBlur: (v) => check("bedX", v, Number(v) > 0, "Enter a size above 0.") })}
             ${field({ label: "y", unit: "mm", number: true, value: String(bed[1]), error: errors.bedY, onChange: (v) => setBed(1, v), onBlur: (v) => check("bedY", v, Number(v) > 0, "Enter a size above 0.") })}
           </div>
-          <p class="muted hint">The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.</p>
+          <p class="muted hint">
+            The project's default: ${store.project?.settings.bed_mm.join(" × ")} mm. Used for the print plates.
+          </p>
           ${group("Largest print height", () => store.updateSettings({ heightMm: null }), defaults?.height_mm ? "Use the project's default" : "Clear", store.settings.heightMm === null)}
           <div class="bed">
             ${field({
@@ -558,12 +649,16 @@ class CadderStudio extends LitElement {
               value: store.height() === null ? "" : String(store.height()),
               error: errors.height,
               onChange: (text) => {
-                if (text === "" || Number(text) > 0) store.updateSettings({ heightMm: text === "" ? null : Number(text) });
+                if (text === "" || Number(text) > 0)
+                  store.updateSettings({ heightMm: text === "" ? null : Number(text) });
               },
               onBlur: (v) => check("height", v, Number(v) > 0, "Enter a height above 0, or leave it empty."),
             })}
           </div>
-          <p class="muted hint">Empty: not checked. The project's default: ${store.project?.settings.height_mm ? `${store.project.settings.height_mm} mm` : "not set"}.</p>
+          <p class="muted hint">
+            Empty: not checked. The project's default:
+            ${store.project?.settings.height_mm ? `${store.project.settings.height_mm} mm` : "not set"}.
+          </p>
           ${group("Gap between parts", () => store.updateSettings({ gapMm: 5 }), "Reset to 5 mm", store.settings.gapMm === 5)}
           <div class="bed">
             ${field({
@@ -590,13 +685,22 @@ class CadderStudio extends LitElement {
 function renderError(error: string): TemplateResult {
   const lines = error.trimEnd().split("\n");
   const at = lines.findIndex((line) => line.startsWith("Traceback"));
-  if (at < 0) return html`<div class="error">${message("danger", html`<strong>Error</strong>`, html`<pre>${error}</pre>`)}</div>`;
+  if (at < 0)
+    return html`<div class="error">
+      ${message("danger", html`<strong>Error</strong>`, html`<pre>${error}</pre>`)}
+    </div>`;
   const what = lines.slice(0, at).join("\n").replace(/:$/, "");
-  return html`<div class="error">${message(
-    "danger",
-    html`<strong>${what || "Error"}</strong>`,
-    html`<pre>${lines[lines.length - 1]}</pre><details><summary>Traceback</summary><pre>${lines.slice(at).join("\n")}</pre></details>`,
-  )}</div>`;
+  return html`<div class="error">
+    ${message(
+      "danger",
+      html`<strong>${what || "Error"}</strong>`,
+      html`<pre>${lines[lines.length - 1]}</pre>
+        <details>
+          <summary>Traceback</summary>
+          <pre>${lines.slice(at).join("\n")}</pre>
+        </details>`,
+    )}
+  </div>`;
 }
 
 customElements.define("cadder-studio", CadderStudio);

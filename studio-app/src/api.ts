@@ -259,11 +259,15 @@ export const api = {
   assembly: (name: string, values: Record<string, number>) =>
     json<SceneData>(`api/assembly/${encodeURIComponent(name)}?values=${encodeURIComponent(JSON.stringify(values))}`),
   assemblyInfo: (name: string, values: Record<string, number>, path: string) =>
-    json<AssemblyInfo>(`api/assembly/${encodeURIComponent(name)}/info?${new URLSearchParams({ values: JSON.stringify(values), path })}`),
+    json<AssemblyInfo>(
+      `api/assembly/${encodeURIComponent(name)}/info?${new URLSearchParams({ values: JSON.stringify(values), path })}`,
+    ),
   part: (id: string) => json<PartInfo>(`api/part/${encodeURIComponent(id)}`),
-  mesh: async (id: string) => decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
+  mesh: async (id: string) =>
+    decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
   plates: (query: PlatesQuery) => json<PlatesData>(platesUrl(query, "plates")),
-  fem: (id: string, geometry: boolean) => json<FemState>(`api/part/${encodeURIComponent(id)}/fem?geometry=${geometry}`),
+  fem: (id: string, geometry: boolean) =>
+    json<FemState>(`api/part/${encodeURIComponent(id)}/fem?geometry=${geometry}`),
   femJob: () => json<FemJobData>("api/fem"),
   startFem: (name: string) => json<FemJobData>(`api/fem/${encodeURIComponent(name)}`, { method: "POST" }),
   status: () => json<StatusData>("api/status"),
@@ -280,7 +284,8 @@ export async function fetchFile(url: string): Promise<{ name: string; blob: Blob
 }
 
 /** Where to download a part as a file of the format `key`. */
-export const partDownloadUrl = (id: string, key: string) => `api/part/${encodeURIComponent(id)}/download/${encodeURIComponent(key)}`;
+export const partDownloadUrl = (id: string, key: string) =>
+  `api/part/${encodeURIComponent(id)}/download/${encodeURIComponent(key)}`;
 
 /** A file of a part's official FEM result (a picture, report.md); `version` busts the cache. */
 export const femFileUrl = (name: string, path: string, version = "") =>
