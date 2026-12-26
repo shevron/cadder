@@ -13,6 +13,7 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 | RFC | State | About |
 |---|---|---|
 | [`fem-from-brep.md`](fem-from-brep.md) | ACCEPTED | Mesh the exact geometry for FEM checks, not an STL |
+| [`compute-offloading.md`](compute-offloading.md) | DRAFT | Run heavy computation on remote or cloud machines; first the FEM solve, on Google Cloud |
 | [`cutplan-studio.md`](cutplan-studio.md) | DRAFT | The cut plan in cadder studio |
 | [`export-formats.md`](export-formats.md) | ACCEPTED | 3MF, DXF and technical drawings, offered by the kind of part |
 | [`fem-third-mesh.md`](fem-third-mesh.md) | DEFERRED | Solve a third mesh when two don't converge |
