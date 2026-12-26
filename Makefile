@@ -1,7 +1,7 @@
 # Common development commands for cadder itself. Setup: CONTRIBUTING.md.
 
 .DEFAULT_GOAL := help
-.PHONY: help develop clean check typecheck format lint test test-docs test-cpsk-core test-new-project docs-site cli-reference freecad-addon studio studio-run
+.PHONY: help develop clean check typecheck format lint test test-docs test-cpsk-core test-new-project docs-site cli-reference freecad-addon studio studio-format studio-run
 
 PYTHON_VERSION := $(shell cat .python-version)
 UV_RUN := uv run --all-extras
@@ -66,6 +66,9 @@ freecad-addon:  ## Link the CPSK FreeCAD addon into FreeCAD's Mod folder (FREECA
 
 studio:  ## Build cadder studio's front end and the diff report's page (needs Node.js; studio-app -> src/cadder/studio/static)
 	cd studio-app && npm ci && npm run build
+
+studio-format:  ## Re-format the studio's front end (Prettier; needs Node.js)
+	cd studio-app && npm ci && npm run format
 
 studio-run: studio  ## Build and start cadder studio on the fixture project (http://127.0.0.1:8766/)
 	cd tests/fixture && PYTHONPATH=src $(UV_RUN) --project ../.. cadder studio

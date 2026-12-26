@@ -45,7 +45,9 @@ function eye(node: NodeData, store: Store): TemplateResult {
       if (e.metaKey || e.ctrlKey) store.toggleOnly(node);
       else store.toggleHidden(node);
     }}
-  >${icon(text === "Show" ? "eye-off" : "eye")}</button>`;
+  >
+    ${icon(text === "Show" ? "eye-off" : "eye")}
+  </button>`;
 }
 
 /** The tree items for the project. */
@@ -120,7 +122,10 @@ function renderAssembly(node: AssemblyTreeData, top: string, context: Context): 
   const holdsShown = here !== null && !isShown && (node.path === "" || here.startsWith(node.path + "/"));
   const scene = isShown && store.scene?.root.kind === "assembly" ? store.scene.root : null;
   const nested = node.path !== "" && !isShown;
-  const label = node.path && node.name !== node.assembly ? html`${node.name} <span class="component">${node.assembly}</span>` : node.name;
+  const label =
+    node.path && node.name !== node.assembly
+      ? html`${node.name} <span class="component">${node.assembly}</span>`
+      : node.name;
   const status = nested ? null : (badges?.assembly(node.assembly) ?? null);
   return html`
     <wa-tree-item
@@ -134,9 +139,11 @@ function renderAssembly(node: AssemblyTreeData, top: string, context: Context): 
       title=${node.description}
     >
       <span class="node assembly">${label}</span>${badge(status)}${scene ? eye(scene, store) : nothing}
-      ${scene
-        ? (scene.children ?? []).map((child) => renderNode(child, store, context.state, context.query, badges))
-        : node.children.map((child) => renderAssembly(child, top, context))}
+      ${
+        scene
+          ? (scene.children ?? []).map((child) => renderNode(child, store, context.state, context.query, badges))
+          : node.children.map((child) => renderAssembly(child, top, context))
+      }
     </wa-tree-item>
   `;
 }
@@ -166,7 +173,8 @@ function renderNode(
   const onPath = selection.startsWith(node.path + "/");
   const expanded = Boolean(query) || onPath || state.expanded.has(node.path);
   const highlighted = store.highlight.has(node.path);
-  const label = node.name === node.component ? node.name : html`${node.name} <span class="component">${node.component}</span>`;
+  const label =
+    node.name === node.component ? node.name : html`${node.name} <span class="component">${node.component}</span>`;
   return html`
     <wa-tree-item
       data-path=${node.path}

@@ -207,7 +207,9 @@ export class DiffViewer {
     if (box.isEmpty()) box = this.bounds();
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()));
+    const halfFov = Math.atan(
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()),
+    );
     const distance = (Math.max(sphere.radius, 1) / Math.sin(halfFov)) * 1.1;
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     if (direction.lengthSq() === 0) direction.set(...VIEWS.iso).normalize();
@@ -290,7 +292,15 @@ export class DiffViewer {
     }
   }
 
-  private add(tris: Float32Array | null, pass: Pass, color: string, opacity: number, id: number, onTop = false, edgeColor: string | null = null): void {
+  private add(
+    tris: Float32Array | null,
+    pass: Pass,
+    color: string,
+    opacity: number,
+    id: number,
+    onTop = false,
+    edgeColor: string | null = null,
+  ): void {
     if (!tris || tris.length === 0) return;
     const geometry = this.geometry(tris);
     const translucent = opacity < 1;

@@ -19,7 +19,8 @@ export function divider(layout: ShellLayout): TemplateResult {
     const total = tree.offsetHeight + el.offsetHeight + info.offsetHeight;
     return [MIN_TREE(), Math.max(MIN_TREE(), total - el.offsetHeight - MIN_INFO())];
   };
-  const height = (el: HTMLElement) => el.closest<HTMLElement>(".shell")!.querySelector<HTMLElement>(".panel.tree")!.offsetHeight;
+  const height = (el: HTMLElement) =>
+    el.closest<HTMLElement>(".shell")!.querySelector<HTMLElement>(".panel.tree")!.offsetHeight;
   const move = (el: HTMLElement, px: number) => {
     const [low, high] = limits(el);
     layout.setDivider(Math.min(high, Math.max(low, px)));
@@ -60,8 +61,14 @@ export function divider(layout: ShellLayout): TemplateResult {
 export function columnToggles(layout: ShellLayout): { bar: TemplateResult; open: TemplateResult | typeof nothing } {
   const open = layout.columnOpen;
   return {
-    bar: html`<div class="column-bar">${iconButton("chevron-down", "Hide the side column", () => layout.toggleColumn(), { expanded: true, class: "collapse-column" })}</div>`,
-    open: open ? nothing : html`<div class="column-open">${iconButton("chevron-down", "Show the side column", () => layout.toggleColumn(), { expanded: false, class: "collapse-column" })}</div>`,
+    bar: html`<div class="column-bar">
+      ${iconButton("chevron-down", "Hide the side column", () => layout.toggleColumn(), { expanded: true, class: "collapse-column" })}
+    </div>`,
+    open: open
+      ? nothing
+      : html`<div class="column-open">
+          ${iconButton("chevron-down", "Show the side column", () => layout.toggleColumn(), { expanded: false, class: "collapse-column" })}
+        </div>`,
   };
 }
 

@@ -33,7 +33,11 @@ export interface ButtonOptions {
  * neutral, outlined; ghost: neutral, plain). One primary per panel at most. */
 export function button(text: TemplateResult | string, options: ButtonOptions = {}): TemplateResult {
   const kind = options.kind ?? "secondary";
-  const [variant, appearance] = { primary: ["brand", "accent"], secondary: ["neutral", "outlined"], ghost: ["neutral", "plain"] }[kind];
+  const [variant, appearance] = {
+    primary: ["brand", "accent"],
+    secondary: ["neutral", "outlined"],
+    ghost: ["neutral", "plain"],
+  }[kind];
   return html`<wa-button
     class="ui-button ${kind}"
     size=${options.small ? "small" : "medium"}
@@ -51,7 +55,11 @@ export function button(text: TemplateResult | string, options: ButtonOptions = {
 }
 
 /** A download: a secondary button that links to the file. */
-export function download(text: string, href: string, options: Omit<ButtonOptions, "href" | "download"> = {}): TemplateResult {
+export function download(
+  text: string,
+  href: string,
+  options: Omit<ButtonOptions, "href" | "download"> = {},
+): TemplateResult {
   return button(text, { ...options, href, download: true });
 }
 
@@ -64,18 +72,32 @@ export interface DownloadItem {
 }
 
 /** The Download button and its menu of file formats; `loading` while one of them is made. */
-export function downloadMenu(items: DownloadItem[], loading: boolean, onSelect: (url: string) => void): TemplateResult {
+export function downloadMenu(
+  items: DownloadItem[],
+  loading: boolean,
+  onSelect: (url: string) => void,
+): TemplateResult {
   return html`<wa-dropdown
     class="ui-download"
     size="small"
     placement="top-start"
     @wa-select=${(e: CustomEvent<{ item: { value: string } }>) => onSelect(e.detail.item.value)}
   >
-    <wa-button slot="trigger" class="ui-button secondary" size="small" variant="neutral" appearance="outlined" with-caret ?loading=${loading}
+    <wa-button
+      slot="trigger"
+      class="ui-button secondary"
+      size="small"
+      variant="neutral"
+      appearance="outlined"
+      with-caret
+      ?loading=${loading}
       >Download</wa-button
     >
     ${items.map(
-      (item) => html`<wa-dropdown-item .value=${item.url}>${item.label}<span class="ui-download-hint">${item.hint}</span></wa-dropdown-item>`,
+      (item) =>
+        html`<wa-dropdown-item .value=${item.url}
+          >${item.label}<span class="ui-download-hint">${item.hint}</span></wa-dropdown-item
+        >`,
     )}
   </wa-dropdown>`;
 }
@@ -84,7 +106,15 @@ export function downloadMenu(items: DownloadItem[], loading: boolean, onSelect: 
 
 /** A button that is on or off (`aria-pressed`): the panel variant, `accent-soft` when on. */
 export function toggle(text: string, pressed: boolean, onClick: () => void, title?: string): TemplateResult {
-  return html`<button type="button" class="ui-toggle" aria-pressed=${pressed} title=${title ?? nothing} @click=${onClick}>${text}</button>`;
+  return html`<button
+    type="button"
+    class="ui-toggle"
+    aria-pressed=${pressed}
+    title=${title ?? nothing}
+    @click=${onClick}
+  >
+    ${text}
+  </button>`;
 }
 
 // --- SegmentedControl ------------------------------------------------------------------------
@@ -106,26 +136,45 @@ export function segmented<T extends string>(
   const keys = (event: KeyboardEvent) => {
     if (!options.radio) return;
     const at = segments.findIndex((s) => s.value === current);
-    const move: Record<string, number> = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: segments.length - 1 };
+    const move: Record<string, number> = {
+      ArrowRight: at + 1,
+      ArrowDown: at + 1,
+      ArrowLeft: at - 1,
+      ArrowUp: at - 1,
+      Home: 0,
+      End: segments.length - 1,
+    };
     if (!(event.key in move)) return;
     event.preventDefault();
     const next = (move[event.key] + segments.length) % segments.length;
     select(segments[next].value);
-    void Promise.resolve().then(() => requestAnimationFrame(() => (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus()));
+    void Promise.resolve().then(() =>
+      requestAnimationFrame(() =>
+        (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus(),
+      ),
+    );
   };
-  return html`<div class="ui-segmented" role=${options.nav ? nothing : options.radio ? "radiogroup" : "group"} aria-label=${options.label ?? nothing} @keydown=${keys}>
+  return html`<div
+    class="ui-segmented"
+    role=${options.nav ? nothing : options.radio ? "radiogroup" : "group"}
+    aria-label=${options.label ?? nothing}
+    @keydown=${keys}
+  >
     ${segments.map(
-      (segment) => html`<button
-        type="button"
-        class="ui-segment"
-        aria-current=${options.nav && segment.value === current ? "page" : nothing}
-        role=${options.radio ? "radio" : nothing}
-        aria-checked=${options.radio ? String(segment.value === current) : nothing}
-        tabindex=${options.radio ? (segment.value === current ? "0" : "-1") : nothing}
-        aria-pressed=${options.nav || options.radio ? nothing : segment.value === current}
-        title=${segment.title ?? nothing}
-        @click=${() => select(segment.value)}
-      >${segment.label}</button>`,
+      (segment) =>
+        html`<button
+          type="button"
+          class="ui-segment"
+          aria-current=${options.nav && segment.value === current ? "page" : nothing}
+          role=${options.radio ? "radio" : nothing}
+          aria-checked=${options.radio ? String(segment.value === current) : nothing}
+          tabindex=${options.radio ? (segment.value === current ? "0" : "-1") : nothing}
+          aria-pressed=${options.nav || options.radio ? nothing : segment.value === current}
+          title=${segment.title ?? nothing}
+          @click=${() => select(segment.value)}
+        >
+          ${segment.label}
+        </button>`,
     )}
   </div>`;
 }
@@ -141,10 +190,20 @@ export function badge(text: string, tone: Tone = "neutral", title?: string): Tem
 
 /** The tone of a FEM verdict (PASS, MARGINAL, FAIL). */
 export function verdictTone(verdict: string): Tone {
-  return verdict === "PASS" ? "success" : verdict === "MARGINAL" ? "warning" : verdict === "FAIL" ? "danger" : "neutral";
+  return verdict === "PASS"
+    ? "success"
+    : verdict === "MARGINAL"
+      ? "warning"
+      : verdict === "FAIL"
+        ? "danger"
+        : "neutral";
 }
 
-const SIGNS: Record<string, [string, string]> = { added: ["+", "added"], removed: ["−", "removed"], modified: ["~", "modified"] };
+const SIGNS: Record<string, [string, string]> = {
+  added: ["+", "added"],
+  removed: ["−", "removed"],
+  modified: ["~", "modified"],
+};
 
 /** A change type: a sign badge (+ added, − removed, ~ modified) and its word. Other states
  * (unchanged, error) are plain badges. */
@@ -152,18 +211,26 @@ export function changeBadge(status: string, text = status): TemplateResult {
   const kind = status === "changed" || status === "moved" ? "modified" : status;
   const sign = SIGNS[kind];
   if (!sign) return badge(text, status === "error" ? "danger" : "neutral");
-  return html`<span class="ui-change"><span class="ui-sign ${sign[1]}" aria-hidden="true">${sign[0]}</span>${text}</span>`;
+  return html`<span class="ui-change"
+    ><span class="ui-sign ${sign[1]}" aria-hidden="true">${sign[0]}</span>${text}</span
+  >`;
 }
 
 // --- Message ---------------------------------------------------------------------------------
 
-
 /** An error, warning, success or note: an icon and a sentence on a soft fill. Longer detail
  * (a traceback) goes in as extra content. */
-export function message(tone: "danger" | "warning" | "success" | "info", content: TemplateResult | string, extra: TemplateResult | typeof nothing = nothing): TemplateResult {
+export function message(
+  tone: "danger" | "warning" | "success" | "info",
+  content: TemplateResult | string,
+  extra: TemplateResult | typeof nothing = nothing,
+): TemplateResult {
   return html`<div class="ui-message ${tone}" role=${tone === "danger" ? "alert" : "status"}>
     <span class="ui-message-icon" aria-hidden="true"></span>
-    <div class="ui-message-body"><div>${content}</div>${extra}</div>
+    <div class="ui-message-body">
+      <div>${content}</div>
+      ${extra}
+    </div>
   </div>`;
 }
 
@@ -224,7 +291,13 @@ export function select(o: SelectOptions): TemplateResult {
 
 /** A filter or option that applies when changed: `wa-checkbox`, the label to the right. */
 export function checkbox(label: string, checked: boolean, onChange: (checked: boolean) => void): TemplateResult {
-  return html`<wa-checkbox class="ui-checkbox" size="small" .checked=${checked} @change=${(e: Event) => onChange((e.target as HTMLInputElement).checked)}>${label}</wa-checkbox>`;
+  return html`<wa-checkbox
+    class="ui-checkbox"
+    size="small"
+    .checked=${checked}
+    @change=${(e: Event) => onChange((e.target as HTMLInputElement).checked)}
+    >${label}</wa-checkbox
+  >`;
 }
 
 // --- TextField -------------------------------------------------------------------------------
@@ -244,22 +317,41 @@ export interface FieldOptions {
 /** A single-line input with a visible label and the unit as a suffix inside (`wa-input`). */
 export function field(o: FieldOptions): TemplateResult {
   return html`<wa-input
-    class="ui-field ${o.number ? "number" : ""} ${o.hideLabel ? "hide-label" : ""}"
-    type=${o.number ? "number" : "text"}
-    label=${o.label}
-    hint=${o.hint ?? ""}
-    .value=${live(o.value)}
-    ?data-invalid=${!!o.error}
-    @change=${(e: Event) => o.onChange((e.target as HTMLInputElement).value)}
-    @blur=${(e: Event) => o.onBlur?.((e.target as HTMLInputElement).value)}
-    >${o.unit ? html`<span slot="end" class="ui-unit">${o.unit}</span>` : nothing}</wa-input>${o.error ? message("danger", o.error) : nothing}`;
+      class="ui-field ${o.number ? "number" : ""} ${o.hideLabel ? "hide-label" : ""}"
+      type=${o.number ? "number" : "text"}
+      label=${o.label}
+      hint=${o.hint ?? ""}
+      .value=${live(o.value)}
+      ?data-invalid=${!!o.error}
+      @change=${(e: Event) => o.onChange((e.target as HTMLInputElement).value)}
+      @blur=${(e: Event) => o.onBlur?.((e.target as HTMLInputElement).value)}
+      >${o.unit ? html`<span slot="end" class="ui-unit">${o.unit}</span>` : nothing}</wa-input
+    >${o.error ? message("danger", o.error) : nothing}`;
 }
 
 // --- Icons -----------------------------------------------------------------------------------
 
 export type IconName =
-  | "cadder-mark" | "chevron-down" | "close" | "connections" | "edges" | "fit" | "ghost" | "handles"
-  | "isolate" | "search" | "section-plane" | "settings" | "zoom-to-change" | "hardware" | "flip" | "look-from" | "more" | "reset" | "eye" | "eye-off";
+  | "cadder-mark"
+  | "chevron-down"
+  | "close"
+  | "connections"
+  | "edges"
+  | "fit"
+  | "ghost"
+  | "handles"
+  | "isolate"
+  | "search"
+  | "section-plane"
+  | "settings"
+  | "zoom-to-change"
+  | "hardware"
+  | "flip"
+  | "look-from"
+  | "more"
+  | "reset"
+  | "eye"
+  | "eye-off";
 
 /** An icon of design/icons, drawn in the text color (a CSS mask: `.ui-icon.<name>`). */
 export function icon(name: IconName, size: "sm" | "md" = "sm"): TemplateResult {
@@ -267,7 +359,12 @@ export function icon(name: IconName, size: "sm" | "md" = "sm"): TemplateResult {
 }
 
 /** A ghost icon button (an aria-label is required): the cog, the collapse chevrons. */
-export function iconButton(name: IconName, label: string, onClick: () => void, extra: { expanded?: boolean; class?: string; id?: string } = {}): TemplateResult {
+export function iconButton(
+  name: IconName,
+  label: string,
+  onClick: () => void,
+  extra: { expanded?: boolean; class?: string; id?: string } = {},
+): TemplateResult {
   return html`<button
     id=${extra.id ?? nothing}
     type="button"
@@ -276,7 +373,9 @@ export function iconButton(name: IconName, label: string, onClick: () => void, e
     title=${label}
     aria-expanded=${extra.expanded === undefined ? nothing : String(extra.expanded)}
     @click=${onClick}
-  >${icon(name)}</button>`;
+  >
+    ${icon(name)}
+  </button>`;
 }
 
 // --- Dock ------------------------------------------------------------------------------------
@@ -295,7 +394,9 @@ export interface DockButton {
 
 /** One button of the viewport dock: an icon with a text label (hidden when the dock shows icons only). */
 export function dockButton(b: DockButton): TemplateResult {
-  const state = b.radio ? { role: "radio", "aria-checked": String(!!b.pressed) } : { "aria-pressed": b.pressed === undefined ? undefined : String(b.pressed) };
+  const state = b.radio
+    ? { role: "radio", "aria-checked": String(!!b.pressed) }
+    : { "aria-pressed": b.pressed === undefined ? undefined : String(b.pressed) };
   return html`<button
       id=${b.id}
       type="button"
@@ -306,24 +407,38 @@ export function dockButton(b: DockButton): TemplateResult {
       aria-pressed=${state["aria-pressed"] ?? nothing}
       ?disabled=${b.disabled}
       @click=${b.onClick}
-    >${b.icon ? icon(b.icon, "md") : nothing}<span class="label">${b.text}</span>${b.axis ? html`<span class="axis">${b.axis}</span>` : nothing}</button
+    >
+      ${b.icon ? icon(b.icon, "md") : nothing}<span class="label">${b.text}</span
+      >${b.axis ? html`<span class="axis">${b.axis}</span>` : nothing}</button
     ><wa-tooltip for=${b.id} placement="top">${b.tip ?? (b.axis ? `${b.text} ${b.axis}` : b.text)}</wa-tooltip>`;
 }
 
 /** The dock: groups of buttons with a thin divider between them. */
-export function dock(groups: (TemplateResult | typeof nothing)[], label = "Viewport tools", above?: TemplateResult): TemplateResult {
+export function dock(
+  groups: (TemplateResult | typeof nothing)[],
+  label = "Viewport tools",
+  above?: TemplateResult,
+): TemplateResult {
   const shown = groups.filter((g) => g !== nothing);
-  return html`<div class="dock-zone">${above ?? nothing}<div class="dock" role="toolbar" aria-label=${label}
-    @keydown=${dockKeys} @focusin=${dockFocus}>${shown.map((g, i) => html`${i ? html`<span class="dock-divider" role="separator" aria-orientation="vertical"></span>` : nothing}${g}`)}</div></div>`;
+  return html`<div class="dock-zone">
+    ${above ?? nothing}
+    <div class="dock" role="toolbar" aria-label=${label} @keydown=${dockKeys} @focusin=${dockFocus}>
+      ${shown.map((g, i) => html`${i ? html`<span class="dock-divider" role="separator" aria-orientation="vertical"></span>` : nothing}${g}`)}
+    </div>
+  </div>`;
 }
 
 /** A group of dock buttons; a radiogroup when it holds one exclusive choice. */
 export function dockGroup(buttons: TemplateResult[], radiogroup?: string): TemplateResult {
-  return html`<div class="dock-group" role=${radiogroup ? "radiogroup" : nothing} aria-label=${radiogroup ?? nothing}>${buttons}</div>`;
+  return html`<div class="dock-group" role=${radiogroup ? "radiogroup" : nothing} aria-label=${radiogroup ?? nothing}>
+    ${buttons}
+  </div>`;
 }
 
 const rovers = new WeakMap<HTMLElement, HTMLElement>(); // each dock's one tab stop
-const dockItems = (dock: HTMLElement) => [...dock.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled)")];
+const dockItems = (dock: HTMLElement) => [
+  ...dock.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled)"),
+];
 
 /** The dock is one tab stop (a roving tabindex): the last focused item, else the first. Call after rendering. */
 export function normalizeDock(dock: HTMLElement): void {
@@ -362,7 +477,12 @@ function dockKeys(event: KeyboardEvent): void {
 // --- Panels ----------------------------------------------------------------------------------
 
 /** A panel's collapse button: the chevron points where the panel goes. */
-export function collapseButton(title: string, collapsed: boolean, onClick: () => void, direction: "up" | "left" | "right"): TemplateResult {
+export function collapseButton(
+  title: string,
+  collapsed: boolean,
+  onClick: () => void,
+  direction: "up" | "left" | "right",
+): TemplateResult {
   return iconButton("chevron-down", `${collapsed ? "Show" : "Hide"} ${title.toLowerCase()}`, onClick, {
     expanded: !collapsed,
     class: `collapse ${direction} ${collapsed ? "closed" : "open"}`,
@@ -384,11 +504,15 @@ export interface DockSelectOptions {
 export function dockSelect(o: DockSelectOptions): TemplateResult {
   return html`<span class="dock-select">
     ${icon(o.icon, "md")}
-    <select aria-label=${o.label} title=${o.label} @change=${(e: Event) => {
-      const el = e.target as HTMLSelectElement;
-      o.onChange(el.value);
-      el.value = "";
-    }}>
+    <select
+      aria-label=${o.label}
+      title=${o.label}
+      @change=${(e: Event) => {
+        const el = e.target as HTMLSelectElement;
+        o.onChange(el.value);
+        el.value = "";
+      }}
+    >
       <option value="" disabled selected>${o.placeholder}</option>
       ${o.options.map((x) => html`<option value=${x.value}>${x.text}</option>`)}
     </select>
@@ -411,12 +535,18 @@ export interface MenuItem {
 const focusables = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>(".menu-item, select, wa-slider")];
 
 /** The More button of the phone-width dock and its menu: the tools that no longer fit. */
-export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boolean) => void, id = "d-more"): TemplateResult {
+export function dockMore(
+  items: MenuItem[],
+  open: boolean,
+  setOpen: (open: boolean) => void,
+  id = "d-more",
+): TemplateResult {
   const close = (root: HTMLElement) => {
     setOpen(false);
     root.querySelector<HTMLElement>(`#${id}`)?.focus();
   };
-  return html`<span class="dock-more"
+  return html`<span
+    class="dock-more"
     @focusout=${(e: FocusEvent) => {
       if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setOpen(false);
     }}
@@ -426,13 +556,31 @@ export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boole
       const menu = root.querySelector<HTMLElement>(".dock-menu");
       if (!menu) return;
       const list = focusables(menu);
-      const at = list.indexOf((document.activeElement as HTMLElement)?.closest<HTMLElement>(".menu-item, select, wa-slider") as HTMLElement);
-      const move: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at < 0 ? list.length - 1 : at - 1, Home: 0, End: list.length - 1 };
-      if (!(e.key in move) || (document.activeElement as HTMLElement)?.tagName === "WA-SLIDER" && (e.key === "Home" || e.key === "End")) return;
+      const at = list.indexOf(
+        (document.activeElement as HTMLElement)?.closest<HTMLElement>(".menu-item, select, wa-slider") as HTMLElement,
+      );
+      const move: Record<string, number> = {
+        ArrowDown: at + 1,
+        ArrowUp: at < 0 ? list.length - 1 : at - 1,
+        Home: 0,
+        End: list.length - 1,
+      };
+      if (
+        !(e.key in move) ||
+        ((document.activeElement as HTMLElement)?.tagName === "WA-SLIDER" && (e.key === "Home" || e.key === "End"))
+      )
+        return;
       e.preventDefault();
       list[(move[e.key] + list.length) % list.length]?.focus();
-    }}>
-    <button id=${id} type="button" class="dock-button" aria-label="More tools" aria-haspopup="menu" aria-expanded=${String(open)}
+    }}
+  >
+    <button
+      id=${id}
+      type="button"
+      class="dock-button"
+      aria-label="More tools"
+      aria-haspopup="menu"
+      aria-expanded=${String(open)}
       @click=${() => setOpen(!open)}
       @keydown=${(e: KeyboardEvent) => {
         if (open || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return; // the open menu's keys are handled above
@@ -440,34 +588,69 @@ export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boole
         e.stopPropagation();
         const button = e.currentTarget as HTMLElement;
         setOpen(true);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          if (document.activeElement !== button) return; // another key has moved on already
-          const menu = button.closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu");
-          if (menu) focusables(menu).at(e.key === "ArrowUp" ? -1 : 0)?.focus();
-        }));
-      }}>${icon("more", "md")}</button>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (document.activeElement !== button) return; // another key has moved on already
+            const menu = button.closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu");
+            if (menu)
+              focusables(menu)
+                .at(e.key === "ArrowUp" ? -1 : 0)
+                ?.focus();
+          }),
+        );
+      }}
+    >
+      ${icon("more", "md")}
+    </button>
     <wa-tooltip for=${id} placement="top">More tools</wa-tooltip>
-    ${open
-      ? html`<div class="dock-menu" role="menu" aria-label="More tools">
-          ${items.map((item) =>
-            item.select
-              ? html`<label class="menu-select">${item.text}<select aria-label=${item.text} @change=${(e: Event) => {
-                  const el = e.target as HTMLSelectElement;
-                  item.select!.onChange(el.value);
-                  el.value = "";
-                  setOpen(false);
-                }}><option value="" disabled selected>Choose…</option>${item.select.options.map((o) => html`<option value=${o.value}>${o.text}</option>`)}</select></label>`
-              : item.slider
-                ? html`<label class="menu-slider">${item.text}<wa-slider class="ui-slider" aria-label=${item.text} min=${item.slider.min} max=${item.slider.max} step=${item.slider.step} .value=${item.slider.value}
-                    @input=${(e: Event) => item.slider!.onInput(Number((e.target as HTMLInputElement).value))}></wa-slider></label>`
-                : html`<button type="button" role="menuitemcheckbox" class="menu-item" aria-checked=${String(!!item.pressed)} @click=${() => {
-                    item.onClick?.();
-                    if (item.pressed === undefined) setOpen(false); // a one-shot item closes the menu, a toggle keeps it open
-                  }}>
-                  ${item.icon ? icon(item.icon, "md") : nothing}<span>${item.text}${item.axis ? ` ${item.axis}` : ""}</span>
-                </button>`,
-          )}
-        </div>`
-      : nothing}
+    ${
+      open
+        ? html`<div class="dock-menu" role="menu" aria-label="More tools">
+            ${items.map((item) =>
+              item.select
+                ? html`<label class="menu-select"
+                    >${item.text}<select
+                      aria-label=${item.text}
+                      @change=${(e: Event) => {
+                        const el = e.target as HTMLSelectElement;
+                        item.select!.onChange(el.value);
+                        el.value = "";
+                        setOpen(false);
+                      }}
+                    >
+                      <option value="" disabled selected>Choose…</option>
+                      ${item.select.options.map((o) => html`<option value=${o.value}>${o.text}</option>`)}
+                    </select></label
+                  >`
+                : item.slider
+                  ? html`<label class="menu-slider"
+                      >${item.text}<wa-slider
+                        class="ui-slider"
+                        aria-label=${item.text}
+                        min=${item.slider.min}
+                        max=${item.slider.max}
+                        step=${item.slider.step}
+                        .value=${item.slider.value}
+                        @input=${(e: Event) => item.slider!.onInput(Number((e.target as HTMLInputElement).value))}
+                      ></wa-slider
+                    ></label>`
+                  : html`<button
+                      type="button"
+                      role="menuitemcheckbox"
+                      class="menu-item"
+                      aria-checked=${String(!!item.pressed)}
+                      @click=${() => {
+                        item.onClick?.();
+                        if (item.pressed === undefined) setOpen(false); // a one-shot item closes the menu, a toggle keeps it open
+                      }}
+                    >
+                      ${item.icon ? icon(item.icon, "md") : nothing}<span
+                        >${item.text}${item.axis ? ` ${item.axis}` : ""}</span
+                      >
+                    </button>`,
+            )}
+          </div>`
+        : nothing
+    }
   </span>`;
 }

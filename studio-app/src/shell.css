@@ -304,7 +304,10 @@
   .shell > .panel.info,
   .shell > .divider-h,
   .shell > .column-bar {
-    transition: transform var(--motion-fast), opacity var(--motion-fast), visibility var(--motion-fast);
+    transition:
+      transform var(--motion-fast),
+      opacity var(--motion-fast),
+      visibility var(--motion-fast);
   }
   .shell.column-hidden > .panel.tree,
   .shell.column-hidden > .panel.info,

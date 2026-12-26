@@ -35,7 +35,11 @@ function readPalette(): Palette {
     viewport: token("--viewport"),
     selection: token("--model-selection"),
     outline: token("--model-selection-edge"),
-    lights: { sky: token("--scene-light-sky"), ground: token("--scene-light-ground"), key: token("--scene-light-key") },
+    lights: {
+      sky: token("--scene-light-sky"),
+      ground: token("--scene-light-ground"),
+      key: token("--scene-light-key"),
+    },
     edges: token("--ink"),
     check: token("--accent"), // a connection that is only checked, not made
     kinds: {
@@ -62,7 +66,10 @@ function tintedMaterial(material: THREE.MeshStandardMaterial, tint: { value: THR
     shader.uniforms.uTint = tint;
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\nuniform vec3 uTint;`)
-      .replace("#include <color_fragment>", `#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uTint, ${SELECTION_TINT.toFixed(2)});`);
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uTint, ${SELECTION_TINT.toFixed(2)});`,
+      );
   };
   material.customProgramCacheKey = () => "cadder-selected";
 }
@@ -92,13 +99,18 @@ function outlineGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
   const sums = new Map<string, THREE.Vector3>();
-  const key = (i: number) => `${Math.round(position.getX(i) * 1000)},${Math.round(position.getY(i) * 1000)},${Math.round(position.getZ(i) * 1000)}`;
+  const key = (i: number) =>
+    `${Math.round(position.getX(i) * 1000)},${Math.round(position.getY(i) * 1000)},${Math.round(position.getZ(i) * 1000)}`;
   for (let i = 0; i < position.count; i++) {
     const sum = sums.get(key(i)) ?? new THREE.Vector3();
     sums.set(key(i), sum.add(new THREE.Vector3(normal.getX(i), normal.getY(i), normal.getZ(i))));
   }
   const smooth = new Float32Array(position.count * 3);
-  for (let i = 0; i < position.count; i++) sums.get(key(i))!.normalize().toArray(smooth, i * 3);
+  for (let i = 0; i < position.count; i++)
+    sums
+      .get(key(i))!
+      .normalize()
+      .toArray(smooth, i * 3);
   const hull = new THREE.BufferGeometry();
   hull.setAttribute("position", position);
   hull.setAttribute("smoothNormal", new THREE.BufferAttribute(smooth, 3));
@@ -124,10 +136,22 @@ export interface PickEvent {
 function matrix4(rows: Matrix): THREE.Matrix4 {
   const m = new THREE.Matrix4();
   m.set(
-    rows[0][0], rows[0][1], rows[0][2], rows[0][3],
-    rows[1][0], rows[1][1], rows[1][2], rows[1][3],
-    rows[2][0], rows[2][1], rows[2][2], rows[2][3],
-    0, 0, 0, 1,
+    rows[0][0],
+    rows[0][1],
+    rows[0][2],
+    rows[0][3],
+    rows[1][0],
+    rows[1][1],
+    rows[1][2],
+    rows[1][3],
+    rows[2][0],
+    rows[2][1],
+    rows[2][2],
+    rows[2][3],
+    0,
+    0,
+    0,
+    1,
   );
   return m;
 }
@@ -150,7 +174,11 @@ export class Viewer {
   private readonly sky = new THREE.HemisphereLight(palette.lights.sky, palette.lights.ground, 1.6);
   private readonly sun = new THREE.DirectionalLight(palette.lights.key, 1.6);
   private readonly outlineGeometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
-  private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: palette.edges, transparent: true, opacity: 0.45 });
+  private readonly edgeMaterial = new THREE.LineBasicMaterial({
+    color: palette.edges,
+    transparent: true,
+    opacity: 0.45,
+  });
   private readonly meshData = new Map<string, Promise<MeshData>>();
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
   private readonly edgeGeometries = new Map<THREE.BufferGeometry, THREE.EdgesGeometry>();
@@ -231,7 +259,8 @@ export class Viewer {
     this.sky.groundColor.set(palette.lights.ground);
     this.sun.color.set(palette.lights.key);
     this.edgeMaterial.color.set(palette.edges);
-    if (JSON.stringify(palette.kinds) !== kinds) this.setScene(this.data); // the parts' own colors
+    if (JSON.stringify(palette.kinds) !== kinds)
+      this.setScene(this.data); // the parts' own colors
     else this.updateOverlay();
   }
 
@@ -362,7 +391,9 @@ export class Viewer {
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     if (direction.lengthSq() === 0) direction.set(0.5, -0.7, 0.5).normalize();
     // the narrower of the vertical and horizontal fields of view (a tall view is narrow)
-    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()));
+    const halfFov = Math.atan(
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()),
+    );
     const distance = (sphere.radius / Math.sin(halfFov)) * 1.1;
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
@@ -564,7 +595,9 @@ function buildGeometry(mesh: MeshData, color: string | null, fallback: string): 
   const palette: THREE.Color[] = [];
   for (let i = 0; i < mesh.palette.length / 4; i++) {
     const r = mesh.palette[i * 4];
-    palette.push(color !== null || r < 0 ? base : new THREE.Color(r, mesh.palette[i * 4 + 1], mesh.palette[i * 4 + 2]));
+    palette.push(
+      color !== null || r < 0 ? base : new THREE.Color(r, mesh.palette[i * 4 + 1], mesh.palette[i * 4 + 2]),
+    );
   }
   for (let t = 0; t < triangles; t++) {
     const shade = palette[mesh.faceColors[t]] ?? base;

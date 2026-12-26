@@ -13,6 +13,7 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 | RFC | State | About |
 |---|---|---|
 | [`fem-from-brep.md`](fem-from-brep.md) | ACCEPTED | Mesh the exact geometry for FEM checks, not an STL |
+| [`fem-permanent-bending.md`](fem-permanent-bending.md) | ACCEPTED | FEM load cases where permanent bending is accepted |
 | [`cutplan-studio.md`](cutplan-studio.md) | DRAFT | The cut plan in cadder studio |
 | [`fem-contact-factorization.md`](fem-contact-factorization.md) | DRAFT | Search for contact in cadder with the matrix CalculiX built, or in CalculiX by choice |
 | [`export-formats.md`](export-formats.md) | ACCEPTED | 3MF, DXF and technical drawings, offered by the kind of part |
