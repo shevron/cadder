@@ -64,6 +64,15 @@ released, faces that press are added, and it repeats until nothing changes. A st
 part free to move is never solved. The contact found on a coarse mesh starts the search on the finer
 one.
 
+A face in contact is judged by the force its base puts on it: the reactions on its nodes along the push, each node's
+shared among its faces in contact. **That force includes the load that acts on those nodes themselves**, such as
+a force on a face that shares an edge with the base, or their share of a body load. CalculiX leaves such a load out
+of the reaction of a node held rigidly. `applied.with_held_loads` puts it back after each solve, for every support and
+held rigid body. So the search, the report's support reactions and the balance checks use the same whole reactions,
+and the balance is against all of the load. Judged without it, a pressed face seems to pull: it was let go, sank in
+and was taken back, for 26 solves instead of 3 on one rough mesh. An elastic support's reactions are its springs'
+forces (`ccx.with_spring_reactions`), which are whole already.
+
 Members of a bonded check that press on each other (a `Contact`, module `contact`) join the same search. Each
 mid-edge node of the finer mesh's face gets an extra node whose displacement is its gap to the other member's face
 (CalculiX's `*EQUATION`):
