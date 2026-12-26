@@ -4,8 +4,8 @@
 // centering the dock). Both the studio and the changes view use it.
 
 import { normalizeDock } from "./dock";
-
-const SETTINGS_KEY = "cadder-studio-settings";
+import { isRecord } from "./guards";
+import { flag, storedSettings, storeSettings } from "./storage";
 
 /** What the viewers need to know of the shell: the covered strips of the view (px from its edges,
  * without the inset) and where the axis helper goes. */
@@ -62,14 +62,6 @@ function coveredStrips(host: HTMLElement, box: DOMRect): { left: number; right: 
   return { left, right };
 }
 
-const DEFAULTS: LayoutState = {
-  treeCollapsed: false,
-  infoCollapsed: false,
-  columnHidden: false,
-  dividerPx: null,
-  paramsCollapsed: false,
-};
-
 // the breakpoints of the shell (DESIGN.md, Layout)
 export const COLUMN = "(max-width: 1279px)"; // one column on the right
 export const COMPACT = "(max-width: 800px)"; // a narrower column, an icon-only dock
@@ -77,21 +69,15 @@ export const OVERLAY = "(max-width: 700px)"; // not designed: the column is an o
 
 /** The persisted layout state. */
 export function storedLayout(): LayoutState {
-  try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}").ui;
-    return { ...DEFAULTS, ...(saved && typeof saved === "object" ? saved : {}) };
-  } catch {
-    return { ...DEFAULTS };
-  }
-}
-
-function saveLayout(state: LayoutState): void {
-  try {
-    const settings = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, ui: state }));
-  } catch {
-    // storage unavailable: the layout is not kept
-  }
+  const { ui } = storedSettings();
+  const saved = isRecord(ui) ? ui : {};
+  return {
+    treeCollapsed: flag(saved.treeCollapsed, false),
+    infoCollapsed: flag(saved.infoCollapsed, false),
+    columnHidden: flag(saved.columnHidden, false),
+    dividerPx: typeof saved.dividerPx === "number" ? saved.dividerPx : null,
+    paramsCollapsed: flag(saved.paramsCollapsed, false),
+  };
 }
 
 /** A shell's layout. ``host`` is the element the panels float in; ``changed`` runs when the
@@ -101,7 +87,11 @@ export class ShellLayout {
   state = storedLayout();
   overlayOpen = false; // below OVERLAY the column is an overlay, closed until asked
   private framed = ""; // what `frame` was last told
-  private readonly queries = [COLUMN, COMPACT, OVERLAY].map((q) => matchMedia(q));
+  private readonly queries = {
+    column: matchMedia(COLUMN),
+    compact: matchMedia(COMPACT),
+    overlay: matchMedia(OVERLAY),
+  };
 
   constructor(
     private readonly host: () => HTMLElement | null,
@@ -109,19 +99,19 @@ export class ShellLayout {
     private readonly frame: (framing: Framing) => void,
     private readonly shareToken = "--split-tree-max", // the most of the column the upper panel takes by itself
   ) {
-    for (const query of this.queries) {
+    for (const query of Object.values(this.queries)) {
       query.addEventListener("change", () => this.changed());
     }
   }
 
   get narrow(): boolean {
-    return this.queries[0].matches;
+    return this.queries.column.matches;
   }
   get compact(): boolean {
-    return this.queries[1].matches;
+    return this.queries.compact.matches;
   }
   get overlay(): boolean {
-    return this.queries[2].matches;
+    return this.queries.overlay.matches;
   }
   /** Is the narrow column showing? */
   get columnOpen(): boolean {
@@ -130,7 +120,7 @@ export class ShellLayout {
 
   private set(patch: Partial<LayoutState>): void {
     this.state = { ...this.state, ...patch };
-    saveLayout(this.state);
+    storeSettings({ ui: this.state });
     this.changed();
   }
   toggleTree(): void {

@@ -438,4 +438,23 @@ for (const [name, want] of [
   );
 }
 
+// ---- 9. stored settings that are not what they should be give way to the defaults; the others are kept
+const stored = {
+  bedMm: "wide",
+  showHandles: 3,
+  listHardware: false,
+  theme: "pink",
+  ui: { dividerPx: "x", infoCollapsed: true },
+};
+await ev(`localStorage.setItem("cadder-studio-settings", ${JSON.stringify(JSON.stringify(stored))})`);
+await ev("location.reload()");
+await until("!!document.querySelector('cadder-studio')?.store?.project");
+const loaded = JSON.parse(await ev("JSON.stringify(document.querySelector('cadder-studio').store.settings)"));
+check(
+  "stored settings: a wrong value gives way to its default",
+  loaded.bedMm === null && loaded.showHandles === true && loaded.theme === "system" && loaded.ui.dividerPx === null,
+  JSON.stringify(loaded),
+);
+check("stored settings: the others are kept", loaded.listHardware === false && loaded.ui.infoCollapsed === true);
+
 finish();

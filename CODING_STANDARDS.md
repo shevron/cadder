@@ -383,10 +383,11 @@ button.addEventListener("click", showVisibleParts);
 
 - `tsc` passes in strict mode (part of `make studio-check`). Module-level functions and methods declare their return
   type.
-- No `any`: use `unknown` and narrow it.
-- No non-null assertion (`!`): handle the missing value, or throw an error that says what is missing.
+- No `any`: use `unknown` and narrow it (`isRecord` in `guards.ts`).
+- No non-null assertion (`!`): handle the missing value, or throw an error that says what is missing (`required`
+  in `guards.ts`). An element of a list or a record may be missing too: the compiler counts it as `| undefined`.
 - `as` doesn't check anything. Don't use it to give data from outside (the server, the address, storage) a type
-  that nothing has verified.
+  that nothing has verified. For what an event is about, use the functions in `dom.ts`.
 - A `switch` over a union handles every member, so that adding one is a compile error where it is not handled.
 - Named exports only. Exception: a tool's configuration file whose tool reads the default export.
 

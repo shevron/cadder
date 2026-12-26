@@ -26,8 +26,8 @@ export function hashOf(view: View, values: Record<string, number>, selection: st
 }
 
 export function parseHash(hash: string): Route {
-  const [route, query = ""] = hash.replace(/^#\/?/, "").split("?");
-  const [type, name, ...rest] = route.split("/").map(decodeURIComponent);
+  const [route = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
+  const [type = "", name, ...rest] = route.split("/").map(decodeURIComponent);
   const values: Record<string, number> = {};
   for (const [key, value] of new URLSearchParams(query)) {
     if (Number.isFinite(Number(value))) {

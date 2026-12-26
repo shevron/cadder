@@ -3,7 +3,8 @@
 
 import { html, nothing, type TemplateResult } from "lit";
 import type { AssemblyTreeData, NodeData, ProjectData } from "./api";
-import { type Store } from "./store";
+import { childrenOf } from "./scene";
+import type { Store } from "./store";
 import { changeBadge, icon } from "./ui";
 
 /** The key that is held for "show only": on a Mac, Ctrl+click opens the context menu instead. */
@@ -185,7 +186,7 @@ function nodeLabel(name: string, component: string): TemplateResult | string {
 
 /** Whether the tree lists a node: purchased parts only with "List hardware" on. */
 function listed(node: NodeData, store: Store): boolean {
-  return store.settings.listHardware || node.kind !== "part" || store.scene?.parts[node.part!]?.kind !== "purchased";
+  return store.settings.listHardware || node.kind !== "part" || store.scene?.parts[node.part]?.kind !== "purchased";
 }
 
 /** Whether a listed node, or one in it, matches the filter. */
@@ -199,11 +200,11 @@ function matches(node: NodeData, query: string, store: Store): boolean {
   if (node.name.toLowerCase().includes(query) || node.component.toLowerCase().includes(query)) {
     return true;
   }
-  return (node.children ?? []).some((child) => matches(child, query, store));
+  return childrenOf(node).some((child) => matches(child, query, store));
 }
 
 function renderNodes(parent: NodeData, context: Context): (TemplateResult | typeof nothing)[] {
-  return (parent.children ?? []).map((child) => renderNode(child, context));
+  return childrenOf(parent).map((child) => renderNode(child, context));
 }
 
 function renderNode(node: NodeData, context: Context): TemplateResult | typeof nothing {

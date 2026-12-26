@@ -95,8 +95,8 @@ export function outlineMaterial(color: string, px: { value: THREE.Vector2 }): TH
 /** A copy of a geometry's positions with vertex normals averaged over the faces that share a vertex
  * (the part's own normals are flat, which would tear the hull open at every edge). */
 export function outlineGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
-  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
-  const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+  const position = geometry.getAttribute("position");
+  const normal = geometry.getAttribute("normal");
   const sums = new Map<string, THREE.Vector3>();
   function key(i: number): string {
     return [position.getX(i), position.getY(i), position.getZ(i)].map((x) => Math.round(x * 1000)).join();
@@ -108,8 +108,8 @@ export function outlineGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeo
   const smooth = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
     sums
-      .get(key(i))!
-      .normalize()
+      .get(key(i))
+      ?.normalize()
       .toArray(smooth, i * 3);
   }
   const hull = new THREE.BufferGeometry();
@@ -127,13 +127,13 @@ export function buildGeometry(mesh: MeshData, color: string | null, fallback: st
   const base = new THREE.Color(color ?? fallback);
   const shades: THREE.Color[] = [];
   for (let i = 0; i < mesh.palette.length / 4; i++) {
-    const r = mesh.palette[i * 4];
-    shades.push(color !== null || r < 0 ? base : new THREE.Color(r, mesh.palette[i * 4 + 1], mesh.palette[i * 4 + 2]));
+    const own = new THREE.Color().fromArray(mesh.palette, i * 4);
+    shades.push(color !== null || own.r < 0 ? base : own);
   }
   for (let t = 0; t < triangles; t++) {
-    const shade = shades[mesh.faceColors[t]] ?? base;
+    const shade = shades[mesh.faceColors[t] ?? 0] ?? base;
     for (let k = 0; k < 3; k++) {
-      const v = mesh.indices[t * 3 + k];
+      const v = mesh.indices[t * 3 + k] ?? 0;
       positions.set(mesh.positions.subarray(v * 3, v * 3 + 3), (t * 3 + k) * 3);
       colors.set([shade.r, shade.g, shade.b], (t * 3 + k) * 3);
     }

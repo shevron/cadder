@@ -240,19 +240,18 @@ function changeOf(result: FemResultData, c: CriterionData): string {
     : `${c.utilization >= before ? "+" : "−"}${percent(Math.abs(c.utilization - before))}`;
 }
 
+function fileName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
 /** The load case of a picture ("viz/push_sheet.png" → "push"). */
 function caseOf(path: string): string {
-  return path
-    .split("/")
-    .pop()!
-    .replace(/_(sheet|utilization|hotspot|hotspot_rear|displacement)\.png$/, "");
+  return fileName(path).replace(/_(sheet|utilization|hotspot|hotspot_rear|displacement)\.png$/, "");
 }
 
 /** A picture's file name in words ("viz/push_hotspot_rear.png" → "push hotspot rear"). */
 function pictureLabel(path: string): string {
-  return path
-    .split("/")
-    .pop()!
+  return fileName(path)
     .replace(/\.png$/, "")
     .replace(/_/g, " ");
 }
@@ -265,7 +264,7 @@ function stepPicture(store: Store, by: 1 | -1): void {
   }
   const { pictures } = shown;
   const at = pictures.indexOf(shown.path);
-  store.showFemPicture({ ...shown, path: pictures[(at + by + pictures.length) % pictures.length] });
+  store.showFemPicture({ ...shown, path: pictures.at((at + by) % pictures.length) ?? shown.path });
 }
 
 function dialogKey(store: Store, e: KeyboardEvent): void {

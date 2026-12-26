@@ -6,26 +6,7 @@ import type { ConnectionData, HandleData, Matrix } from "./api";
 import { palette } from "./materials";
 
 export function matrix4(rows: Matrix): THREE.Matrix4 {
-  const m = new THREE.Matrix4();
-  m.set(
-    rows[0][0],
-    rows[0][1],
-    rows[0][2],
-    rows[0][3],
-    rows[1][0],
-    rows[1][1],
-    rows[1][2],
-    rows[1][3],
-    rows[2][0],
-    rows[2][1],
-    rows[2][2],
-    rows[2][3],
-    0,
-    0,
-    0,
-    1,
-  );
-  return m;
+  return new THREE.Matrix4().set(...rows[0], ...rows[1], ...rows[2], 0, 0, 0, 1);
 }
 
 /** Whether a connection involves the node at ``path`` (or a node inside it). */
@@ -57,7 +38,9 @@ export function handleMarker(found: HandleData, placement: THREE.Matrix4, size: 
   group.matrixAutoUpdate = false;
   group.matrix.copy(placement).multiply(matrix4(found.matrix));
   const axes = new THREE.AxesHelper(size * 0.5);
-  (axes.material as THREE.Material).depthTest = false;
+  for (const material of [axes.material].flat()) {
+    material.depthTest = false;
+  }
   axes.renderOrder = 10;
   group.add(axes);
   const tag = label(found.name, "handle-label");

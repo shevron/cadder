@@ -4,6 +4,8 @@
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { type AssemblyDiff, decodeTriangles, type DiffData, type DiffStore, type Meshes, type PartDiff } from "./diff";
+import { listenerOf } from "./dom";
+import { required } from "./guards";
 import { ShellLayout } from "./layout";
 import { columnToggles, divider, viewModeBar } from "./shell";
 import {
@@ -27,7 +29,10 @@ import { button, changeBadge, checkbox, collapseButton, slider } from "./ui";
 import { type DiffItem, type DiffMode, DiffViewer, type View } from "./diffviewer";
 
 const ORDER: Record<string, number> = { changed: 0, added: 1, removed: 2, error: 3, unchanged: 4 };
-type Selected = { kind: "part" | "assembly"; name: string } | null;
+interface Selection {
+  kind: "part" | "assembly";
+  name: string;
+}
 
 const MODES: [DiffMode, string, string][] = [
   ["changes", "Changes", "Added and removed material; the rest faint"],
@@ -45,7 +50,7 @@ export class CadderChanges extends LitElement {
   private viewer: DiffViewer | null = null;
   private meshes = new Map<string, Promise<Float32Array>>();
   private shownData: DiffData | null = null;
-  private selected: Selected = null;
+  private selected: Selection | null = null;
   private token = 0;
   private loading = false;
   private mode: DiffMode = "changes";
@@ -68,7 +73,7 @@ export class CadderChanges extends LitElement {
     "--split-list-max", // the list of changes needs more of the column than the tree does
   );
 
-  createRenderRoot(): HTMLElement {
+  override createRenderRoot(): HTMLElement {
     return this;
   }
 
@@ -82,22 +87,24 @@ export class CadderChanges extends LitElement {
     return this.diffStore;
   }
 
-  firstUpdated(): void {
-    this.viewer = new DiffViewer(this.querySelector<HTMLElement>(".diff-view")!);
-    this.viewer.onPick = (id) => {
-      if (this.selected?.kind !== "assembly") {
-        return;
-      }
-      const item =
-        id === null ? null : this.data?.assemblies.find((a) => a.name === this.selected!.name)?.instances[id];
-      this.setFocus(item && item.status !== "unchanged" ? id : null);
-    };
+  override firstUpdated(): void {
+    this.viewer = new DiffViewer(required(this.querySelector<HTMLElement>(".diff-view"), "the 3D view"));
+    this.viewer.onPick = (id) => this.picked(id);
     this.storeChanged();
     new ResizeObserver(() => this.layout.measure()).observe(this);
   }
 
-  updated(): void {
+  override updated(): void {
     this.layout.measure();
+  }
+
+  /** A click on an item in 3D (null: beside them) in an assembly shows only its change. */
+  private picked(id: number | null): void {
+    const assembly = this.selectedAssembly();
+    if (assembly) {
+      const item = id === null ? undefined : assembly.instances[id];
+      this.setFocus(item && item.status !== "unchanged" ? id : null);
+    }
   }
 
   private get data(): DiffData | null {
@@ -123,27 +130,37 @@ export class CadderChanges extends LitElement {
   }
 
   private mesh(id: string | null): Promise<Float32Array | null> {
-    if (!id || !this.data) {
+    const encoded = id && this.data?.meshes[id];
+    if (!encoded) {
       return Promise.resolve(null);
     }
     let found = this.meshes.get(id);
     if (!found) {
-      found = decodeTriangles(this.data.meshes[id]);
+      found = decodeTriangles(encoded);
       this.meshes.set(id, found);
     }
     return found;
   }
 
   private async item(id: number, status: string, printed: boolean, m: Meshes): Promise<DiffItem> {
-    const [A, B, Add, Rem] = await Promise.all(
-      [m.meshA, m.meshB, m.meshAdded, m.meshRemoved].map((k) => this.mesh(k)),
-    );
+    const [A, B, Add, Rem] = await Promise.all([
+      this.mesh(m.meshA),
+      this.mesh(m.meshB),
+      this.mesh(m.meshAdded),
+      this.mesh(m.meshRemoved),
+    ]);
     return { id, status, printed, A, B, Add, Rem };
   }
 
-  private async select(selected: Selected): Promise<void> {
-    const data = this.data;
-    if (!data || !selected || !this.viewer) {
+  private itemsOf(diff: PartDiff | AssemblyDiff): Promise<DiffItem>[] {
+    return "instances" in diff
+      ? diff.instances.map((i, id) => this.item(id, i.status, i.printed, i))
+      : [this.item(0, diff.status, true, diff)];
+  }
+
+  private async select(selected: Selection): Promise<void> {
+    const found = this.find(selected);
+    if (!found || !this.viewer) {
       return;
     }
     const token = ++this.token;
@@ -151,23 +168,13 @@ export class CadderChanges extends LitElement {
     this.focused = null;
     this.loading = true;
     this.requestUpdate();
-    let items: DiffItem[];
-    let status: string;
-    if (selected.kind === "part") {
-      const part = data.parts.find((p) => p.name === selected.name)!;
-      items = [await this.item(0, part.status, true, part)];
-      status = part.status;
-    } else {
-      const assembly = data.assemblies.find((a) => a.name === selected.name)!;
-      items = await Promise.all(assembly.instances.map((i, id) => this.item(id, i.status, i.printed, i)));
-      status = assembly.status;
-    }
+    const items = await Promise.all(this.itemsOf(found));
     if (token !== this.token) {
       return;
     }
     this.loading = false;
     if (!this.userMode) {
-      this.mode = MODE_FOR[status] ?? "changes";
+      this.mode = MODE_FOR[found.status] ?? "changes";
     }
     this.section = null;
     this.applyOptions();
@@ -209,18 +216,18 @@ export class CadderChanges extends LitElement {
   private setSection(axis: Axis | null): void {
     if (axis === null || this.section?.axis === axis) {
       this.section = null;
-    } else {
-      this.section = { ...middleSection(axis, this.viewer!.bounds()), flip: false };
+    } else if (this.viewer) {
+      this.section = { ...middleSection(axis, this.viewer.bounds()), flip: false };
     }
     this.applyOptions();
     this.requestUpdate();
   }
 
   private dragSplit(event: PointerEvent): void {
-    const line = event.currentTarget as HTMLElement;
+    const line = listenerOf(event);
     line.setPointerCapture(event.pointerId);
-    const move = (e: PointerEvent) => {
-      const rect = line.parentElement!.getBoundingClientRect();
+    const move = (e: PointerEvent): void => {
+      const rect = this.getBoundingClientRect();
       this.split = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / rect.width));
       line.style.left = `${this.split * 100}%`;
       this.applyOptions();
@@ -231,7 +238,7 @@ export class CadderChanges extends LitElement {
 
   // ---- rendering
 
-  render(): TemplateResult {
+  override render(): TemplateResult {
     const layout = this.layout;
     const narrow = layout.narrow;
     const listFolded = layout.state.treeCollapsed && !narrow;
@@ -276,7 +283,7 @@ export class CadderChanges extends LitElement {
           MODES.map(([value, label, title]) => ({ value, label, title })),
           this.mode,
           (mode) => this.setMode(mode),
-          this.selected ? renderLegend(this.mode, this.data!, this.selectedPart()) : nothing,
+          this.selected && this.data ? renderLegend(this.mode, this.data, this.selectedPart()) : nothing,
         )}
         ${this.renderEmpty()}
       </div>
@@ -394,8 +401,14 @@ export class CadderChanges extends LitElement {
   private look(): NonNullable<MenuItem["select"]> {
     return {
       options: VIEWS.map((v) => ({ value: v, text: v })),
-      onChange: (value) => this.viewer?.view(value as View),
+      onChange: (value) => this.lookFrom(VIEWS.find((view) => view === value)),
     };
+  }
+
+  private lookFrom(view: View | undefined): void {
+    if (view) {
+      this.viewer?.view(view);
+    }
   }
 
   /** The slider of how much shows through (the overlay, or the context behind the changes). */
@@ -494,20 +507,26 @@ export class CadderChanges extends LitElement {
     return this.store.status.state === "running" ? "Building the two revisions…" : "Pick two revisions and Compare.";
   }
 
+  /** What `selection` names in the diff. */
+  private find(selection: Selection | null): PartDiff | AssemblyDiff | undefined {
+    const items = selection?.kind === "part" ? this.data?.parts : this.data?.assemblies;
+    return items?.find((item) => item.name === selection?.name);
+  }
+
   private selectedPart(): PartDiff | undefined {
-    return this.selected?.kind === "part" ? this.data?.parts.find((p) => p.name === this.selected!.name) : undefined;
+    const found = this.find(this.selected);
+    return found && "instances" in found ? undefined : found;
   }
 
   private selectedAssembly(): AssemblyDiff | undefined {
-    return this.selected?.kind === "assembly"
-      ? this.data?.assemblies.find((a) => a.name === this.selected!.name)
-      : undefined;
+    const found = this.find(this.selected);
+    return found && "instances" in found ? found : undefined;
   }
 
   private renderDetails(): TemplateResult | typeof nothing {
     const part = this.selectedPart();
     if (part) {
-      return renderPartDetails(part, this.data!.source.parts[part.name]);
+      return renderPartDetails(part, this.data?.source.parts[part.name]);
     }
     const assembly = this.selectedAssembly();
     if (assembly) {

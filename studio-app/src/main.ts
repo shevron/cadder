@@ -34,6 +34,8 @@ import {
   sectionButtons,
   sectionPill,
 } from "./dock";
+import { targetOf, valueOf } from "./dom";
+import { required } from "./guards";
 import { ShellLayout } from "./layout";
 import { renderParameters } from "./parameters";
 import { parentPath } from "./scene";
@@ -46,6 +48,7 @@ import { button, checkbox, collapseButton, iconButton, message, segmented } from
 import { type Badges, renderTree, type TreeState } from "./tree";
 import { Viewer } from "./viewer";
 
+type TreeSelection = CustomEvent<{ selection: HTMLElement[] }>;
 type ViewSetting = "showHandles" | "showConnections" | "edges" | "ghost";
 
 class CadderStudio extends LitElement {
@@ -79,11 +82,11 @@ class CadderStudio extends LitElement {
   );
 
   // light DOM: the page's styles (Web Awesome's theme, style.css) apply
-  createRenderRoot(): HTMLElement {
+  override createRenderRoot(): HTMLElement {
     return this;
   }
 
-  connectedCallback(): void {
+  override connectedCallback(): void {
     super.connectedCallback();
     this.store.addEventListener("change", () => this.storeChanged());
     this.store.addEventListener("reloaded", () => this.viewer?.clearCache());
@@ -91,8 +94,8 @@ class CadderStudio extends LitElement {
     void this.store.start();
   }
 
-  firstUpdated(): void {
-    const host = this.querySelector<HTMLElement>("#view")!;
+  override firstUpdated(): void {
+    const host = required(this.querySelector<HTMLElement>("#view"), "the 3D view");
     this.viewer = new Viewer(host);
     this.viewer.setHandleSource(async (id) => (await this.store.partInfo(id)).handles);
     this.viewer.onPick = (pick) => this.picked(pick?.path ?? null, pick?.climb ?? false);
@@ -108,10 +111,10 @@ class CadderStudio extends LitElement {
     this.storeChanged();
     const resized = new ResizeObserver(() => this.layout.measure());
     resized.observe(host);
-    resized.observe(this.querySelector(".tree-content")!); // its items render and expand after the page's update
+    resized.observe(required(this.querySelector(".tree-content"), "the tree")); // its items render and expand after the page's update
   }
 
-  updated(): void {
+  override updated(): void {
     this.layout.measure();
   }
 
@@ -133,12 +136,13 @@ class CadderStudio extends LitElement {
       viewer.setSelection(store.selection, store.highlight);
     }
     const node = store.selectedNode();
-    const id = node?.kind === "part" ? node.part! : null;
+    const id = node?.kind === "part" ? node.part : null;
     if (id !== this.partInfo?.id) {
       this.partInfo = null;
       if (id) {
         void store.partInfo(id).then((info) => {
-          if (store.selectedNode()?.part === info.id) {
+          const now = store.selectedNode();
+          if (now?.kind === "part" && now.part === info.id) {
             this.partInfo = info;
             this.requestUpdate();
           }
@@ -167,7 +171,7 @@ class CadderStudio extends LitElement {
       return;
     }
     const asked = (this.assemblyAsked = { scene, path });
-    const show = (result: AssemblyInfo | { error: string }) => {
+    const show = (result: AssemblyInfo | { error: string }): void => {
       if (this.assemblyAsked !== asked) {
         return;
       }
@@ -210,15 +214,15 @@ class CadderStudio extends LitElement {
   private setSection(axis: Axis | null): void {
     if (axis === null || this.section?.axis === axis) {
       this.section = null;
-    } else {
-      this.section = middleSection(axis, this.viewer!.bounds());
+    } else if (this.viewer) {
+      this.section = middleSection(axis, this.viewer.bounds());
     }
     this.applyOptions();
     this.requestUpdate();
   }
 
-  private treeSelected(event: Event): void {
-    const item = (event as CustomEvent<{ selection: HTMLElement[] }>).detail.selection[0];
+  private treeSelected(event: TreeSelection): void {
+    const item = event.detail.selection[0];
     if (!item) {
       return;
     }
@@ -244,7 +248,7 @@ class CadderStudio extends LitElement {
     if (event.key.toLowerCase() !== "h" || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
-    const path = (event.target as HTMLElement).dataset?.node;
+    const path = targetOf(event)?.dataset.node;
     const node = path === undefined ? null : this.store.nodeAt(path);
     if (!node) {
       return;
@@ -258,7 +262,7 @@ class CadderStudio extends LitElement {
   }
 
   private treeExpanded(event: Event, open: boolean): void {
-    const path = (event.target as HTMLElement).dataset?.path;
+    const path = targetOf(event)?.dataset.path;
     if (path === undefined) {
       return;
     }
@@ -277,7 +281,7 @@ class CadderStudio extends LitElement {
     this.requestUpdate();
   }
 
-  render(): TemplateResult {
+  override render(): TemplateResult {
     const store = this.store;
     return html`
       <header class="topbar">
@@ -359,7 +363,7 @@ class CadderStudio extends LitElement {
           label="Filter parts"
           with-clear
           @input=${(e: Event) => {
-            this.tree.query = (e.target as HTMLInputElement).value ?? "";
+            this.tree.query = valueOf(e);
             this.requestUpdate();
           }}
           ><span slot="start" class="ui-icon search" aria-hidden="true"></span
@@ -370,7 +374,7 @@ class CadderStudio extends LitElement {
       <div
         class="panel-body tree-scroll"
         @keydown=${(e: KeyboardEvent) => this.treeKey(e)}
-        @wa-selection-change=${(e: Event) => this.treeSelected(e)}
+        @wa-selection-change=${(e: TreeSelection) => this.treeSelected(e)}
         @wa-expand=${(e: Event) => this.treeExpanded(e, true)}
         @wa-collapse=${(e: Event) => this.treeExpanded(e, false)}
       >
@@ -405,7 +409,7 @@ class CadderStudio extends LitElement {
       return undefined;
     }
     const view = this.store.view;
-    const nodes: Map<string, string> = view.type === "assembly" ? diff.instanceStatus(view.name) : new Map();
+    const nodes = view.type === "assembly" ? diff.instanceStatus(view.name) : new Map<string, string>();
     const inside = new Set<string>();
     for (const path of nodes.keys()) {
       for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
@@ -528,7 +532,13 @@ function renderError(error: string): TemplateResult {
 
 customElements.define("cadder-studio", CadderStudio);
 
+declare global {
+  interface Window {
+    cadder: { setTheme(theme: Theme): void };
+  }
+}
+
 // the console's way to the theme until Settings has one: cadder.setTheme("dark" | "light" | "system")
-(window as unknown as { cadder: object }).cadder = {
+window.cadder = {
   setTheme: (theme: Theme) => document.querySelector<CadderStudio>("cadder-studio")?.setTheme(theme),
 };

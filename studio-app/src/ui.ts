@@ -14,6 +14,7 @@ import "@awesome.me/webawesome/dist/components/spinner/spinner.js";
 import "@awesome.me/webawesome/dist/components/tooltip/tooltip.js";
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
+import { checkedOf, listenerOf, valueOf } from "./dom";
 
 // --- Button ----------------------------------------------------------------------------------
 
@@ -188,13 +189,14 @@ function segmentKey<T extends string>(
     Home: 0,
     End: segments.length - 1,
   };
-  if (!(event.key in move)) {
+  const to = move[event.key];
+  if (to === undefined) {
     return;
   }
   event.preventDefault();
-  const next = (move[event.key] + segments.length) % segments.length;
-  const group = event.currentTarget as HTMLElement; // taken now: the event has none once it is handled
-  onSelect(segments[next].value);
+  const next = (to + segments.length) % segments.length;
+  const group = listenerOf(event); // taken now: the event has none once it is handled
+  onSelect(segments[next]?.value ?? current);
   requestAnimationFrame(() => group.querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus());
 }
 
@@ -273,7 +275,7 @@ export function slider(options: SliderOptions): TemplateResult {
     .max=${options.max}
     .step=${options.step}
     .value=${options.value}
-    @input=${(e: Event) => options.onInput(Number((e.target as HTMLInputElement).value))}
+    @input=${(e: Event) => options.onInput(Number(valueOf(e)))}
   ></wa-slider>`;
 }
 
@@ -296,7 +298,7 @@ export function select(o: SelectOptions): TemplateResult {
       aria-label=${o.label}
       .value=${o.value}
       ?disabled=${o.disabled}
-      @change=${(e: Event) => o.onChange((e.target as HTMLSelectElement).value)}
+      @change=${(e: Event) => o.onChange(valueOf(e))}
     >
       ${o.placeholder ? html`<option value="" disabled ?selected=${o.value === ""}>${o.placeholder}</option>` : nothing}
       ${o.options.map((x) => html`<option value=${x.value} title=${x.title ?? x.text} ?selected=${x.value === o.value}>${x.text}</option>`)}
@@ -312,7 +314,7 @@ export function checkbox(label: string, checked: boolean, onChange: (checked: bo
     class="ui-checkbox"
     size="small"
     .checked=${checked}
-    @change=${(e: Event) => onChange((e.target as HTMLInputElement).checked)}
+    @change=${(e: Event) => onChange(checkedOf(e))}
     >${label}</wa-checkbox
   >`;
 }
@@ -340,8 +342,8 @@ export function field(o: FieldOptions): TemplateResult {
       hint=${o.hint ?? ""}
       .value=${live(o.value)}
       ?data-invalid=${!!o.error}
-      @change=${(e: Event) => o.onChange((e.target as HTMLInputElement).value)}
-      @blur=${(e: Event) => o.onBlur?.((e.target as HTMLInputElement).value)}
+      @change=${(e: Event) => o.onChange(valueOf(e))}
+      @blur=${(e: Event) => o.onBlur?.(valueOf(e))}
       >${o.unit ? html`<span slot="end" class="ui-unit">${o.unit}</span>` : nothing}</wa-input
     >${o.error ? message("danger", o.error) : nothing}`;
 }

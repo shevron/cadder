@@ -15,6 +15,7 @@ import { type DiffData, DiffStore, revisionName } from "./diff";
 
 function embedded(): DiffData | null {
   try {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- cadder.diff.report wrote it, as diff.ts declares it
     return JSON.parse(document.getElementById("cadder-diff")?.textContent ?? "") as DiffData;
   } catch {
     return null; // not filled in (the template itself, or `npm run dev`)

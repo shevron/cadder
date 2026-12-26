@@ -13,7 +13,13 @@ import {
 import type { DiffMode } from "./diffviewer";
 import { changeBadge } from "./ui";
 
-const INSTANCE_ORDER: Record<string, number> = { modified: 0, moved: 1, added: 2, removed: 3, unchanged: 4 };
+const INSTANCE_ORDER: Record<InstanceDiff["status"], number> = {
+  modified: 0,
+  moved: 1,
+  added: 2,
+  removed: 3,
+  unchanged: 4,
+};
 
 function fixed(x: number | null | undefined, digits = 2): string {
   return x === null || x === undefined ? "–" : x.toFixed(digits);
@@ -182,7 +188,7 @@ function measuresOf(part: PartDiff): Measure[] {
       delta: signed(part.volume_delta, 1),
       unit: "mm³",
     },
-    ...[0, 1, 2].map((k) => sizeMeasure(part, k)),
+    ...([0, 1, 2] as const).map((k) => sizeMeasure(part, k)),
     ...(addedVolume === null
       ? []
       : [
@@ -194,7 +200,7 @@ function measuresOf(part: PartDiff): Measure[] {
   ];
 }
 
-function sizeMeasure(part: PartDiff, k: number): Measure {
+function sizeMeasure(part: PartDiff, k: 0 | 1 | 2): Measure {
   const [before, after] = [part.before, part.after].map((s) => fixed(s && s.bbox_max[k] - s.bbox_min[k]));
   return { label: `Size ${"XYZ"[k]}`, before, after, delta: signed(part.size_delta?.[k]), unit: "mm" };
 }

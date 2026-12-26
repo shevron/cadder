@@ -6,6 +6,7 @@
 import { storedLayout, type LayoutState } from "./layout";
 import { hashOf, parseHash, type View } from "./route";
 import { findNode, partPaths, partScene, walk } from "./scene";
+import { flag, isPair, storedSettings, storeSettings } from "./storage";
 import { applyTheme, storedTheme, type Theme } from "./theme";
 import {
   api,
@@ -34,8 +35,7 @@ export interface Settings {
   ui: LayoutState; // the shell's layout (layout.ts)
 }
 
-const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = {
+const DEFAULT_SETTINGS: Omit<Settings, "theme" | "ui"> = {
   bedMm: null,
   heightMm: null,
   gapMm: 5,
@@ -44,8 +44,6 @@ const DEFAULT_SETTINGS: Settings = {
   edges: false,
   ghost: false,
   listHardware: true,
-  theme: "system",
-  ui: storedLayout(),
 };
 
 /** Whether a node's parts are drawn: all of them, some, or none. */
@@ -226,7 +224,7 @@ export class Store extends EventTarget {
     this.highlight = new Set();
     if (partId && this.scene) {
       for (const node of walk(this.scene.root)) {
-        if (node.part === partId) {
+        if (node.kind === "part" && node.part === partId) {
           this.highlight.add(node.path);
         }
       }
@@ -250,7 +248,7 @@ export class Store extends EventTarget {
 
   updateSettings(changes: Partial<Settings>): void {
     this.settings = { ...this.settings, ...changes, theme: storedTheme(), ui: storedLayout() }; // the theme and the layout are set by their own modules
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    storeSettings({ ...this.settings });
     this.changed();
   }
 
@@ -571,14 +569,18 @@ export class Store extends EventTarget {
 }
 
 function loadSettings(): Settings {
-  try {
-    return {
-      ...DEFAULT_SETTINGS,
-      ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"),
-      theme: storedTheme(),
-      ui: storedLayout(),
-    };
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
+  const saved = storedSettings();
+  const defaults = DEFAULT_SETTINGS;
+  return {
+    bedMm: isPair(saved.bedMm) ? saved.bedMm : defaults.bedMm,
+    heightMm: typeof saved.heightMm === "number" ? saved.heightMm : defaults.heightMm,
+    gapMm: typeof saved.gapMm === "number" ? saved.gapMm : defaults.gapMm,
+    showHandles: flag(saved.showHandles, defaults.showHandles),
+    showConnections: flag(saved.showConnections, defaults.showConnections),
+    edges: flag(saved.edges, defaults.edges),
+    ghost: flag(saved.ghost, defaults.ghost),
+    listHardware: flag(saved.listHardware, defaults.listHardware),
+    theme: storedTheme(),
+    ui: storedLayout(),
+  };
 }
