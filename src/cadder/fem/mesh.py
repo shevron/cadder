@@ -6,14 +6,14 @@ import math
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
 
-from cadder.fem.stl import collapse_needles
+from cadder.fem.stl import collapse_needles, enclosed_volume, longest_wall_facet, read_triangles, wall_patches
 from cadder.regions import Region
 from cadder.tools import gmsh_command
 from cadder.types import Vec3
@@ -26,6 +26,18 @@ GMSH_TIMEOUT_S = 120
 TETWILD_TIMEOUT_S = 600
 #: fTetWild's edge length over gmsh's for about as many tetrahedra (measured on nine parts).
 TETWILD_SIZE_FACTOR = 1.25
+#: Surfaces that meet at less than this angle (degrees) are one smooth wall to gmsh.
+WALL_ANGLE_DEG = 40
+#: The facets of one patch of a split wall face within this angle (degrees) of its first one.
+PATCH_ANGLE_DEG = 25
+#: An edge is far too long above this many times the largest element size asked for.
+OVERSIZE = 5.0
+#: Largest share of a mesh's volume in elements with such an edge (6 % at most on the parts it was
+#: measured on, 99 % on a rod whose wall gmsh left as it was).
+MAX_OVERSIZE_SHARE = 0.25
+#: Largest difference between a mesh's volume and its STL's. Wide, as a coarse mesh cuts the corners
+#: of a round part (a hexagon has 83 % of its circle's area).
+MAX_VOLUME_CHANGE = 0.25
 
 
 @dataclass(frozen=True)
@@ -102,6 +114,13 @@ class Mesh:
             total += abs(ux * (vy * wz - vz * wy) - uy * (vx * wz - vz * wx) + uz * (vx * wy - vy * wx))
         return total / 6
 
+    def oversize_share(self, length: float) -> float:
+        """The share of the volume in tetrahedra with an edge longer than ``length``."""
+        corners = np.array([[self.nodes[n] for n in tet[:4]] for tet in self.tets])
+        longest = np.max([np.linalg.norm(corners[:, i] - corners[:, j], axis=1) for i, j in TET_EDGES], axis=0)
+        volumes = np.abs(np.linalg.det(corners[:, 1:] - corners[:, :1]))
+        return float(volumes[longest > length].sum() / volumes.sum())
+
 
 @dataclass(frozen=True)
 class Attempt:
@@ -110,6 +129,7 @@ class Attempt:
     mesher: str  #: :data:`GMSH`, :data:`GMSH_COLLAPSED` or :data:`TETWILD`
     algorithm: int = 1  #: gmsh's 3D algorithm
     factor: float = 1.0  #: multiplies the element sizes
+    split_walls: bool = False  #: curved walls split into patches (:func:`write_patches`); only for long ones
 
 
 #: gmsh on the cleaned STL.
@@ -121,33 +141,81 @@ TETWILD = "fTetWild"
 #: (3D algorithm, size factor) tried in turn with gmsh: it occasionally crashes or hangs on one.
 GMSH_SETTINGS = ((1, 1.0), (4, 1.0), (10, 1.0), (1, 1.1), (4, 1.1))
 #: The ways of meshing tried in turn: gmsh as long as it can (its meshes are repeatable, so a
-#: part meshed by it keeps its results), fTetWild last.
+#: part meshed by it keeps its results), fTetWild last. Splitting the walls comes second because
+#: the other settings fail on a long tube too, slowly, and not first so that a part gmsh meshes
+#: without it keeps its mesh.
 ATTEMPTS = (
-    *(Attempt(GMSH, algorithm, factor) for algorithm, factor in GMSH_SETTINGS),
+    Attempt(GMSH),
+    Attempt(GMSH, split_walls=True),
+    *(Attempt(GMSH, algorithm, factor) for algorithm, factor in GMSH_SETTINGS[1:]),
     *(Attempt(GMSH_COLLAPSED, algorithm, factor) for algorithm, factor in GMSH_SETTINGS),
     Attempt(TETWILD),
 )
 
 
 @dataclass(frozen=True)
+class FineBox:
+    """A box with an element size of its own (beside the bond ``label``)."""
+
+    label: str
+    low: Vec3
+    high: Vec3
+    size: float
+
+
+@dataclass(frozen=True)
 class SizeField:
-    """Element size: ``near`` inside the boxes (and a transition around them), ``far`` elsewhere."""
+    """Element size: ``near`` inside the boxes (and a transition around them), ``far`` elsewhere, and
+    in each of the ``finer`` boxes its own size."""
 
     near: float
     far: float
     boxes: tuple[tuple[Vec3, Vec3], ...] = ()
     transition: float = 0.0
+    finer: tuple[FineBox, ...] = ()
 
     def scaled(self, factor: float) -> SizeField:
         """The same field with every size multiplied by ``factor``."""
-        return SizeField(self.near * factor, self.far * factor, self.boxes, self.transition)
+        finer = tuple(replace(box, size=box.size * factor) for box in self.finer)
+        return SizeField(self.near * factor, self.far * factor, self.boxes, self.transition, finer)
+
+    @property
+    def sized_boxes(self) -> list[tuple[Vec3, Vec3, float, float]]:
+        """All the boxes: their corners, element size and the width of the transition around them."""
+        return [(low, high, self.near, self.transition) for low, high in self.boxes] + [
+            (box.low, box.high, box.size, 3 * box.size) for box in self.finer
+        ]
 
 
-def write_geo(stl: Path, field: SizeField, geo: Path, algorithm: int = 1) -> None:
-    """The gmsh script: keep the STL triangles as the boundary, straight-sided tet10."""
+def write_patches(stl: Path, dest: Path) -> None:
+    """Write an STL's triangles as a gmsh file (``.msh``) with its curved walls split into patches.
+
+    gmsh remeshes a surface on a flat map of it, and has no usable map of a closed wall much longer
+    than it is round (a tube, a rod): it keeps the STL's facets, as long as the part, or fails. The
+    strips such a wall is split into are easy to map. (gmsh's own way, ``ClassifySurfaces`` with
+    ``forReparametrization``, splits these walls in gmsh 4.15 but not in 5.0.)"""
+    points, triangles = read_triangles(stl)
+    patches = wall_patches(points, triangles, WALL_ANGLE_DEG, PATCH_ANGLE_DEG)
+    lines = ["$MeshFormat", "2.2 0 8", "$EndMeshFormat", "$Nodes", str(len(points))]
+    lines += [f"{i} {x} {y} {z}" for i, (x, y, z) in enumerate(points.tolist(), start=1)]
+    lines += ["$EndNodes", "$Elements", str(len(triangles))]
+    corners = (triangles + 1).tolist()
+    # physical group 0 (none): gmsh writes only the elements in groups, once there is one
+    lines += [
+        f"{i} 2 2 0 {patch + 1} {a} {b} {c}"
+        for i, ((a, b, c), patch) in enumerate(zip(corners, patches, strict=True), start=1)
+    ]
+    lines.append("$EndElements")
+    dest.write_text("\n".join(lines) + "\n")
+
+
+def write_geo(source: Path, field: SizeField, geo: Path, algorithm: int = 1, patched: bool = False) -> None:
+    """The gmsh script: the surfaces of the STL remeshed to the size field, straight-sided tet10.
+    With ``patched``, ``source`` is a file of :func:`write_patches` and its patches are the surfaces."""
+    classify = "CreateTopology;" if patched else f"ClassifySurfaces{{{WALL_ANGLE_DEG}*Pi/180, 1, 0, Pi}};"
     lines = [
-        f'Merge "{stl}";',
-        "ClassifySurfaces{40*Pi/180, 1, 0, Pi};",
+        f'Merge "{source}";',
+        classify,
         "CreateGeometry;",
         "s[] = Surface{:};",
         "Surface Loop(1) = s[];",
@@ -156,20 +224,21 @@ def write_geo(stl: Path, field: SizeField, geo: Path, algorithm: int = 1) -> Non
         "Mesh.MeshSizeFromPoints = 0;",
         "Mesh.MeshSizeFromCurvature = 0;",
         f"Mesh.MeshSizeMax = {field.far};",
-        f"Mesh.MeshSizeMin = {field.near / 2};",
+        f"Mesh.MeshSizeMin = {min([field.near, *(box.size for box in field.finer)]) / 2};",
     ]
-    if field.boxes:
-        for i, (low, high) in enumerate(field.boxes, start=1):
+    boxes = field.sized_boxes
+    if boxes:
+        for i, (low, high, size, transition) in enumerate(boxes, start=1):
             lines += [
                 f"Field[{i}] = Box;",
-                f"Field[{i}].VIn = {field.near};",
+                f"Field[{i}].VIn = {size};",
                 f"Field[{i}].VOut = {field.far};",
                 f"Field[{i}].XMin = {low[0]}; Field[{i}].XMax = {high[0]};",
                 f"Field[{i}].YMin = {low[1]}; Field[{i}].YMax = {high[1]};",
                 f"Field[{i}].ZMin = {low[2]}; Field[{i}].ZMax = {high[2]};",
-                f"Field[{i}].Thickness = {field.transition};",
+                f"Field[{i}].Thickness = {transition};",
             ]
-        last = len(field.boxes) + 1
+        last = len(boxes) + 1
         ids = ", ".join(str(i) for i in range(1, last))
         lines += [f"Field[{last}] = Min;", f"Field[{last}].FieldsList = {{{ids}}};"]
         lines.append(f"Background Field = {last};")
@@ -184,11 +253,14 @@ def write_geo(stl: Path, field: SizeField, geo: Path, algorithm: int = 1) -> Non
 
 def mesh_stl(stl: Path, field: SizeField, workdir: Path, name: str, first_strategy: int = 0) -> Mesh:
     """Mesh ``stl`` to the size field, trying each of :data:`ATTEMPTS` from ``first_strategy`` until
-    one works; the mesh is also written to ``<name>.msh``."""
+    one makes a sound mesh (see :func:`check_mesh`); it is also written to ``<name>.msh``."""
+    points, triangles = read_triangles(stl)
+    volume = enclosed_volume(points, triangles)
+    long_walls = longest_wall_facet(points, triangles, WALL_ANGLE_DEG) > OVERSIZE * field.far
     collapsed: Path | None = None
     failures: dict[str, str] = {}
     for index, attempt in enumerate(ATTEMPTS):
-        if index < first_strategy:
+        if index < first_strategy or (attempt.split_walls and not long_walls):
             continue
         try:
             if attempt.mesher == TETWILD:
@@ -198,7 +270,9 @@ def mesh_stl(stl: Path, field: SizeField, workdir: Path, name: str, first_strate
                 if attempt.mesher == GMSH_COLLAPSED:
                     collapsed = collapsed or collapse_needles(stl, workdir / f"{name}_collapsed.stl").path
                     source = collapsed
-                mesh = _mesh_gmsh(source, field.scaled(attempt.factor), workdir, name, attempt.algorithm)
+                sizes = field.scaled(attempt.factor)
+                mesh = _mesh_gmsh(source, sizes, workdir, name, attempt.algorithm, attempt.split_walls)
+            check_mesh(mesh, volume, field)
         except RuntimeError as exc:
             failures[attempt.mesher] = str(exc)
             continue
@@ -208,10 +282,28 @@ def mesh_stl(stl: Path, field: SizeField, workdir: Path, name: str, first_strate
     raise RuntimeError(f"no mesh of {stl.name} with any setting; last: {last}")
 
 
-def _mesh_gmsh(stl: Path, field: SizeField, workdir: Path, name: str, algorithm: int) -> Mesh:
+def check_mesh(mesh: Mesh, volume: float, field: SizeField) -> None:
+    """Raise ``RuntimeError`` for a mesh that is not the part (its ``volume``, mm³) or that ignores
+    the size field: a mesher can lose a thin wall, or leave elements as long as the part, and
+    still report success."""
+    change = mesh.volume() / volume - 1
+    if abs(change) > MAX_VOLUME_CHANGE:
+        raise RuntimeError(f"the mesh's volume is {change:+.0%} off the part's")
+    share = mesh.oversize_share(OVERSIZE * field.far)
+    if share > MAX_OVERSIZE_SHARE:
+        raise RuntimeError(f"{share:.0%} of the mesh is in elements over {OVERSIZE:g} times the size asked for")
+
+
+def _mesh_gmsh(
+    stl: Path, field: SizeField, workdir: Path, name: str, algorithm: int, split_walls: bool = False
+) -> Mesh:
     """One gmsh run on ``stl`` (``RuntimeError`` if it fails or leaves a bad mesh)."""
     geo, msh = workdir / f"{name}.geo", workdir / f"{name}.msh"
-    write_geo(stl.resolve(), field, geo, algorithm)
+    source = stl
+    if split_walls:
+        source = workdir / f"{name}_patches.msh"
+        write_patches(stl, source)
+    write_geo(source.resolve(), field, geo, algorithm, patched=split_walls)
     msh.unlink(missing_ok=True)
     try:
         result = subprocess.run(
@@ -247,8 +339,10 @@ def _mesh_tetwild(stl: Path, field: SizeField, workdir: Path, name: str) -> Mesh
                 "out": str(out.resolve()),
                 "near": field.near * TETWILD_SIZE_FACTOR,
                 "far": field.far * TETWILD_SIZE_FACTOR,
-                "boxes": [[list(low), list(high)] for low, high in field.boxes],
-                "transition": field.transition * TETWILD_SIZE_FACTOR,
+                "boxes": [
+                    [list(low), list(high), size * TETWILD_SIZE_FACTOR, transition * TETWILD_SIZE_FACTOR]
+                    for low, high, size, transition in field.sized_boxes
+                ],
             }
         )
     )

@@ -20,6 +20,7 @@ make docs-site                       # the documentation as a site, in build/doc
 make check test                      # strict types, lint, dependencies (deptry), tests (on the fixture project)
 make test-docs                       # only the tests of the documentation, the RFCs and the Claude Code plugin
 make test-cpsk-core                  # cpsk_core's tests on FreeCAD's Python 3.11
+make test-new-project                # a new project's checks and tests, on the newest packages it can install
 make freecad-addon                   # link the CPSK addon into FreeCAD's Mod folder
 make studio                          # build the studio's page (needs Node.js)
 make studio-run                      # the studio on the fixture project
@@ -73,6 +74,10 @@ CI runs the checks that a change needs, chosen from all the files of the pull re
 - **A test that reads a new kind of file** outside `src/` and `tests/` may need a change to these rules: without it,
   a change to that file alone may not run the test.
 - **`CI result`** sums up the run, and is the one check to require of a pull request: the others may be skipped.
+- **A new project doesn't use `uv.lock`:** it installs the newest packages that `pyproject.toml` allows. The
+  `New project` workflow runs `make test-new-project` every week, on demand, and for a change to the dependencies or
+  to the template of `cadder init`. It is not part of `CI result`, as a package's release can break it. If one does,
+  support the new version or give the package an upper bound, with the reason in a comment.
 
 ## Solver and modeling changes
 
@@ -86,8 +91,8 @@ The reasoning is in the [design of the FEM checks](docs/design/fem.md#principles
 ## The Claude Code plugin
 
 `claude/` is cadder's [Claude Code plugin](docs/guide/project-setup.md#claude-code), listed by
-`.claude-plugin/marketplace.json`: the `cadder:fem-analyst` and `cadder:design-reviewer` sub-agents and the
-`cadder-project` skill, shared by every project built on cadder.
+`.claude-plugin/marketplace.json`: the `cadder:fem-analyst`, `cadder:design-reviewer` and
+`cadder:sheet-metal-expert` sub-agents and the `cadder-project` skill, shared by every project built on cadder.
 
 - **Keep them generic.** A project's specifics reach them through `cadder part NAME --json` (including the
   project's `notes`), never through text in the plugin.

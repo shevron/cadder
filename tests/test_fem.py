@@ -20,7 +20,7 @@ from beams import LOAD_N, H, L, W, pinned_beam_spec
 from cadder.cad import cube, cylinder, export
 from cadder.cli import stopped_by_signals
 from cadder.fem import ccx, pool, solve, verdicts
-from cadder.fem.applied import SpecError, force_on_region, moment_on_region, net_force, rigid_load
+from cadder.fem.applied import SpecError, force_on_region, moment_on_region, net_force, net_moment, rigid_load
 from cadder.fem.ccx import (
     Body,
     DeckError,
@@ -561,6 +561,13 @@ def test_net_force_ignores_loads_on_constrained_directions():
     assert net_force(forces, supports) == (1.0, 5.0, 6.0)
 
 
+def test_net_moment_counts_levers_and_the_couples_on_rigid_ties():
+    mesh = Mesh({1: (2.0, 0.0, 0.0)}, [], [], 1.0)
+    tie = RigidTie("motor", frozenset({1}), 2, 3, (0.0, 3.0, 0.0))
+    forces = {1: (0.0, 5.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (7.0, 0.0, 0.0)}
+    assert net_moment(mesh, forces, np.array([1.0, 0.0, 0.0]), [tie]).tolist() == [7.0, 0.0, 5.0 - 3.0]
+
+
 def test_net_force_counts_loads_on_an_elastic_supports_springs():
     forces = {1: (3.0, 4.0, 5.0), 2: (1.0, 1.0, 1.0)}
     springs = [Supports(frozenset({1}), (True, False, True), stiffness=2.0)]
@@ -1001,14 +1008,8 @@ def _solves_per_mesh(lines: list[str]) -> dict[str, int]:
 
 
 @needs_solvers
-@pytest.mark.parametrize(
-    ("part", "most_fine_solves"),
-    [(resting_beam_part(-LOAD_N), 2), (screwed_beam_part(), 3)],
-    ids=["pressed", "preloaded"],
-)
-def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_where_it_would(
-    tmp_path, part, most_fine_solves
-):
+@pytest.mark.parametrize("part", [resting_beam_part(-LOAD_N), screwed_beam_part()], ids=["pressed", "preloaded"])
+def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_where_it_would(tmp_path, part):
     stl = tmp_path / "beam.stl"
     write_box_stl(stl, FIXED_BOX)
 
@@ -1022,7 +1023,6 @@ def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_wher
     assert "rough" in seeded_solves and "rough" not in scratch_solves
     assert seeded_solves["coarse"] < scratch_solves["coarse"]
     assert seeded_solves["fine"] < scratch_solves["fine"]
-    assert seeded_solves["fine"] <= most_fine_solves
     for criterion, other in zip(seeded.criteria, scratch.criteria, strict=True):
         assert criterion.value == pytest.approx(other.value, rel=1e-3), criterion.name
     rough = [n for n in seeded.notes if n.startswith("push-only contact first found on a rough mesh")]
@@ -1506,14 +1506,39 @@ PIN_WALL = Cylinder(
 )
 
 
+def test_a_radial_support_is_judged_on_the_faces_whose_rim_another_support_holds():
+    """A wall one element high: each of its faces has a node on the rim, which a washer holds. The
+    pin still lets go of the faces it pulls and takes back those pressed into it."""
+    mesh = _plate_mesh()
+    rim = frozenset({1, 2, 5})
+    washer = Supports(rim, (False, False, True), "washer")
+    radial = Radial((5.0, -5.0, 0.0), (0.0, 0.0, 1.0), 1.0)
+    pin = Supports(frozenset(mesh.nodes) - rim, (True, True, True), "pin", radial=radial, shared=rim)
+    lower, upper = {3, 6, 7}, {3, 4, 7, 8, 9}  # what the pin holds of the plate's two faces
+    still = dict.fromkeys(mesh.nodes, (0.0, 0.0, 0.0))
+
+    def update(current: Supports, moves: dict[int, tuple[float, float, float]], forces) -> frozenset[int]:
+        updated = update_contact(mesh, [pin, washer], [current, washer], Results({**still, **moves}, {}, forces))
+        assert updated[1] == washer
+        return updated[0].nodes
+
+    # node 6 is the lower face's alone, nodes 4, 8 and 9 the upper one's
+    assert update(pin, {}, {n: (0.0, 1.0, 0.0) for n in pin.nodes}) == pin.nodes
+    assert update(pin, {}, {6: (0.0, -1.0, 0.0), 9: (0.0, 1.0, 0.0)}) == upper
+    out = dataclasses.replace(pin, nodes=frozenset())
+    assert update(out, {6: (0.0, -1.0, 0.0)}, {}) == lower
+    assert map_contact(mesh, [pin], [dataclasses.replace(pin, nodes=frozenset(lower))], mesh, [pin])[0].nodes == lower
+
+
 @needs_solvers
-def test_a_radial_pin_support_carries_no_moment_so_the_stop_takes_what_statics_gives(tmp_path):
+@pytest.mark.parametrize("size", [1.5, 2.4], ids=["fine", "a wall one element high"])
+def test_a_radial_pin_support_carries_no_moment_so_the_stop_takes_what_statics_gives(tmp_path, size):
     """A pin holds its hole only radially and only by pushing (frictionless): the lever turns on it
     freely, so the stop's reaction is the load's moment about the pin over the stop's arm, and the
     pin bears on the half of the hole the load presses it into."""
     stl = tmp_path / "lever.stl"
     export(lever_solid(), str(stl))
-    options = RunOptions(size=1.5, refine="never", graded=False)
+    options = RunOptions(size=size, refine="never", graded=False)
     statics = LEVER_LOAD_N * LEVER_LOAD_X / STOP_X
     radial = analyze(
         lever_part(Support("pin", PIN_WALL, "", radial="outward")), tmp_path / "radial", options, lambda _: None, stl

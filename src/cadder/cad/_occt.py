@@ -991,7 +991,9 @@ def _node_normal(face: Shape, mesh: Any, k: int) -> NDArray[np.float64] | None:
         point, normal = gp_Pnt(), gp_Vec()
         surface.Normal(u + nudge * ((low_u + high_u) / 2 - u), v + nudge * ((low_v + high_v) / 2 - v), point, normal)
         if normal.Magnitude() > 1e-9:
-            return np.asarray([normal.X(), normal.Y(), normal.Z()], dtype=np.float64) / float(normal.Magnitude())
+            vector: NDArray[np.float64] = np.asarray([normal.X(), normal.Y(), normal.Z()], dtype=np.float64)
+            unit: NDArray[np.float64] = vector / float(normal.Magnitude())
+            return unit
     return None
 
 

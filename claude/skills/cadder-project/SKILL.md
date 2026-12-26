@@ -30,6 +30,7 @@ parts, loads, layout) → the project. cadder never imports a project.
 | `cadder stl [NAMES]` | Export the parts' STLs |
 | `cadder export [NAMES] --format stl,step,bom` | Parts and assemblies in the formats named, into `export/` |
 | `cadder render [NAMES] --inspect` | Every view of what you changed; look at the PNGs |
+| `cadder render NAME --at X,Y,Z [--size MM]` | Close-ups of a small detail, cut out round a point of the model frame (`--at` can be repeated) |
 | `cadder part [--list] [NAME] [--json]` | A part's print profile, material and FEM spec |
 | `cadder fem-summary [--stale]` | One line per check: verdict, fresh/stale, governing criterion, what changed (read this, not `report.md`) |
 | `cadder fem-status` | Which FEM verdicts are missing or stale |
@@ -80,12 +81,23 @@ each suggestion taken up late costs new FEM checks. Check its claims, then bring
 with a recommendation; don't apply them unasked. Record rejected ones with their reason in the
 decision log, so the next review doesn't raise them again.
 
+## Sheet metal
+
+Before designing or changing a part cut from sheet and bent, read `${CLAUDE_PLUGIN_ROOT}/reference/sheet-metal.md`
+(the default rules, and which value wins) and the project's own rules, `docs/sheet-metal.md`
+(`Project.notes["sheet_metal"]`).
+
+For every new or changed part cut from sheet and bent, ask the **`cadder:sheet-metal-expert`** sub-agent
+with the part's name, what changed and any values the project's rules lack. It answers ACCEPT, CHANGES REQUIRED,
+REJECT or NEEDS INPUT. Fix and send it the changes until it accepts, before the official FEM check. Take a REJECT,
+and missing values you don't have, to the owner.
+
 ## FEM
 
 For a structural part that is new or whose load path changed: define or update its
 `PrintedPart` or `MaterialPart` FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part names and what changed.
-Parts glued together over whole faces are checked together as a `BondedCheck` (cadder's
-`docs/guide/fem.md`, "Bonded checks"); the sub-agent takes its name like a part's.
+Parts glued together over whole faces (`Bond`), or lying on each other and screwed (`Contact`), are
+checked together as a `BondedCheck` (cadder's `docs/guide/fem.md`, "Bonded checks"); the sub-agent takes its name like a part's.
 Several parts: **one sub-agent for all the parts the change touched** (about 6 at most), not one per
 part: it runs `cadder fem --stale` once (one process per part, all at once, within the machine-wide
 memory pool; `cadder fem A B C` would run them one after another) and returns one report with a short

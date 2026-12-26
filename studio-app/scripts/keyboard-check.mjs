@@ -8,46 +8,7 @@
 // The project needs an assembly "slide" with a "sled/cover" part (the fixture project has them).
 // Chrome: CHROME=/path/to/chrome (default: macOS Google Chrome). Exits 1 if a check fails.
 
-import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-const dir = mkdtempSync(tmpdir() + "/chrome-");
-const chrome = spawn(process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--headless=new", "--remote-debugging-port=9335", `--user-data-dir=${dir}`, "--window-size=1440,900", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let targets;
-for (let i = 0; i < 50; i++) { try { targets = await (await fetch("http://127.0.0.1:9335/json")).json(); break; } catch { await sleep(200); } }
-const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
-let id = 0; const pending = new Map();
-ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } };
-const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); setTimeout(() => { if (pending.has(i)) { pending.delete(i); r({}); } }, 60000); ws.send(JSON.stringify({ id: i, method, params })); });
-const ev = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
-await send("Page.enable");
-const BASE = process.env.STUDIO_URL ?? "http://127.0.0.1:8767/";
-const VK = { Tab: 9, Enter: 13, Escape: 27, " ": 32, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
-async function press(key, shift = false) {
-  const vk = VK[key] ?? key.toUpperCase().charCodeAt(0);
-  const code = key === " " ? "Space" : key.length === 1 ? "Key" + key.toUpperCase() : key;
-  const text = key === " " ? " " : key === "Enter" ? "\r" : undefined;
-  await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0, text });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: shift ? 8 : 0 });
-  await sleep(150);
-}
-async function open(hash, w, h, theme = "light") {
-  await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-  await send("Page.navigate", { url: BASE }); await sleep(800);
-  await ev(`localStorage.setItem("cadder-studio-settings", JSON.stringify({theme:"${theme}"}))`);
-  await send("Page.navigate", { url: BASE + hash }); await sleep(300); await ev("location.reload()"); await sleep(4500);
-  await ev(`window.__area=(e)=>{if(!e)return 'none';const m=[['header.topbar','topbar'],['.column-bar','column'],['.column-open','column'],['.panel.tree','tree'],['.divider-h','divider'],['.panel.info','details'],['.dock-menu','menu'],['.dock','dock'],['.panel.params','params'],['wa-popover','popover'],['wa-dialog','dialog']];for(const [s,n] of m) if(e.closest(s)) return n;return 'other'};
-    window.__ae=()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e};
-    window.__d=()=>{const e=__ae();return e?__area(e.getRootNode().host||e)+':'+e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+'['+((e.getAttribute&&e.getAttribute('aria-label'))||e.textContent||'').trim().slice(0,24)+']':'none'}`);
-}
-const results = [];
-const check = (name, ok, detail = "") => { results.push([ok, name, detail]); console.log(ok ? "PASS" : "FAIL", name, detail); };
-/** Wait (up to 6 s) until the page's `expression` is true: animations are slow in software rendering. */
-const until = async (expression) => { for (let i = 0; i < 40; i++) { if (await ev(expression)) return true; await sleep(150); } return false; };
-const area = () => ev("__area((()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e.getRootNode().host&&!e.closest?.('header')?e.getRootNode().host:e})())");
-const desc = () => ev("__d()");
+import { check, desc, area, ev, finish, open, press, send, sleep, until } from "./browser.mjs";
 
 // ---- 1. tab order, wide and narrow
 for (const [w, h, name] of [[1440, 900, "wide 1440"], [1024, 720, "narrow 1024"]]) {
@@ -265,7 +226,4 @@ await press("Escape"); await sleep(300);
 const gone = await ev("!document.querySelector('.dock-menu')"); const ret = await ev("__ae().id");
 check("more menu: Esc closes and returns focus to More", gone && ret === "d-more", `closed=${gone} focus=${ret}`);
 
-const failed = results.filter((r) => !r[0]);
-console.log(`\n${results.length - failed.length}/${results.length} passed`);
-ws.close(); chrome.kill();
-process.exit(failed.length ? 1 : 0);
+finish();

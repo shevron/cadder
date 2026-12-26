@@ -38,6 +38,17 @@ B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → Ca
 gmsh is preferred because it gives the same mesh each time. fTetWild meshes anything closed, but
 differently on each run, so results near a limit may vary; the report says when it was used.
 
+gmsh remeshes a surface on a flat map of it. A closed wall much longer than it is round (a tube, a
+rod) has no usable map, so cadder splits it into strips and gives gmsh those as its surfaces. gmsh can
+split such walls itself (`ClassifySurfaces` with `forReparametrization`), but version 5.0 no longer does,
+and with it 4.15 fails on some brackets that it meshes otherwise. The split is the second attempt, and
+only for an STL whose curved walls have facets over 5 times the element size, so that the other parts
+keep their meshes and results.
+
+A mesher that reports success may still have lost the part: fTetWild may move the surface by 0.1 % of
+the diagonal, which on a 3.3 m tube is more than its 2.6 mm wall, and it returned 1 % of the tube. So
+`check_mesh` compares each mesh with the STL's volume and the size field.
+
 ### Two meshes
 
 A load case with a criterion between 0.6 and 1.6 of its limit is solved again on a mesh 1.6 times
@@ -53,10 +64,57 @@ released, faces that press are added, and it repeats until nothing changes. A st
 part free to move is never solved. The contact found on a coarse mesh starts the search on the finer
 one.
 
+Members of a bonded check that press on each other (a `Contact`, module `contact`) join the same search. Each
+mid-edge node of the finer mesh's face gets an extra node whose displacement is its gap to the other member's face
+(CalculiX's `*EQUATION`):
+
+| The gap is | Which means |
+|---|---|
+| Held at zero | In contact, or a rigid fastening |
+| On a spring | An elastic contact, or a fastening with a stiffness |
+| Free | Open |
+
+- **Only mid-edge nodes,** because an even pressure on a quadratic face acts on them alone. So every gap in contact
+  carries a force of the same sign, and each is judged alone.
+- **Not CalculiX's `*CONTACT PAIR`.** It gave the same result for two beams pressed together, but did not converge
+  where one lifts off, it would be a search inside the one for the supports, and it does not notice a member that is
+  free to move.
+- **Members that contacts join are bodies of their own:** `mobility` looks at the rigid motions of all of them
+  together, before meshing and before each solve.
+- **Reactions are corrected.** CalculiX leaves an equation's forces out of the reactions of the nodes in it, and counts
+  the load on a node into the force of its gap. `ccx.with_gap_forces` puts both right.
+
+### Bonds
+
+A `Bond` ties the nodes of one member to the faces of the other (CalculiX's `*TIE`). cadder decides what is tied, and
+gives CalculiX only that:
+
+| Rule | Because |
+|---|---|
+| Only nodes that lie on the other member's face | CalculiX also ties a node beyond the face's edge at times: one inside the bore of a tube, to its wall 18 mm away |
+| Of the member that has more such nodes | A tube's end on a plate: all of the tube's nodes lie on the plate, few of the plate's on the thin wall |
+| Only faces in each other's planes | A wall nearly square to another crosses its plane somewhere, and such stray faces send CalculiX's search astray |
+| `ADJUST=NO` | By default CalculiX moves the nodes onto the faces, which turned sound elements inside out ("nonpositive jacobian") |
+| A round face's tolerance grows with its facets | The facets of a coarse mesh leave gaps of up to 1 mm between round faces that fit |
+| Fewer than half of the nodes close enough: an error | A joint held at a few nodes is softer than the real one, and nothing else in the report shows it |
+
+A node that is tied across a gap keeps it: the gap moves as a rigid arm, so the joint has no slack.
+
+A member that ends on another makes a sharp corner whose stress has no limit, so strength is not judged in a strip
+beside a bond. Its width is 1.5 element sizes, or a fixed distance that the bond gives (`Bond.judged_from_mm`, C23):
+
+| Choice | Because |
+|---|---|
+| A distance, not a number of elements | The strip would shrink with the mesh, and the judged stress grow with it |
+| Per bond, off by default | It relaxes the criterion. Ductile metal evens out such a peak under static load; glue, wood and prints don't |
+| Measured from the edge of the faces that the members share | The bonded faces of a mesh reach up to an element past that edge where it crosses them |
+| The mesh beside the bond follows from the distance, and is measured | With elements as large as the distance, the stress read there is too low |
+| The plain stress there, not extrapolated to the weld | Extrapolation is made for fatigue, and needs a path along the surface that a weld ending on an edge doesn't give |
+
 ## Verdicts
 
 PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails
-(balance of forces, agreement of the meshes, volume).
+(balance of forces and moments, agreement of the meshes, volume, the mesh beside a weld).
 
 `fem/verdicts.toml` is committed. Each entry has the verdict and two hashes: the cleaned STL, and
 everything else the check depends on. If either differs from the part as it is now, the verdict is
@@ -100,9 +158,9 @@ names.
 
 - **`AssemblyCheck`** adds the recorded displacements of several parts and the play between them. It
   solves nothing.
-- **`BondedCheck`** (C12) solves glued parts in one model. Each member has its own mesh and material,
-  tied on the glued faces with CalculiX's `*TIE`, because an STL doesn't tell which faces two parts
-  share.
+- **`BondedCheck`** (C12) solves joined parts in one model. Each member has its own mesh and material.
+  Glued faces are tied with CalculiX's `*TIE`, because an STL doesn't tell which faces two parts
+  share; members that slide and lift are joined by [contacts](#contact).
 
 ## Tools
 

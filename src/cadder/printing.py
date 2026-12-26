@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from cadder.cad import cube, cylinder
 from cadder.geometry import EPS, cos_deg
-from cadder.hardware.fasteners import metric
+from cadder.hardware.fasteners import ISO_4032, ISO_4762, by_size
 
 if TYPE_CHECKING:
     from cadder.cad import Solid
@@ -49,8 +49,8 @@ class Tolerances:
         return size + self.bolt
 
     def nut_trap_across_flats(self, size: float) -> float:
-        """Across flats of a nut trap."""
-        return metric(size).nut_across_flats + self.nut
+        """Across flats of an ISO 4032 nut's trap."""
+        return by_size(ISO_4032, size, "ISO 4032").across_flats + self.nut
 
     def nut_trap_across_corners(self, size: float) -> float:
         """Across corners of a nut trap (for a 6-sided cylinder)."""
@@ -58,11 +58,11 @@ class Tolerances:
 
     def nut_trap_height(self, size: float) -> float:
         """Height (thickness) of a nut trap slot."""
-        return metric(size).nut_height + self.nut_thickness
+        return by_size(ISO_4032, size, "ISO 4032").height + self.nut_thickness
 
     def counterbore_dia(self, size: float) -> float:
-        """Counterbore for a socket head cap screw head."""
-        return metric(size).head_dia + 2 * self.bolt
+        """Counterbore for an ISO 4762 socket head cap screw's head."""
+        return by_size(ISO_4762, size, "ISO 4762").head_dia + 2 * self.bolt
 
     def slide_dia(self, dia: float) -> float:
         """Hole diameter for a sliding fit on a ``dia`` mm part."""
@@ -95,7 +95,7 @@ def nut_slot(
     extra_thickness: float = 0,
     tol: Tolerances | None = None,
 ) -> Solid:
-    """Pocket for a metric nut of ``size`` mm (5: M5), centered on the nut's center.
+    """Pocket for an ISO 4032 nut of ``size`` mm (5: M5), centered on the nut's center.
 
     ``axis``: the bolt's axis (``"x"``, ``"y"`` or ``"z"``); ``entrance``: the direction the
     nut is pressed in from, as a signed axis (``"+z"``, ``"-x"``...): the pocket's floor lies
@@ -105,7 +105,7 @@ def nut_slot(
     ``tol``: the project's print tolerances (default: :class:`Tolerances`' defaults).
     """
     tol = tol or Tolerances()
-    across_flats = metric(size).nut_across_flats + tol.nut_slot  # across flats (the print comes out ~0.1 narrow)
+    across_flats = by_size(ISO_4032, size, "ISO 4032").across_flats + tol.nut_slot
     across_corners = across_flats / cos_deg(30)
     thickness = tol.nut_trap_height(size) + extra_thickness
     hexagon = cylinder(d=across_corners, h=thickness, sides=6).rotate([90, 0, 0]).translate([0, thickness / 2, 0])
