@@ -28,9 +28,10 @@ export function renderPlates(store: Store): TemplateResult {
     return html`<h3>Print plates</h3>
       ${setup}${message("danger", plates.error)}`;
   }
-  if (!plates.data)
+  if (!plates.data) {
     return html`<h3>Print plates</h3>
       ${setup}<wa-spinner></wa-spinner> laying out…`;
+  }
   const data = plates.data;
   const count = data.plates.reduce((sum, plate) => sum + plate.parts.length, 0);
   return html`
@@ -58,7 +59,9 @@ function renderPlate(
 ): TemplateResult {
   const [width, depth] = data.bed;
   const counts = new Map<string, number>();
-  for (const placed of plate.parts) counts.set(placed.name, (counts.get(placed.name) ?? 0) + 1);
+  for (const placed of plate.parts) {
+    counts.set(placed.name, (counts.get(placed.name) ?? 0) + 1);
+  }
   // the bed seen from above: y up, as on the printer
   return html`
     <figure class="plate">

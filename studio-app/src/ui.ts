@@ -130,11 +130,13 @@ export interface Segment<T extends string> {
 export function segmented<T extends string>(
   segments: Segment<T>[],
   current: T,
-  select: (value: T) => void,
+  onSelect: (value: T) => void,
   options: { nav?: boolean; label?: string; radio?: boolean } = {},
 ): TemplateResult {
   const keys = (event: KeyboardEvent) => {
-    if (!options.radio) return;
+    if (!options.radio) {
+      return;
+    }
     const at = segments.findIndex((s) => s.value === current);
     const move: Record<string, number> = {
       ArrowRight: at + 1,
@@ -144,38 +146,42 @@ export function segmented<T extends string>(
       Home: 0,
       End: segments.length - 1,
     };
-    if (!(event.key in move)) return;
+    if (!(event.key in move)) {
+      return;
+    }
     event.preventDefault();
     const next = (move[event.key] + segments.length) % segments.length;
-    select(segments[next].value);
+    onSelect(segments[next].value);
     void Promise.resolve().then(() =>
       requestAnimationFrame(() =>
         (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus(),
       ),
     );
   };
+  const role = options.radio ? "radiogroup" : "group";
   return html`<div
     class="ui-segmented"
-    role=${options.nav ? nothing : options.radio ? "radiogroup" : "group"}
+    role=${options.nav ? nothing : role}
     aria-label=${options.label ?? nothing}
     @keydown=${keys}
   >
-    ${segments.map(
-      (segment) =>
-        html`<button
-          type="button"
-          class="ui-segment"
-          aria-current=${options.nav && segment.value === current ? "page" : nothing}
-          role=${options.radio ? "radio" : nothing}
-          aria-checked=${options.radio ? String(segment.value === current) : nothing}
-          tabindex=${options.radio ? (segment.value === current ? "0" : "-1") : nothing}
-          aria-pressed=${options.nav || options.radio ? nothing : segment.value === current}
-          title=${segment.title ?? nothing}
-          @click=${() => select(segment.value)}
-        >
-          ${segment.label}
-        </button>`,
-    )}
+    ${segments.map((segment) => {
+      const chosen = segment.value === current;
+      const tabStop = chosen ? "0" : "-1";
+      return html`<button
+        type="button"
+        class="ui-segment"
+        aria-current=${options.nav && chosen ? "page" : nothing}
+        role=${options.radio ? "radio" : nothing}
+        aria-checked=${options.radio ? String(chosen) : nothing}
+        tabindex=${options.radio ? tabStop : nothing}
+        aria-pressed=${options.nav || options.radio ? nothing : chosen}
+        title=${segment.title ?? nothing}
+        @click=${() => onSelect(segment.value)}
+      >
+        ${segment.label}
+      </button>`;
+    })}
   </div>`;
 }
 
@@ -188,15 +194,11 @@ export function badge(text: string, tone: Tone = "neutral", title?: string): Tem
   return html`<span class="ui-badge ${tone}" title=${title ?? nothing}>${text}</span>`;
 }
 
+const VERDICT_TONES: Record<string, Tone> = { PASS: "success", MARGINAL: "warning", FAIL: "danger" };
+
 /** The tone of a FEM verdict (PASS, MARGINAL, FAIL). */
 export function verdictTone(verdict: string): Tone {
-  return verdict === "PASS"
-    ? "success"
-    : verdict === "MARGINAL"
-      ? "warning"
-      : verdict === "FAIL"
-        ? "danger"
-        : "neutral";
+  return VERDICT_TONES[verdict] ?? "neutral";
 }
 
 const SIGNS: Record<string, [string, string]> = {
@@ -210,7 +212,9 @@ const SIGNS: Record<string, [string, string]> = {
 export function changeBadge(status: string, text = status): TemplateResult {
   const kind = status === "changed" || status === "moved" ? "modified" : status;
   const sign = SIGNS[kind];
-  if (!sign) return badge(text, status === "error" ? "danger" : "neutral");
+  if (!sign) {
+    return badge(text, status === "error" ? "danger" : "neutral");
+  }
   return html`<span class="ui-change"
     ><span class="ui-sign ${sign[1]}" aria-hidden="true">${sign[0]}</span>${text}</span
   >`;
@@ -436,40 +440,55 @@ export function dockGroup(buttons: TemplateResult[], radiogroup?: string): Templ
 }
 
 const rovers = new WeakMap<HTMLElement, HTMLElement>(); // each dock's one tab stop
-const dockItems = (dock: HTMLElement) => [
-  ...dock.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled)"),
+const dockItems = (toolbar: HTMLElement) => [
+  ...toolbar.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled)"),
 ];
 
 /** The dock is one tab stop (a roving tabindex): the last focused item, else the first. Call after rendering. */
-export function normalizeDock(dock: HTMLElement): void {
-  const items = dockItems(dock);
-  let rover = rovers.get(dock);
-  if (!rover || !items.includes(rover)) rover = items[0];
-  rovers.set(dock, rover);
-  for (const item of items) item.tabIndex = item === rover ? 0 : -1;
+export function normalizeDock(toolbar: HTMLElement): void {
+  const items = dockItems(toolbar);
+  let rover = rovers.get(toolbar);
+  if (!rover || !items.includes(rover)) {
+    rover = items[0];
+  }
+  rovers.set(toolbar, rover);
+  for (const item of items) {
+    item.tabIndex = item === rover ? 0 : -1;
+  }
 }
 
 function dockFocus(event: FocusEvent): void {
-  const dock = event.currentTarget as HTMLElement;
+  const toolbar = event.currentTarget as HTMLElement;
   const target = (event.target as HTMLElement).closest<HTMLElement>("button, select");
-  if (target && dockItems(dock).includes(target)) {
-    rovers.set(dock, target);
-    normalizeDock(dock);
+  if (target && dockItems(toolbar).includes(target)) {
+    rovers.set(toolbar, target);
+    normalizeDock(toolbar);
   }
 }
 
 /** Arrow keys, Home and End move between the dock's buttons. */
 function dockKeys(event: KeyboardEvent): void {
-  if ((event.target as HTMLElement).closest(".dock-menu")) return; // the More menu has its own keys
+  if ((event.target as HTMLElement).closest(".dock-menu")) {
+    // the More menu has its own keys
+    return;
+  }
   const keys: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
   const buttons = dockItems(event.currentTarget as HTMLElement);
   const at = buttons.indexOf(document.activeElement as HTMLElement);
-  if (at < 0) return;
+  if (at < 0) {
+    return;
+  }
   let next = -1;
-  if (event.key in keys) next = (at + keys[event.key] + buttons.length) % buttons.length;
-  else if (event.key === "Home") next = 0;
-  else if (event.key === "End") next = buttons.length - 1;
-  if (next < 0) return;
+  if (event.key in keys) {
+    next = (at + keys[event.key] + buttons.length) % buttons.length;
+  } else if (event.key === "Home") {
+    next = 0;
+  } else if (event.key === "End") {
+    next = buttons.length - 1;
+  }
+  if (next < 0) {
+    return;
+  }
   event.preventDefault();
   buttons[next].focus();
 }
@@ -534,6 +553,67 @@ export interface MenuItem {
 
 const focusables = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>(".menu-item, select, wa-slider")];
 
+/** A row of the More menu: a select, a slider or a button. */
+function menuItem(item: MenuItem, setOpen: (open: boolean) => void): TemplateResult {
+  if (item.select) {
+    return menuSelect(item.text, item.select, setOpen);
+  }
+  return item.slider ? menuSlider(item.text, item.slider) : menuButton(item, setOpen);
+}
+
+function menuSelect(
+  text: string,
+  choice: NonNullable<MenuItem["select"]>,
+  setOpen: (open: boolean) => void,
+): TemplateResult {
+  return html`<label class="menu-select"
+    >${text}<select
+      aria-label=${text}
+      @change=${(e: Event) => {
+        const el = e.target as HTMLSelectElement;
+        choice.onChange(el.value);
+        el.value = "";
+        setOpen(false);
+      }}
+    >
+      <option value="" disabled selected>Choose…</option>
+      ${choice.options.map((o) => html`<option value=${o.value}>${o.text}</option>`)}
+    </select></label
+  >`;
+}
+
+function menuSlider(text: string, range: NonNullable<MenuItem["slider"]>): TemplateResult {
+  return html`<label class="menu-slider"
+    >${text}<wa-slider
+      class="ui-slider"
+      aria-label=${text}
+      min=${range.min}
+      max=${range.max}
+      step=${range.step}
+      .value=${range.value}
+      @input=${(e: Event) => range.onInput(Number((e.target as HTMLInputElement).value))}
+    ></wa-slider
+  ></label>`;
+}
+
+function menuButton(item: MenuItem, setOpen: (open: boolean) => void): TemplateResult {
+  return html`<button
+    type="button"
+    role="menuitemcheckbox"
+    class="menu-item"
+    aria-checked=${String(!!item.pressed)}
+    @click=${() => {
+      item.onClick?.();
+      // a one-shot item closes the menu, a toggle keeps it open
+      if (item.pressed === undefined) {
+        setOpen(false);
+      }
+    }}
+  >
+    ${item.icon ? icon(item.icon, "md") : nothing}<span>${item.text}${item.axis ? ` ${item.axis}` : ""}</span>
+  </button>`;
+}
+
 /** The More button of the phone-width dock and its menu: the tools that no longer fit. */
 export function dockMore(
   items: MenuItem[],
@@ -548,13 +628,20 @@ export function dockMore(
   return html`<span
     class="dock-more"
     @focusout=${(e: FocusEvent) => {
-      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) setOpen(false);
+      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) {
+        setOpen(false);
+      }
     }}
     @keydown=${(e: KeyboardEvent) => {
       const root = e.currentTarget as HTMLElement;
-      if (e.key === "Escape") return close(root);
+      if (e.key === "Escape") {
+        close(root);
+        return;
+      }
       const menu = root.querySelector<HTMLElement>(".dock-menu");
-      if (!menu) return;
+      if (!menu) {
+        return;
+      }
       const list = focusables(menu);
       const at = list.indexOf(
         (document.activeElement as HTMLElement)?.closest<HTMLElement>(".menu-item, select, wa-slider") as HTMLElement,
@@ -568,8 +655,9 @@ export function dockMore(
       if (
         !(e.key in move) ||
         ((document.activeElement as HTMLElement)?.tagName === "WA-SLIDER" && (e.key === "Home" || e.key === "End"))
-      )
+      ) {
         return;
+      }
       e.preventDefault();
       list[(move[e.key] + list.length) % list.length]?.focus();
     }}
@@ -583,19 +671,26 @@ export function dockMore(
       aria-expanded=${String(open)}
       @click=${() => setOpen(!open)}
       @keydown=${(e: KeyboardEvent) => {
-        if (open || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return; // the open menu's keys are handled above
+        if (open || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) {
+          // the open menu's keys are handled above
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
-        const button = e.currentTarget as HTMLElement;
+        const moreButton = e.currentTarget as HTMLElement;
         setOpen(true);
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {
-            if (document.activeElement !== button) return; // another key has moved on already
-            const menu = button.closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu");
-            if (menu)
+            if (document.activeElement !== moreButton) {
+              // another key has moved on already
+              return;
+            }
+            const menu = moreButton.closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu");
+            if (menu) {
               focusables(menu)
                 .at(e.key === "ArrowUp" ? -1 : 0)
                 ?.focus();
+            }
           }),
         );
       }}
@@ -606,49 +701,7 @@ export function dockMore(
     ${
       open
         ? html`<div class="dock-menu" role="menu" aria-label="More tools">
-            ${items.map((item) =>
-              item.select
-                ? html`<label class="menu-select"
-                    >${item.text}<select
-                      aria-label=${item.text}
-                      @change=${(e: Event) => {
-                        const el = e.target as HTMLSelectElement;
-                        item.select!.onChange(el.value);
-                        el.value = "";
-                        setOpen(false);
-                      }}
-                    >
-                      <option value="" disabled selected>Choose…</option>
-                      ${item.select.options.map((o) => html`<option value=${o.value}>${o.text}</option>`)}
-                    </select></label
-                  >`
-                : item.slider
-                  ? html`<label class="menu-slider"
-                      >${item.text}<wa-slider
-                        class="ui-slider"
-                        aria-label=${item.text}
-                        min=${item.slider.min}
-                        max=${item.slider.max}
-                        step=${item.slider.step}
-                        .value=${item.slider.value}
-                        @input=${(e: Event) => item.slider!.onInput(Number((e.target as HTMLInputElement).value))}
-                      ></wa-slider
-                    ></label>`
-                  : html`<button
-                      type="button"
-                      role="menuitemcheckbox"
-                      class="menu-item"
-                      aria-checked=${String(!!item.pressed)}
-                      @click=${() => {
-                        item.onClick?.();
-                        if (item.pressed === undefined) setOpen(false); // a one-shot item closes the menu, a toggle keeps it open
-                      }}
-                    >
-                      ${item.icon ? icon(item.icon, "md") : nothing}<span
-                        >${item.text}${item.axis ? ` ${item.axis}` : ""}</span
-                      >
-                    </button>`,
-            )}
+            ${items.map((item) => menuItem(item, setOpen))}
           </div>`
         : nothing
     }

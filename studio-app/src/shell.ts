@@ -21,9 +21,9 @@ export function divider(layout: ShellLayout): TemplateResult {
   };
   const height = (el: HTMLElement) =>
     el.closest<HTMLElement>(".shell")!.querySelector<HTMLElement>(".panel.tree")!.offsetHeight;
-  const move = (el: HTMLElement, px: number) => {
+  const move = (el: HTMLElement, wanted: number) => {
     const [low, high] = limits(el);
-    layout.setDivider(Math.min(high, Math.max(low, px)));
+    layout.setDivider(Math.min(high, Math.max(low, wanted)));
   };
   return html`<div
     class="divider-h"
@@ -48,9 +48,13 @@ export function divider(layout: ShellLayout): TemplateResult {
     }}
     @keydown=${(e: KeyboardEvent) => {
       const el = e.currentTarget as HTMLElement;
-      if (e.key === "ArrowUp") move(el, height(el) - STEP);
-      else if (e.key === "ArrowDown") move(el, height(el) + STEP);
-      else return;
+      if (e.key === "ArrowUp") {
+        move(el, height(el) - STEP);
+      } else if (e.key === "ArrowDown") {
+        move(el, height(el) + STEP);
+      } else {
+        return;
+      }
       e.preventDefault();
     }}
     @dblclick=${() => layout.setDivider(null)}

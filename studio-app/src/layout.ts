@@ -76,7 +76,9 @@ export class ShellLayout {
     private readonly frame: (framing: Framing) => void,
     private readonly shareToken = "--split-tree-max", // the most of the column the upper panel takes by itself
   ) {
-    for (const query of this.queries) query.addEventListener("change", () => this.changed());
+    for (const query of this.queries) {
+      query.addEventListener("change", () => this.changed());
+    }
   }
 
   get narrow(): boolean {
@@ -108,7 +110,9 @@ export class ShellLayout {
     if (this.overlay) {
       this.overlayOpen = !this.overlayOpen;
       this.changed();
-    } else this.set({ columnHidden: !this.state.columnHidden });
+    } else {
+      this.set({ columnHidden: !this.state.columnHidden });
+    }
   }
   /** Drag the divider (px: the tree's height) or give it back to the automatic height (null). */
   setDivider(px: number | null): void {
@@ -122,7 +126,9 @@ export class ShellLayout {
    * dock's label mode. Call after every render and resize. */
   measure(): void {
     const host = this.host();
-    if (!host) return;
+    if (!host) {
+      return;
+    }
     const box = host.getBoundingClientRect();
     const inset = parseFloat(getComputedStyle(host).getPropertyValue("--inset")) || 14;
     let left = 0;
@@ -130,9 +136,14 @@ export class ShellLayout {
     if (!this.overlay) {
       for (const panel of host.querySelectorAll<HTMLElement>(".shell .panel:not(.params)")) {
         const rect = panel.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0 || getComputedStyle(panel).visibility === "hidden") continue;
-        if (rect.left + rect.width / 2 < box.left + box.width / 2) left = Math.max(left, rect.right - box.left);
-        else right = Math.max(right, box.right - rect.left);
+        if (rect.width === 0 || rect.height === 0 || getComputedStyle(panel).visibility === "hidden") {
+          continue;
+        }
+        if (rect.left + rect.width / 2 < box.left + box.width / 2) {
+          left = Math.max(left, rect.right - box.left);
+        } else {
+          right = Math.max(right, box.right - rect.left);
+        }
       }
     }
     left = Math.round(left ? left + inset : inset);
@@ -186,7 +197,9 @@ export class ShellLayout {
     const column = host.querySelector<HTMLElement>(".shell")?.clientHeight ?? 0;
     const room = column - 2 * px("--inset") - px("--inset") - px("--panel-min-details"); // the divider's strip too
     const low = px("--panel-min-tree");
-    if (this.state.dividerPx !== null) return Math.max(low, Math.min(this.state.dividerPx, room));
+    if (this.state.dividerPx !== null) {
+      return Math.max(low, Math.min(this.state.dividerPx, room));
+    }
     const tree = host.querySelector<HTMLElement>(".shell .panel.tree");
     const body = tree?.querySelector<HTMLElement>(".panel-body");
     const head = tree?.querySelector<HTMLElement>(".panel-head");
@@ -199,7 +212,9 @@ export class ShellLayout {
    * (all or none), with a little hysteresis so it does not flicker at the edge. */
   private fitDock(host: HTMLElement, free: number): void {
     const dock = host.querySelector<HTMLElement>(".dock");
-    if (!dock) return;
+    if (!dock) {
+      return;
+    }
     const was = dock.dataset.icons === "1";
     dock.classList.remove("icons");
     const natural = dock.scrollWidth;

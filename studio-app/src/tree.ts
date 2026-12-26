@@ -17,8 +17,12 @@ export interface Badges {
 }
 
 function badge(status: string | null): TemplateResult | typeof nothing {
-  if (!status) return nothing;
-  if (status === "inside") return html`<span class="badge-dot" title="changes inside"></span>`;
+  if (!status) {
+    return nothing;
+  }
+  if (status === "inside") {
+    return html`<span class="badge-dot" title="changes inside"></span>`;
+  }
   return html` ${changeBadge(status)}`;
 }
 
@@ -42,8 +46,11 @@ function eye(node: NodeData, store: Store): TemplateResult {
     @mousedown=${(e: Event) => e.preventDefault() /* the focus stays where it is */}
     @click=${(e: MouseEvent) => {
       e.stopPropagation();
-      if (e.metaKey || e.ctrlKey) store.toggleOnly(node);
-      else store.toggleHidden(node);
+      if (e.metaKey || e.ctrlKey) {
+        store.toggleOnly(node);
+      } else {
+        store.toggleHidden(node);
+      }
     }}
   >
     ${icon(text === "Show" ? "eye-off" : "eye")}
@@ -53,7 +60,9 @@ function eye(node: NodeData, store: Store): TemplateResult {
 /** The tree items for the project. */
 export function renderTree(store: Store, state: TreeState, badges?: Badges): TemplateResult {
   const project = store.project;
-  if (!project) return html``;
+  if (!project) {
+    return html``;
+  }
   const view = store.view;
   const query = state.query.trim().toLowerCase();
   const shown = view.type === "assembly" ? findShown(project.assembly_trees, view.name) : null;
@@ -102,11 +111,15 @@ interface Context {
 
 function findShown(trees: AssemblyTreeData[], name: string): Shown | null {
   const top = trees.find((tree) => tree.assembly === name);
-  if (top) return { top: name, path: "" };
+  if (top) {
+    return { top: name, path: "" };
+  }
   for (const tree of trees) {
     const stack = [...tree.children];
     for (let node = stack.shift(); node; node = stack.shift()) {
-      if (node.assembly === name) return { top: tree.assembly, path: node.path };
+      if (node.assembly === name) {
+        return { top: tree.assembly, path: node.path };
+      }
       stack.unshift(...node.children);
     }
   }
@@ -155,9 +168,15 @@ function listed(node: NodeData, store: Store): boolean {
 
 /** Whether a listed node, or one in it, matches the filter. */
 function matches(node: NodeData, query: string, store: Store): boolean {
-  if (!listed(node, store)) return false;
-  if (!query) return true;
-  if (node.name.toLowerCase().includes(query) || node.component.toLowerCase().includes(query)) return true;
+  if (!listed(node, store)) {
+    return false;
+  }
+  if (!query) {
+    return true;
+  }
+  if (node.name.toLowerCase().includes(query) || node.component.toLowerCase().includes(query)) {
+    return true;
+  }
   return (node.children ?? []).some((child) => matches(child, query, store));
 }
 
@@ -168,7 +187,9 @@ function renderNode(
   query: string,
   badges?: Badges,
 ): TemplateResult | typeof nothing {
-  if (!matches(node, query, store)) return nothing;
+  if (!matches(node, query, store)) {
+    return nothing;
+  }
   const selection = store.selection;
   const onPath = selection.startsWith(node.path + "/");
   const expanded = Boolean(query) || onPath || state.expanded.has(node.path);

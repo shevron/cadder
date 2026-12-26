@@ -66,7 +66,7 @@ jobs:
       - run: make docs-site
 
   studio:
-    name: make studio
+    name: make studio-check studio
     needs: scope
     if: needs.scope.outputs.studio == 'true'
     runs-on: ubuntu-latest
@@ -77,6 +77,7 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: studio-app/package-lock.json
+      - run: make studio-check
       - run: make studio
 
   test:

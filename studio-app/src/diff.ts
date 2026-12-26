@@ -1,7 +1,7 @@
 // The design diff's data (cadder.diff.report.report_data) and where it comes from: the studio
 // server (a diff run in the background) or the single-file report (embedded in the page).
 
-import { ApiError } from "./api";
+import { errorText, json } from "./api";
 
 export type PartStatus = "changed" | "added" | "removed" | "unchanged" | "error";
 export type InstanceStatus = "modified" | "moved" | "added" | "removed" | "unchanged";
@@ -88,27 +88,23 @@ export function revisionName(r: Revision): string {
   return r.commit === r.label || r.commit === "WORKTREE" ? r.label : `${r.label} (${r.commit.slice(0, 8)})`;
 }
 
+/** A revision's name for a chip or the folded pickers: its label, with the short commit when that says more. */
+export function shortRevisionName(r: Revision): string {
+  if (r.label === "WORKTREE") {
+    return "working tree";
+  }
+  return r.commit === r.label ? r.label : `${r.label} ${r.commit.slice(0, 7)}`;
+}
+
 /** Decode a mesh of DiffData.meshes into triangle vertices. */
 export async function decodeTriangles(data: string): Promise<Float32Array> {
   const binary = atob(data);
   const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
   return new Float32Array(await new Response(stream).arrayBuffer());
-}
-
-async function json<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
-  if (!response.ok) {
-    let detail = response.statusText;
-    try {
-      detail = (await response.json()).detail ?? detail;
-    } catch {
-      // not JSON
-    }
-    throw new ApiError(String(detail), response.status);
-  }
-  return response.json() as Promise<T>;
 }
 
 /** The Changes tab's state: the revisions, the diff job and its result. Fires "change". */
@@ -135,7 +131,9 @@ export class DiffStore extends EventTarget {
 
   /** Ask the server for the revisions and any diff already run (once, when the tab opens). */
   async start(): Promise<void> {
-    if (this.embedded || this.revisions.length) return;
+    if (this.embedded || this.revisions.length) {
+      return;
+    }
     try {
       this.revisions = (await json<{ revisions: { name: string; label: string }[] }>("api/revisions")).revisions;
       this.status = await json<DiffStatus>("api/diff");
@@ -146,7 +144,7 @@ export class DiffStore extends EventTarget {
       this.changed();
       await this.follow();
     } catch (error) {
-      this.error = String((error as Error).message ?? error);
+      this.error = errorText(error);
       this.changed();
     }
   }
@@ -161,14 +159,16 @@ export class DiffStore extends EventTarget {
       this.changed();
       await this.follow();
     } catch (error) {
-      this.error = String((error as Error).message ?? error);
+      this.error = errorText(error);
       this.changed();
     }
   }
 
   /** Poll a running diff until it ends, then fetch its data. */
   private async follow(): Promise<void> {
-    if (this.polling) return;
+    if (this.polling) {
+      return;
+    }
     this.polling = true;
     try {
       while (this.status.state === "running") {
@@ -201,7 +201,9 @@ export class DiffStore extends EventTarget {
     const found = this.data?.assemblies.find((a) => a.name === assembly);
     const statuses = new Map<string, InstanceStatus>();
     for (const instance of found?.instances ?? []) {
-      if (instance.path && instance.status !== "unchanged") statuses.set(instance.path, instance.status);
+      if (instance.path && instance.status !== "unchanged") {
+        statuses.set(instance.path, instance.status);
+      }
     }
     return statuses;
   }
