@@ -209,7 +209,11 @@ not when the support has play: a larger load closes more of the gap. A small par
 pictures.
 
 **Meshing.** gmsh meshes the cleaned STL, retrying with other settings (3D algorithm, sizes 10 %
-larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. If every setting fails,
+larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. A **long round tube or rod**
+is meshed on a second try: gmsh can remesh its wall only after cadder splits it into strips
+(without that it fails, or leaves elements as long as the part). Every mesh is checked before it is
+used: one whose volume is over 25 % off the part's, or with over 25 % of its volume in elements more
+than 5 times the size asked for, counts as failed. If every setting fails,
 gmsh tries again on the STL with its *needle triangles* collapsed: edges are collapsed wherever
 that moves the surface by less than 0.001 mm (manifold3d's `simplify`). Last comes **fTetWild**
 (the `pytetwild` package), which meshes any closed surface (it may move sharp edges by up to
