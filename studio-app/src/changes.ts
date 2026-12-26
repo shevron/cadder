@@ -767,7 +767,7 @@ ${text.split("\n").map((line) => {
               : line.startsWith("@@")
                 ? "hunk"
                 : "";
-          return html`<span class=${kind}>${line} </span>`;
+          return html`<span class=${kind}>${`${line}\n`}</span>`; // in the expression: Prettier would make it a space
         })}</pre>
     </details>
   `;
