@@ -32,7 +32,7 @@ from cadder.fem.ccx import (
     scaled_limit,
     size_limit,
 )
-from cadder.fem.contact import FACING_COS, contact_joint
+from cadder.fem.contact import contact_joint, facet_gap, facing, nodes_on
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -71,6 +71,11 @@ from cadder.part import FemSpec, LoadCase, MaterialPart
 from cadder.regions import Cylinder, Region
 from cadder.types import Matrix, Vec3
 
+#: The widest gap (mm) that the facets of two round faces glued to each other may leave between them,
+#: beyond the bond tolerance.
+MAX_FACET_GAP_MM = 1.0
+#: The fewest nodes that stand for a bond, and the least share of those where the members lie over each other.
+MIN_TIED_NODES, MIN_TIED_SHARE = 3, 0.5
 #: How much finer the second mesh of the convergence check is.
 REFINEMENT = 1.6
 #: Allowed change of the external work (compliance) between the two meshes.
@@ -158,27 +163,6 @@ def _solver_material(part: MaterialPart) -> SolverMaterial:
     )
 
 
-def _facing(faces: Sequence[TriFace], others: Sequence[TriFace]) -> list[TriFace]:
-    """The faces that lie on one of the ``others``, facing it: opposite outward normals, in its
-    plane (within the bond tolerance) and near it."""
-    if not faces or not others:
-        return []
-    centroids = np.array([f.centroid for f in others])
-    normals = np.array([f.normal for f in others])
-    reach = 2 * math.sqrt(2 * max(f.area for f in (*faces, *others)))  # about two element edges
-    found = []
-    for face in faces:
-        normal, offset = np.array(face.normal), centroids - np.array(face.centroid)
-        near = (
-            (normals @ normal < -FACING_COS)
-            & (np.abs(offset @ normal) <= BOND_TOLERANCE_MM)
-            & (np.linalg.norm(offset, axis=1) <= reach)
-        )
-        if near.any():
-            found.append(face)
-    return found
-
-
 def _label(joint: Bond | Contact) -> str:
     """What a bond or a contact is called in reports: ``"bond <first>-<second>"``."""
     return f"{'bond' if isinstance(joint, Bond) else 'contact'} {joint.first}-{joint.second}"
@@ -186,18 +170,25 @@ def _label(joint: Bond | Contact) -> str:
 
 def _faces_that_meet[T: (Bond, Contact)](
     subject: Subject, views: Sequence[Mesh], joints: Sequence[T]
-) -> list[tuple[T, list[TriFace], list[TriFace]]]:
+) -> list[tuple[T, list[TriFace], list[TriFace], float]]:
     """Each of ``joints`` (bonds or contacts) with the faces of its first and second member that
-    meet: inside its region, facing each other."""
+    meet: inside its region, facing each other. A bond's may be apart by as much as the facets of a
+    round face leave between them; how far (mm) is given too."""
     names = [piece.name for piece in subject.pieces]
     found = []
     for joint in joints:
-        first = [c.face for c in cover_region(views[names.index(joint.first)], joint.region)]
-        second = [c.face for c in cover_region(views[names.index(joint.second)], joint.region)]
-        first, second = _facing(first, second), _facing(second, first)
+        one, other = views[names.index(joint.first)], views[names.index(joint.second)]
+        first = [c.face for c in cover_region(one, joint.region)]
+        second = [c.face for c in cover_region(other, joint.region)]
+        tolerance = BOND_TOLERANCE_MM
+        if isinstance(joint, Bond):
+            widest = BOND_TOLERANCE_MM + MAX_FACET_GAP_MM
+            first, second = facing(first, second, widest), facing(second, first, widest)
+            tolerance = min(widest, BOND_TOLERANCE_MM + max(facet_gap(one, first), facet_gap(other, second)))
+        first, second = facing(first, second, tolerance), facing(second, first, tolerance)
         if not first or not second:
             raise applied.SpecError(f"{_label(joint)}: its region holds no faces of both members that face each other")
-        found.append((joint, first, second))
+        found.append((joint, first, second, tolerance))
     return found
 
 
@@ -206,45 +197,60 @@ def _bond_ties(
     mesh: Mesh,
     views: Sequence[Mesh],
     ranges: Sequence[range],
-    bonded: Sequence[tuple[Bond, list[TriFace], list[TriFace]]],
+    bonded: Sequence[tuple[Bond, list[TriFace], list[TriFace], float]],
 ) -> list[BondTie]:
-    """The ties of the bonds: the nodes of the member with the finer mesh tied to the other's faces."""
+    """The ties of the bonds: the nodes of one member that lie on the other's faces, tied to them. Of
+    the member that has more such nodes: usually the finer mesh, but always the one whose face is inside
+    the other's (the end of a tube on a plate, whose own nodes mostly miss the tube's thin wall)."""
     names = [piece.name for piece in subject.pieces]
     ties = []
-    for bond, first, second in bonded:
+    for bond, first, second, tolerance in bonded:
         one, other = names.index(bond.first), names.index(bond.second)
-        nodes_from, faces_of, master = (
-            (first, second, other)
-            if views[one].size <= views[other].size
-            else (
-                second,
-                first,
-                one,
-            )
-        )
+        on_second = nodes_on(mesh, first, second, bond.region, tolerance)
+        on_first = nodes_on(mesh, second, first, bond.region, tolerance)
+        finer = views[one].size <= views[other].size
+        tie_first = (len(on_second), finer) >= (len(on_first), not finer)
+        nodes, faces_of, master = (on_second, second, other) if tie_first else (on_first, first, one)
+        _refuse_loose_bond(bond, mesh, views[one], views[other], nodes, tie_first)
         ties.append(
             BondTie(
                 f"{bond.first}-{bond.second}",
-                frozenset(n for f in nodes_from for n in f.nodes if bond.region.contains(mesh.nodes[n])),
+                nodes,
                 tuple(element_faces(mesh, ranges[master], faces_of)),
                 frozenset(n for f in (*first, *second) for n in f.nodes),
+                tolerance,
             )
         )
     return ties
+
+
+def _refuse_loose_bond(bond: Bond, mesh: Mesh, one: Mesh, other: Mesh, tied: frozenset[int], tie_first: bool) -> None:
+    """Stop if the ``tied`` nodes (of the first member, with ``tie_first``) are too few to stand for the
+    bond: fewer than :data:`MIN_TIED_SHARE` of the nodes that lie over the other member, the rest being too far from
+    its faces, or than :data:`MIN_TIED_NODES`. The joint would be softer than it is, unnoticed."""
+    widest = BOND_TOLERANCE_MM + MAX_FACET_GAP_MM
+    first, second = ([c.face for c in cover_region(view, bond.region)] for view in (one, other))
+    first, second = facing(first, second, widest), facing(second, first, widest)
+    over = nodes_on(mesh, *((first, second) if tie_first else (second, first)), bond.region, widest)
+    if len(tied) < max(MIN_TIED_NODES, MIN_TIED_SHARE * len(over)):
+        raise applied.CoarseMeshError(
+            f"{_label(bond)}: only {len(tied)} of the {len(over)} nodes where the members lie over each other are "
+            "close enough to be tied: use a finer mesh, or close the gap between the members' faces"
+        )
 
 
 def _contact_joints(
     subject: Subject,
     mesh: Mesh,
     views: Sequence[Mesh],
-    touching: Sequence[tuple[Contact, list[TriFace], list[TriFace]]],
+    touching: Sequence[tuple[Contact, list[TriFace], list[TriFace], float]],
 ) -> list[ContactJoint]:
     """The joints of the contacts: the gaps are on the member with the finer mesh. Their extra nodes
     are numbered after the mesh's and the rigid bodies' two each."""
     names = [piece.name for piece in subject.pieces]
     joints: list[ContactJoint] = []
     number = max(mesh.nodes) + 1 + 2 * len(subject.spec.rigid_bodies)
-    for contact, first, second in touching:
+    for contact, first, second, _ in touching:
         one, other = names.index(contact.first), names.index(contact.second)
         finer = (views[one].size, one) <= (views[other].size, other)
         joints.append(contact_joint(contact, mesh, *((first, second) if finer else (second, first)), number))
@@ -270,11 +276,17 @@ def _mesh_and_solve(
     CalculiX run within the time ``reference``'s runs predict (see :func:`ccx_limit`); if CalculiX
     fails on the mesh, mesh again the next way (:data:`ATTEMPTS`)."""
     first = 0
+    failed: RuntimeError | None = None  # CalculiX, on the mesh before
     while first < len(ATTEMPTS):
-        meshes = [
-            mesh_stl(stl, sizes, work, tag if subject.single else f"{tag}_mesh_{piece.name}", first)
-            for piece, stl, sizes in zip(subject.pieces, stls, size_fields, strict=True)
-        ]
+        try:
+            meshes = [
+                mesh_stl(stl, sizes, work, tag if subject.single else f"{tag}_mesh_{piece.name}", first)
+                for piece, stl, sizes in zip(subject.pieces, stls, size_fields, strict=True)
+            ]
+        except RuntimeError as exc:
+            if failed is None:
+                raise
+            raise RuntimeError(f"{failed}; meshing another way failed too ({exc})") from failed
         mesh, views, ranges = merge_meshes(meshes)
         sizes = (
             ""
@@ -293,6 +305,7 @@ def _mesh_and_solve(
         ]
         bonded = _faces_that_meet(subject, views, subject.bonds)
         touching = _faces_that_meet(subject, views, subject.contacts)
+        bond_ties = _bond_ties(subject, mesh, views, ranges, bonded)
         try:
             solved = solve_cases(
                 subject.spec,
@@ -302,7 +315,7 @@ def _mesh_and_solve(
                 tag,
                 log,
                 options.solver,
-                _bond_ties(subject, mesh, views, ranges, bonded),
+                bond_ties,
                 seed,
                 limit_s,
                 cases,
@@ -315,11 +328,12 @@ def _mesh_and_solve(
             if "CalculiX failed" not in str(exc) or strategy + 1 >= len(ATTEMPTS):
                 raise
             log(f"    CalculiX failed on the {tag} mesh ({str(exc)[:70]}); meshing again")
-            first = strategy + 1
+            first, failed = strategy + 1, exc
             continue
         solved.views = views
-        solved.bonded = {_label(b): (one, other) for b, one, other in bonded}
-        solved.touching = {_label(c): (one, other) for c, one, other in touching}
+        solved.bonded = {_label(b): (one, other) for b, one, other, _ in bonded}
+        solved.touching = {_label(c): (one, other) for c, one, other, _ in touching}
+        solved.tied_nodes = {_label(b): len(tie.nodes) for (b, *_), tie in zip(bonded, bond_ties, strict=True)}
         return solved
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
@@ -1048,18 +1062,15 @@ def analyze(
     if subject.bonds or not (subject.single or subject.contacts):
         missed = _missed_ties(work, groups)
         tied = ", ".join(
-            f"{label.removeprefix('bond ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"
+            f"{label.removeprefix('bond ')} {min(sum(f.area for f in side) for side in sides):.0f} mm² "
+            f"({final.tied_nodes[label]} nodes)"
             for label, sides in final.bonded.items()
         )
         result.notes.append(
             "Members are separate meshes tied on their bonded faces (glued: no slip, no gap; CalculiX *TIE), "
             f"each judged by its own material; bonded area {tied or 'none'}; strength is also judged away "
             "from the outline of each bond (where a glued part ends on the other)"
-            + (
-                f"; {missed} nodes of the bonded faces found no face to tie to (beyond the other's edge)"
-                if missed
-                else ""
-            )
+            + (f"; CalculiX left {missed} of these nodes untied" if missed else "")
         )
     if subject.contacts:
         areas = ", ".join(

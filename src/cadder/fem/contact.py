@@ -7,6 +7,7 @@ contact then carries a force of the same sign, and contact can be judged per gap
 """
 
 import dataclasses
+import math
 from collections.abc import Mapping, Sequence
 
 import numpy as np
@@ -16,12 +17,16 @@ from cadder.assembly.bonded import Contact
 from cadder.fem import applied
 from cadder.fem.ccx import BOND_TOLERANCE_MM, BondTie, ContactJoint, Fastened, Gap, RigidTie, Supports, local_axes
 from cadder.fem.mesh import Mesh, TriFace, shape_functions
+from cadder.regions import Region
 from cadder.types import Vec3
 
 #: Two faces face each other when the cosine between their normals is below minus this.
 FACING_COS = 0.95
 #: A point this far outside a triangle (share of its height) still counts as on it.
 EDGE_SHARE = 0.01
+#: Two neighboring faces that turn more than this (radians) meet at a corner of the part; less, they
+#: are facets of a round surface (or in one plane).
+MAX_FACET_TURN = math.radians(40)
 
 
 def project(
@@ -29,10 +34,11 @@ def project(
     normals: NDArray[np.float64],
     corners: NDArray[np.float64],
     face_normals: NDArray[np.float64],
+    tolerance: float = BOND_TOLERANCE_MM,
     chunk: int = 256,
 ) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
     """For each of ``points`` of a surface (with its outward normal), the triangle (of ``corners``,
-    triangles × 3 × 3, and ``face_normals``) it lies on, facing it, within the bond tolerance: its
+    triangles × 3 × 3, and ``face_normals``) it lies on, facing it, within ``tolerance`` (mm): its
     index (-1: none) and the point's barycentric coordinates in it."""
     found = np.full(len(points), -1, dtype=np.intp)
     coordinates = np.zeros((len(points), 3))
@@ -49,7 +55,7 @@ def project(
         third = (d11 * along_2 - d12 * along_1) / determinant
         bary = np.stack([1 - second - third, second, third], axis=2)
         near = (normals[part] @ face_normals.T < -FACING_COS) & (
-            np.abs((offset * face_normals).sum(axis=2)) <= BOND_TOLERANCE_MM
+            np.abs((offset * face_normals).sum(axis=2)) <= tolerance
         )
         inside = np.where(near, bary.min(axis=2), -np.inf)
         best = inside.argmax(axis=1)
@@ -59,6 +65,67 @@ def project(
         coordinates[part] = clipped / clipped.sum(axis=1, keepdims=True)
         found[part] = np.where(on, best, -1)
     return found, coordinates
+
+
+def facing(faces: Sequence[TriFace], others: Sequence[TriFace], tolerance: float = BOND_TOLERANCE_MM) -> list[TriFace]:
+    """The faces that lie on one of the ``others``, facing it: opposite outward normals, each in the
+    other's plane (within ``tolerance``, mm) and near it."""
+    if not faces or not others:
+        return []
+    centroids = np.array([f.centroid for f in others])
+    normals = np.array([f.normal for f in others])
+    reach = 2 * math.sqrt(2 * max(f.area for f in (*faces, *others)))  # about two element edges
+    found = []
+    for face in faces:
+        normal, offset = np.array(face.normal), centroids - np.array(face.centroid)
+        near = (
+            (normals @ normal < -FACING_COS)
+            # both planes: a wall a little off square to its neighbor crosses that one's plane somewhere
+            & (np.abs(offset @ normal) <= tolerance)
+            & (np.abs((offset * normals).sum(axis=1)) <= tolerance)
+            & (np.linalg.norm(offset, axis=1) <= reach)
+        )
+        if near.any():
+            found.append(face)
+    return found
+
+
+def facet_gap(mesh: Mesh, faces: Sequence[TriFace]) -> float:
+    """How far the round surface that ``faces`` stand for bulges past them (mm): 0 for flat ones. The
+    gap between two round faces that fit each other is at most this, where their facets don't line up."""
+    at_edge: dict[frozenset[int], list[TriFace]] = {}
+    for face in faces:
+        a, b, c = face.nodes[:3]
+        for edge in ((a, b), (b, c), (c, a)):
+            at_edge.setdefault(frozenset(edge), []).append(face)
+    gap = 0.0
+    for ends, pair in at_edge.items():
+        if len(pair) != 2:
+            continue
+        turn = math.acos(max(-1.0, min(1.0, float(np.dot(pair[0].normal, pair[1].normal)))))
+        if turn <= MAX_FACET_TURN:  # else a corner of the part
+            length = math.dist(*(mesh.nodes[n] for n in ends))
+            chord = max(2 * f.area for f in pair) / length
+            gap = max(gap, chord / 2 * math.tan(turn / 4))
+    return gap
+
+
+def nodes_on(
+    mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], region: Region, tolerance: float
+) -> frozenset[int]:
+    """The nodes of ``faces`` inside ``region`` that lie on one of the ``opposite`` faces, within
+    ``tolerance`` (mm): not those beyond its edge."""
+    normal: dict[int, NDArray[np.float64]] = {}
+    for face in faces:
+        for n in face.nodes:
+            normal[n] = normal.get(n, np.zeros(3)) + np.array(face.normal) * face.area
+    nodes = sorted(normal)
+    points = np.array([mesh.nodes[n] for n in nodes]).reshape(-1, 3)
+    normals = np.array([normal[n] for n in nodes]).reshape(-1, 3)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-300)
+    corners = np.array([[mesh.nodes[n] for n in f.nodes[:3]] for f in opposite]).reshape(-1, 3, 3)
+    on, _ = project(points, normals, corners, np.array([f.normal for f in opposite]).reshape(-1, 3), tolerance)
+    return frozenset(nodes[i] for i in np.flatnonzero((on >= 0) & region.contains_points(points)))
 
 
 def _mid_edges(faces: Sequence[TriFace]) -> tuple[list[int], NDArray[np.float64], NDArray[np.float64]]:
