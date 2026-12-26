@@ -37,7 +37,18 @@ export interface Settings {
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false, listHardware: true, theme: "system", ui: storedLayout() };
+const DEFAULT_SETTINGS: Settings = {
+  bedMm: null,
+  heightMm: null,
+  gapMm: 5,
+  showHandles: true,
+  showConnections: true,
+  edges: false,
+  ghost: false,
+  listHardware: true,
+  theme: "system",
+  ui: storedLayout(),
+};
 
 /** Whether a node's parts are drawn: all of them, some, or none. */
 export type Visibility = "shown" | "partly" | "hidden";
@@ -128,7 +139,9 @@ export class Store extends EventTarget {
 
   /** How many of the scene's parts are hidden. */
   hiddenCount(): number {
-    return this.scene && this.hidden.size ? partPaths(this.scene.root).filter((path) => this.hidden.has(path)).length : 0;
+    return this.scene && this.hidden.size
+      ? partPaths(this.scene.root).filter((path) => this.hidden.has(path)).length
+      : 0;
   }
 
   visibility(node: NodeData): Visibility {
@@ -196,7 +209,8 @@ export class Store extends EventTarget {
     if (this.view.type !== "assembly") return;
     this.values = { ...this.values, [name]: value };
     this.writeHash(this.view, this.values, this.selection, true);
-    if (this.inFlight) this.dirty = true; // a drag: build the latest value when this one is done
+    if (this.inFlight)
+      this.dirty = true; // a drag: build the latest value when this one is done
     else void this.loadScene();
   }
 
@@ -238,7 +252,13 @@ export class Store extends EventTarget {
   /** What the shown assembly's plates are made with (null: no assembly shown). */
   platesQuery(): PlatesQuery | null {
     if (this.view.type !== "assembly") return null;
-    return { name: this.view.name, values: this.values, bed: this.bed(), height: this.height(), gap: this.settings.gapMm };
+    return {
+      name: this.view.name,
+      values: this.values,
+      bed: this.bed(),
+      height: this.height(),
+      gap: this.settings.gapMm,
+    };
   }
 
   /** The plates, if they were laid out for what is shown now. */
@@ -258,7 +278,8 @@ export class Store extends EventTarget {
       const data = await api.plates(query);
       if (this.plates?.query === key) this.plates = { query: key, data, error: null };
     } catch (error) {
-      if (this.plates?.query === key) this.plates = { query: key, data: null, error: String((error as Error).message ?? error) };
+      if (this.plates?.query === key)
+        this.plates = { query: key, data: null, error: String((error as Error).message ?? error) };
     }
     this.changed();
   }
@@ -295,7 +316,10 @@ export class Store extends EventTarget {
   /** The part's FEM state, or null while it loads (asked for on first use). */
   femState(id: string): FemState | { error: string } | null {
     const known = this.fem.get(id) ?? null;
-    if (!this.femLoading.has(id) && (!known || ("geometry_checked" in known && !known.geometry_checked && !known.geometry_error))) {
+    if (
+      !this.femLoading.has(id) &&
+      (!known || ("geometry_checked" in known && !known.geometry_checked && !known.geometry_error))
+    ) {
       void this.loadFem(id, known !== null);
     }
     return known;
@@ -536,7 +560,12 @@ export function parentPath(path: string): string {
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"), theme: storedTheme(), ui: storedLayout() };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"),
+      theme: storedTheme(),
+      ui: storedLayout(),
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
