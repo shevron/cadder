@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cadder.assembly.model import AssemblyModel
-from cadder.part import CutPiece
+from cadder.ledger import IpnLedger, LedgerError, managed
+from cadder.part import CutPiece, Part
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class CutRow:
     part: str
     piece: CutPiece
     count: int
+    ipn: str = ""  #: its part number, as in the bill of materials ("": the ledger has none yet)
 
     @property
     def group(self) -> tuple[str, str]:
@@ -57,10 +59,22 @@ def stock_groups(rows: Sequence[CutRow]) -> dict[tuple[str, str], list[CutRow]]:
     }
 
 
-def cut_list(model: AssemblyModel) -> list[CutRow]:
-    """The assembly's cut parts, grouped by stock and material, longest first."""
-    rows = [CutRow(part.name, part.cut_piece(), count) for part, count in model.bom() if part.kind.cut]
+def cut_list(model: AssemblyModel, ledger: IpnLedger | None = None) -> list[CutRow]:
+    """The assembly's cut parts, grouped by stock and material, longest first. With a ``ledger``
+    (:mod:`cadder.ledger`) the project's own parts have its numbers, not their names'."""
+    rows = [
+        CutRow(part.name, part.cut_piece(), count, _ipn(part, ledger)) for part, count in model.bom() if part.kind.cut
+    ]
     return sorted(rows, key=lambda row: (*row.group, -row.piece.length_mm, -(row.piece.width_mm or 0), row.part))
+
+
+def _ipn(part: Part, ledger: IpnLedger | None) -> str:
+    if ledger is None or not managed(part):
+        return part.bom_entry().ipn
+    try:
+        return ledger.ipn(part)
+    except LedgerError:  # `cadder check` reports it: the pieces can be cut without a number
+        return ""
 
 
 def _total(rows: Sequence[CutRow]) -> str:
@@ -81,19 +95,23 @@ def cut_list_text(rows: Sequence[CutRow]) -> str:
     blocks = []
     for (stock, material), members in stock_groups(rows).items():
         heading = stock + (f" ({material})" if material else "") + f": {_total(members)}"
-        lines = [f"  {row.count:>3} × {row.part:<{width}}  {row.piece.size}" for row in members]
+        size = max(len(row.piece.size) for row in members)
+        lines = [
+            f"  {row.count:>3} × {row.part:<{width}}  {row.piece.size:<{size}}  {row.ipn}".rstrip() for row in members
+        ]
         blocks.append("\n".join([heading, *lines]))
     return "\n\n".join(blocks) + "\n"
 
 
 def cut_list_csv(rows: Sequence[CutRow]) -> str:
-    """The cut list as CSV: part, stock, material, length_mm, width_mm (empty: cut to length), count."""
+    """The cut list as CSV: part, stock, material, length_mm, width_mm (empty: cut to length), count, ipn."""
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
-    writer.writerow(["part", "stock", "material", "length_mm", "width_mm", "count"])
+    writer.writerow(["part", "stock", "material", "length_mm", "width_mm", "count", "ipn"])
     for row in rows:
         width = "" if row.piece.width_mm is None else f"{row.piece.width_mm:g}"
-        writer.writerow([row.part, row.piece.stock, row.piece.material, f"{row.piece.length_mm:g}", width, row.count])
+        length = f"{row.piece.length_mm:g}"
+        writer.writerow([row.part, row.piece.stock, row.piece.material, length, width, row.count, row.ipn])
     return buffer.getvalue()
 
 

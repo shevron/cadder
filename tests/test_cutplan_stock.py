@@ -158,7 +158,7 @@ def test_strips_keep_every_piece_once_and_the_first_cut_a_rip():
 def test_cutplan_command_takes_strips(tmp_path: Path):
     result = CliRunner().invoke(make_app(PROJECT), ["cutplan", "stack", "--strips", "--json"])
     assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["schema"] == 1
+    assert json.loads(result.output)["schema"] == 2
     app = make_app(replace(PROJECT, stock=lambda: {}))
     assert (
         CliRunner()

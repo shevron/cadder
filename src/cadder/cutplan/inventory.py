@@ -22,7 +22,7 @@ import json
 import tomllib
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
@@ -72,6 +72,11 @@ def subtract(items: Iterable[Leftover], used: Iterable[Leftover]) -> tuple[Lefto
     for item in used:
         counts[item.key] -= item.count
     return merge(Leftover(*key, count) for key, count in counts.items() if count > 0)
+
+
+def used_once(items: Sequence[Leftover]) -> tuple[Leftover, ...]:
+    """The leftovers taken, given once for every one taken, as inventory entries that add up."""
+    return merge(replace(item, count=1) for item in items)
 
 
 def load_inventory(path: Path) -> tuple[Leftover, ...]:

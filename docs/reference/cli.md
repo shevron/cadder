@@ -259,23 +259,27 @@ Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 ## `cutplan`
 
 ```text
-cadder cutplan [OPTIONS] {assembly}
+cadder cutplan [OPTIONS] [assembly]
 ```
 
 Plan how to cut an assembly's parts from stock: what to buy and how to cut it.
 
-Bars cut to length and rectangles cut from sheet (by cuts through the whole sheet, in an order the plan gives). Writes \<assembly\>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/. The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file, which the plan cuts first. With an inventory, \<assembly\>.inventory.toml is the inventory after the plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
+Bars cut to length and rectangles cut from sheet (by cuts through the whole sheet, in an order the plan gives). Writes \<assembly\>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/. --part and --done plan some of the parts, into \<assembly\>-partial.\*. The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file, which the plan cuts first. With an inventory, \<assembly\>.inventory.toml is the inventory after the plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
 
 Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 
 | Argument or option | What it does | Default |
 |---|---|---|
-| `assembly` | The assembly whose cut parts to plan. |  |
+| `assembly` | The assembly whose cut parts to plan (optional with --request). |  |
+| `--part PART[=COUNT]` | Cut only this part, by IPN or name (repeat for more; no count: all the assembly has). |  |
+| `--done PART[=COUNT]` | Leave out this part, which is cut already (repeat for more). |  |
+| `--request FILE` | Read the request from a JSON file (-: stdin); other options override it. |  |
+| `--name <str>` | Name of the plan and its files (default: ASSEMBLY, or ASSEMBLY-partial for some parts). |  |
 | `--out <path>` | Output folder. |  |
 | `--paper <str>` | Paper of the PDF: a4, a3 or letter (landscape). | `a4` |
 | `--kerf <float>` | The saw's kerf in mm, for all stock (default: each stock's). |  |
-| `--seed <int>` | Seed of the search: the same seed gives the same plan. | `0` |
-| `--effort <int>` | Restarts of the search (more: slower, maybe fewer bars). | `100` |
+| `--seed <int>` | Seed of the search: the same seed gives the same plan (default: 0). |  |
+| `--effort <int>` | Restarts of the search (more: slower, maybe fewer bars; default: 100). |  |
 | `--default-bar <float>` | Length (mm) of bars for stock that Project.stock does not list. |  |
 | `--default-sheet <str>` | Size (LENGTHxWIDTH, mm) of sheets for stock that Project.stock does not list. |  |
 | `--strips`, `--no-strips` | Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width. |  |

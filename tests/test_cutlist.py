@@ -69,9 +69,10 @@ def test_cut_list_groups_the_assembly_s_cut_parts_by_stock():
         ("Square tube 20x20x2 S235 L40", "40", 1),
     ]
     text = cut_list_text(rows)
+    assert LEG.bom_entry().ipn in text
     assert "Sheet 2 mm (steel): 1 piece, 0.0008 m² in all" in text
     assert "Square tube 20×20×2 (S235): 1 piece, 40 mm in all" in text
-    assert cut_list_csv(rows).splitlines()[1] == "plate,Sheet 2 mm,steel,40,20,1"
+    assert cut_list_csv(rows).splitlines()[1] == f"plate,Sheet 2 mm,steel,40,20,1,{PLATE.bom_entry().ipn}"
 
 
 def test_parts_of_one_stock_are_totaled_together_whether_or_not_they_name_its_material():
