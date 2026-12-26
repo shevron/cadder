@@ -28,9 +28,9 @@ Counted on 2026-12-26 in the logs of the 31 official checks with push-only suppo
 The runs include those on meshes that CalculiX then rejected. None of these checks has contacts between members,
 so what those cost in a real check is not known.
 
-Checks whose supports are all fixed and whose members are only glued don't have the problem: nothing is searched.
+Checks with neither push-only supports nor contacts between members don't have the problem: nothing is searched.
 
-**Most of a run is its solver.** In a profiled run on a glued part (353 000 unknowns), SPOOLES took 74 % of
+**Most of a run is its solver.** In a run on a glued part (353 000 unknowns), profiled on 2026-12-22, SPOOLES took 74 % of
 the elapsed time. A sparse Cholesky factorization, which uses the matrix's symmetry, does the same work many
 times faster and in less memory (Evidence).
 
@@ -106,9 +106,10 @@ it, today's loop may be fast enough, and it also speeds up the confirmation and 
 ### Whole searches on small models
 
 Measured on 2026-12-26. A spike ran cadder's own search code on the exported matrix (solved with SciPy's `splu`)
-beside today's loop, on the checks in cadder's FEM tests and two of its own: 66 searches on 2 400 to 80 000 unknowns.
-They cover rigid, elastic and radial push-only supports, play, preload, contacts between members with and without
-fastenings, a held rigid body, and glued members under self-weight.
+beside today's loop, on the checks in cadder's FEM tests and two of its own: 66 searches on 2 400 to 80 000
+unknowns. Of these, 34 needed more than one pass, up to 26. They cover rigid, elastic and radial push-only
+supports, play, preload, contacts between members with and without fastenings, a held rigid body, and glued members
+under self-weight.
 
 | | Result |
 |---|---|
@@ -154,10 +155,9 @@ state: factor and solve, without cadder's `update_contact`.
   floor, before the exports and the search itself. It differs a lot: 9-40 % in most checks, 57-92 % in four that
   need few passes.
 - **Elapsed time** (estimated on 2026-12-22 from the 28 checks there were then, not again since): with the costs
-  above, the 28 checks together would take an estimated 31 % of today's time
-  if every pass cost what it does on the glued models (for their size), and 57 % if it cost what it does on
-  the solid bracket. **So whole checks become about 2-3 times faster**, much less than a single pass,
-  because the confirmation stays.
+  above, the 28 checks together would take 31 % of today's time if every pass cost what it does on the glued
+  models (for their size), and 57 % if it cost what it does on the solid bracket. **So whole checks become about
+  2-3 times faster**, much less than a single pass, because the confirmation stays.
 
 ## Memory
 
@@ -249,8 +249,7 @@ Still open:
 ## Risks
 
 - **cadder is no longer only a layer around CalculiX.** It has to agree with it on supports, ties, gaps
-  and springs.
-  A disagreement shows as extra passes in the confirmation, which the log counts.
+  and springs. A disagreement shows as extra passes in the confirmation, which the log counts.
 - **Contact with more than one answer.** Where the search ends between several states, or more than one passes
   the test, it may choose another one than today, and results near a limit may move. The confirmation doesn't
   notice this. Step 1 must look for it.
@@ -267,7 +266,7 @@ Still open:
 | CalculiX's iterative solver (`SOLVER=ITERATIVE CHOLESKY`) | 1.3 GB instead of 3.1 GB on the glued rail, but 114 s instead of 14 s, and stresses differ by up to about 0.1 %. Perhaps a last resort when memory is short |
 | Several `*STEP`s in one run | The same step twice factored twice |
 | `*SUBSTRUCTURE GENERATE`, `*GREEN` | They solve once for every possible contact direction: 70 s on the printed bracket |
-| CalculiX's own contact (`*CONTACT PAIR`) | It iterates inside one run, but the matrix changes with the contact there too. Not measured |
+| CalculiX's own contact (`*CONTACT PAIR`) | It iterates inside one run, but the matrix changes with the contact there too. On two stacked beams it took 21 iterations and about 14 s, where cadder's search took 12 solves and about 11 s, and it did not converge where one beam lifts off ([archived RFC](archive/fem-sliding-contact.md#alternatives)) |
 | A better start from the coarse mesh ([#8](https://github.com/shevron/cadder/issues/8)) | Saves perhaps one pass per case on the fine mesh. Works with this proposal, and matters less after it |
 | Trained reduced-order models (POD, surrogates) | They need many FEM runs per part, and are weakest at local peak stress |
 | Solving everything in cadder | It would replace the solver that verdicts rest on, for the last run per load case |
