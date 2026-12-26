@@ -23,6 +23,7 @@ make test-cpsk-core                  # cpsk_core's tests on FreeCAD's Python 3.1
 make test-new-project                # a new project's checks and tests, on the newest packages it can install
 make freecad-addon                   # link the CPSK addon into FreeCAD's Mod folder
 make studio                          # build the studio's page (needs Node.js)
+make studio-format                   # re-format the studio's front end (Prettier)
 make studio-run                      # the studio on the fixture project
 cd studio-app && npm run dev         # the page with hot reload, its API proxied to a running `cadder studio`
 ```
@@ -47,6 +48,10 @@ cd studio-app && npm run dev         # the page with hot reload, its API proxied
   [reference](docs/reference/README.md); a new building block goes in
   [Setting up a project](docs/guide/project-setup.md#building-blocks).
 - **Check the projects you develop with.** They install cadder editable: run `make check test` there too.
+- **A change to `studio-app/`** follows the [client-side standards](CODING_STANDARDS.md#8-client-side-code). Run
+  `make studio-format` before committing it.
+- **Formatting commits** are listed in `.git-blame-ignore-revs`. GitHub's blame skips them; for yours, run
+  `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 - When comparing options, give a short table of trade-offs and a recommendation.
 
 ## Tests
