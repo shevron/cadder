@@ -27,6 +27,11 @@ EDGE_SHARE = 0.01
 #: Two neighboring faces that turn more than this (radians) meet at a corner of the part; less, they
 #: are facets of a round surface (or in one plane).
 MAX_FACET_TURN = math.radians(40)
+#: The wall beside a bond is what this share of the lines cast through the part there find it to be, or less:
+#: the thinnest wall, but not a few lines that cross a corner.
+THIN_SHARE = 0.1
+#: A line cast through a wall comes out of a face within 45° of the one it went in.
+OPPOSITE_COS = math.cos(math.radians(45))
 
 
 def project(
@@ -110,6 +115,26 @@ def facet_gap(mesh: Mesh, faces: Sequence[TriFace]) -> float:
     return gap
 
 
+def flat_elements(mesh: Mesh, faces: Sequence[TriFace]) -> set[int]:
+    """The elements (their places in ``mesh.tets``) that lie flat on a smooth patch of ``faces``: two of their faces
+    are in it, so all their corners are too. Tied there, such an element is stretched across next to no thickness."""
+    around: dict[int, list[TriFace]] = {}
+    for face in faces:
+        for n in face.nodes[3:]:
+            around.setdefault(n, []).append(face)
+    smooth = {
+        n
+        for n, pair in around.items()
+        if len(pair) == 2 and float(np.dot(pair[0].normal, pair[1].normal)) >= math.cos(MAX_FACET_TURN)
+    }
+    owners: dict[int, list[int]] = {}
+    for index, tet in enumerate(mesh.tets):
+        for n in tet[4:]:
+            if n in smooth:
+                owners.setdefault(n, []).append(index)
+    return {found[0] for found in owners.values() if len(found) == 1}
+
+
 def nodes_on(
     mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], region: Region | None, tolerance: float
 ) -> frozenset[int]:
@@ -150,6 +175,49 @@ def bond_outline(
         close = [opposite[i] for i in np.flatnonzero(near.all(axis=1)).tolist()]
         found |= edge & nodes_on(mesh, faces, close, None, tolerance)
     return found
+
+
+def size_and_wall_beside(view: Mesh, patch: Sequence[TriFace]) -> tuple[float, float]:
+    """The size of a member's elements on the edge of its bonded ``patch`` (the mean edge length of the surface faces
+    that touch it) and the thickness of the wall there: from the middle of each of those faces, straight through the
+    part (see :data:`THIN_SHARE`). A wall thicker than the elements are large counts as infinite."""
+    outline = patch_edge_nodes(patch)
+    index = [i for i, face in enumerate(view.faces) if not outline.isdisjoint(face.nodes)]
+    if not index:
+        return 0.0, math.inf
+    corners, normals = view.face_corners, view.face_normals
+    beside = corners[index]
+    size = float(np.linalg.norm(beside - np.roll(beside, 1, axis=1), axis=2).mean())
+    low, high = beside.min(axis=(0, 1)) - size, beside.max(axis=(0, 1)) + size
+    close = np.flatnonzero(((corners.max(axis=1) >= low) & (corners.min(axis=1) <= high)).all(axis=1))
+    through = sorted(
+        _depth(middle, -normal, corners[close], normals[close], size)
+        for middle, normal in zip(beside.mean(axis=1), normals[index], strict=True)
+    )
+    return size, through[int(THIN_SHARE * len(through))]
+
+
+def _depth(
+    start: NDArray[np.float64],
+    along: NDArray[np.float64],
+    corners: NDArray[np.float64],
+    normals: NDArray[np.float64],
+    reach: float,
+) -> float:
+    """How far from ``start`` the line ``along`` leaves the part, through a face about square to it (infinite: not
+    within ``reach``)."""
+    square = normals @ along
+    exits = np.flatnonzero(square >= OPPOSITE_COS)
+    away = ((corners[exits, 0] - start) * normals[exits]).sum(axis=1) / square[exits]
+    within = (away > 0) & (away <= reach)
+    exits, away = exits[within], away[within]
+    offset = start + away[:, None] * along - corners[exits, 0]
+    side_1, side_2 = corners[exits, 1] - corners[exits, 0], corners[exits, 2] - corners[exits, 0]
+    second = (np.cross(offset, side_2) * normals[exits]).sum(axis=1)
+    third = (np.cross(side_1, offset) * normals[exits]).sum(axis=1)
+    whole = (np.cross(side_1, side_2) * normals[exits]).sum(axis=1)
+    inside = np.minimum(np.minimum(second, third), whole - second - third) >= -EDGE_SHARE * whole
+    return float(away[inside].min()) if inside.any() else math.inf
 
 
 def _mid_edges(faces: Sequence[TriFace]) -> tuple[list[int], NDArray[np.float64], NDArray[np.float64]]:

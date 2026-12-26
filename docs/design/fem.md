@@ -107,7 +107,17 @@ gives CalculiX only that:
 | A round face's tolerance grows with its facets | The facets of a coarse mesh leave gaps of up to 1 mm between round faces that fit |
 | Fewer than half of the nodes close enough: an error | A joint held at a few nodes is softer than the real one, and nothing else in the report shows it |
 
-A node that is tied across a gap keeps it: the gap moves as a rigid arm, so the joint has no slack.
+A node that is tied across a gap keeps it: the gap moves with the face, so the joint has no slack.
+
+**Stress on a bonded face is judged like any other** (C24). It is real: in a pin and a plate tied together it follows that
+of the same shape meshed as one body: peaks within about a third, or up to twice as high where one member's mesh is far
+too coarse for the round face. One thing made it meaningless: on a round face the mesher may leave an element with two of
+its faces in the surface. Tied, it is stretched across next to no thickness (578 MPa where one body has 48 at most), and
+the stress round it is wrong too, at times too low. So cadder takes such elements off the bonded faces before solving,
+and the report says how many.
+
+Not done, because they hide real stress: leaving out the nodes on a bonded face, or smoothing the stress there. A linear
+fit over the elements round each node read up to 40 % too low at the peaks, and was further from one body overall.
 
 A member that ends on another makes a sharp corner whose stress has no limit, so strength is not judged in a strip
 beside a bond. Its width is 1.5 element sizes, or a fixed distance that the bond gives (`Bond.judged_from_mm`, C23):
@@ -119,6 +129,15 @@ beside a bond. Its width is 1.5 element sizes, or a fixed distance that the bond
 | Measured from the edge of the faces that the members share | The bonded faces of a mesh reach up to an element past that edge where it crosses them |
 | The mesh beside the bond follows from the distance, and is measured | With elements as large as the distance, the stress read there is too low |
 | The plain stress there, not extrapolated to the weld | Extrapolation is made for fatigue, and needs a path along the surface that a weld ending on an edge doesn't give |
+
+**The mesh beside a bond can be finer without changing the strip** (`Bond.mesh_size_mm`, C25). Elements are made fine near
+loads and supports only, so beside a bond far from them they can be larger than the wall. One size for the whole member
+costs too much memory. The strip is still measured in the size that the elements would have without the setting: if it
+followed the finer elements, it would shrink toward the sharp corner, and refining would raise the stress by itself.
+
+The report warns where the elements on a bond's edge are larger than the wall there. One element through the wall is the
+least that can follow bending in it; it is a floor, not a sign of a good mesh. It is a warning and not a sanity check
+because most such bonds carry little, and an INCONCLUSIVE there would ask for memory that changes no verdict.
 
 ## Verdicts
 

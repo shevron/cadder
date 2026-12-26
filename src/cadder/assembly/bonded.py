@@ -77,11 +77,15 @@ class Bond:
     #: element sizes, as beside a load. For welds of ductile metal under static load only: half the
     #: thinnest wall's thickness. The mesh beside the bond is then made fine enough for it
     judged_from_mm: float | None = field(default=None, metadata={OMIT_DEFAULT: True})
+    #: element size (mm) of both members beside the bond, where it is finer than theirs; ``None``: as
+    #: elsewhere. For a bond far from the loads. It doesn't change how far from the bond strength is judged
+    mesh_size_mm: float | None = field(default=None, metadata={OMIT_DEFAULT: True})
 
     def __post_init__(self) -> None:
-        """The distance is a length."""
-        if self.judged_from_mm is not None and self.judged_from_mm <= 0:
-            raise ValueError(f"bond {self.first}-{self.second}: judged_from_mm must be > 0")
+        """The distance and the element size are lengths."""
+        for name, length in (("judged_from_mm", self.judged_from_mm), ("mesh_size_mm", self.mesh_size_mm)):
+            if length is not None and length <= 0:
+                raise ValueError(f"bond {self.first}-{self.second}: {name} must be > 0")
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,7 @@ class BondedCheck:
         lines += [
             f"  bond {label}: {b.description}"
             + (f" (strength judged from {b.judged_from_mm:g} mm)" if b.judged_from_mm is not None else "")
+            + (f" (elements of {b.mesh_size_mm:g} mm beside it)" if b.mesh_size_mm is not None else "")
             for label, b in zip(joint_labels(self.bonds), self.bonds, strict=True)
         ]
         for label, c in zip(joint_labels(self.contacts), self.contacts, strict=True):

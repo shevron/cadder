@@ -4,9 +4,11 @@ import dataclasses
 import json
 import math
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import demo
+import numpy as np
 import pytest
 from demo.project import LIBRARY, PROJECT
 from typer.testing import CliRunner
@@ -18,8 +20,9 @@ from cadder.cad import Solid, cube, cylinder, export
 from cadder.cli import make_app
 from cadder.fem import runner as fem_runner
 from cadder.fem.applied import SpecError
-from cadder.fem.ccx import write_input
-from cadder.fem.mesh import Mesh, SizeField
+from cadder.fem.ccx import read_frd, write_input
+from cadder.fem.evaluate import von_mises
+from cadder.fem.mesh import FineBox, Mesh, SizeField, TriFace, quadratic_mesh, read_msh
 from cadder.fem.report import markdown, status_lines
 from cadder.fem.result import FemResult
 from cadder.fem.runner import RunOptions, analyze, run_checks
@@ -248,6 +251,76 @@ def test_a_mesh_too_coarse_for_the_distance_is_inconclusive(tmp_path, monkeypatc
     assert result.status.value == "INCONCLUSIVE"
 
 
+def with_mesh_size(check: BondedCheck, size: float) -> BondedCheck:
+    """``check`` with that element size beside each of its bonds."""
+    return dataclasses.replace(check, bonds=tuple(dataclasses.replace(b, mesh_size_mm=size) for b in check.bonds))
+
+
+@pytest.mark.parametrize("distance", [None, THICKNESS / 2])
+@needs_solvers
+def test_a_finer_mesh_beside_a_bond_leaves_the_judging_distance_alone(tmp_path, monkeypatch, distance):
+    """The elements beside the bond get smaller on both meshes, and the strips left out beside patches and
+    bonds stay as wide as without the setting: also the usual strip that the report compares with."""
+    strips: list[float] = []
+    elements: list[float] = []
+    near_nodes, measure = fem_runner.near_nodes, fem_runner.size_and_wall_beside
+
+    def noted(mesh: Mesh, edges: set[int], radius: float) -> set[int]:
+        strips.append(radius)
+        return near_nodes(mesh, edges, radius)
+
+    def measured(view: Mesh, patch: Sequence[TriFace]) -> tuple[float, float]:
+        elements.append(measure(view, patch)[0])
+        return elements[-1], math.inf
+
+    monkeypatch.setattr(fem_runner, "near_nodes", noted)
+    monkeypatch.setattr(fem_runner, "size_and_wall_beside", measured)
+    found, sizes = [], []
+    for name, check in (("as_before", welded_pad(distance)), ("finer", with_mesh_size(welded_pad(distance), 0.6))):
+        strips.clear()
+        elements.clear()
+        result = pad_result(check, tmp_path / name)
+        assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+        found.append(list(strips))
+        sizes.append(max(elements))
+    assert found[0] and found[0] == pytest.approx(found[1])
+    assert sizes[1] < 0.75 * sizes[0], sizes
+
+
+def test_the_finer_of_a_bonds_two_sizes_is_used_and_strips_keep_theirs():
+    def box(bond: Bond, options: RunOptions | None = None) -> FineBox:
+        return fem_runner._size_field(spec, None, 40, options or RunOptions(), bonds={"b": bond}).finer[0]
+
+    (bond,), spec = welded_pad(1.5).bonds, welded_pad(None).fem  # 1.5 mm: elements of 1 mm
+    for size, expected in ((0.5, 0.5), (1.3, 1.0), (None, 1.0)):
+        made = box(dataclasses.replace(bond, mesh_size_mm=size))
+        assert (made.size, made.usual_size) == pytest.approx((expected, 1.0))
+    alone = dataclasses.replace(bond, judged_from_mm=None, mesh_size_mm=0.5)
+    assert (box(alone).size, box(alone).usual_size) == pytest.approx((0.5, 1.6))
+    assert box(alone).low[0] <= bond.region.bounds()[0][0] - 1.5 * 1.6  # past the strip
+    assert box(alone, RunOptions(quick=True)).size == pytest.approx(0.5 * fem_runner.QUICK_COARSENING)
+    assert box(dataclasses.replace(alone, mesh_size_mm=9)).size == pytest.approx(1.6)  # never coarser
+    fields = fem_runner._size_field(spec, None, 40, RunOptions(), bonds={"b": alone}).scaled(0.5)
+    assert (fields.near, fields.finer[0].size, fields.finer[0].usual_size) == pytest.approx((0.8, 0.25, 0.8))
+    assert not fem_runner._size_field(spec, None, 40, RunOptions(), bonds={"b": strip(0, 10)}).finer
+
+
+@needs_solvers
+def test_a_mesh_coarser_than_the_wall_beside_a_bond_is_warned_about(tmp_path):
+    """The report names the member, its elements and its wall; the verdict and the sanity checks don't change."""
+    check = welded_pad(None)
+    stls = {part.name: tmp_path / f"{part.name}.stl" for part in check.parts()}
+    for part in check.parts():
+        export(part.solid(), str(stls[part.name]))
+    warned = {}
+    for name, coarse in (("coarse", check), ("fine", with_mesh_size(check, 1.2))):
+        result = analyze(coarse, tmp_path, RunOptions(refine="never", size=5), lambda _: None, stls)
+        assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+        warned[name] = [note for note in result.notes if note.startswith("WARNING, coarse mesh")]
+    assert re.search(rf"plate at bond plate-pad: [\d.]+ mm, wall {THICKNESS} mm", warned["coarse"][0]), warned
+    assert not warned["fine"]
+
+
 def test_only_metal_is_judged_from_a_fixed_distance():
     with pytest.raises(ValueError, match="ductile metal"):
         welded_pad(1.0, "petg")
@@ -260,6 +333,12 @@ def test_only_metal_is_judged_from_a_fixed_distance():
 def test_a_bond_without_a_distance_keeps_its_hashed_data():
     assert "judged_from_mm" not in json.dumps(welded_pad(None).to_dict())
     assert "judged_from_mm" in json.dumps(welded_pad(1.0).to_dict())
+    assert "mesh_size_mm" not in welded_pad(None).to_dict()["bonds"][0]
+    sized = with_mesh_size(welded_pad(None), 0.5)
+    assert sized.to_dict()["bonds"][0]["mesh_size_mm"] == 0.5
+    assert any("(elements of 0.5 mm beside it)" in line for line in sized.describe())
+    with pytest.raises(ValueError, match="mesh_size_mm must be > 0"):
+        with_mesh_size(welded_pad(None), 0)
 
 
 def test_bonds_between_the_same_members_are_told_apart():
@@ -509,6 +588,100 @@ def test_round_faces_that_fit_are_tied_all_round_though_their_facets_leave_a_gap
     assert moved_by_calculix(tmp_path / check.name) < 0.01
     turns = sorted(math.degrees(math.atan2(y, x)) for x, y, _ in tied_nodes(tmp_path / check.name))
     assert max(b - a for a, b in zip(turns, [*turns[1:], turns[0] + 360], strict=True)) < 25  # no arc is left out
+
+
+BORE, PIN_LENGTH, HUB, HUB_WIDTH = 10.0, 50.0, 15.0, 80.0
+
+
+def pin_in_plate() -> tuple[BondedCheck, dict[str, Solid], MaterialPart]:
+    """A pin welded in a plate's hole and pushed sideways at its end, each part's solid by name, and the
+    same shape as one part."""
+    hole = cylinder(r=BORE, h=HUB + 2).translate([0, 0, -1])
+    solids = {
+        "plate": cube([HUB_WIDTH, HUB_WIDTH, HUB]).translate([-HUB_WIDTH / 2, -HUB_WIDTH / 2, 0]) - hole,
+        "pin": cylinder(r=BORE, h=PIN_LENGTH).rotate([0, 0, 7]),  # its facets don't line up with the hole's
+    }
+    edge = Box((-HUB_WIDTH / 2 - 0.1, -HUB_WIDTH, -1), (-HUB_WIDTH / 2 + 0.1, HUB_WIDTH, HUB + 1), facing=(-1, 0, 0))
+    end = Cylinder((0, 0, PIN_LENGTH), (0, 0, 1), BORE + 1, 0.1, facing=(0, 0, 1))
+    spec = FemSpec(
+        load_cases=(LoadCase("push", "", (Force(end, (0, 3000.0, 0)),), "test"),),
+        supports=(Support("edge", edge, ""),),
+        default_displacement_limit_mm=None,
+        mesh_size_mm=2.5,
+    )
+    solids["whole"] = solids["plate"] + solids["pin"]
+    parts = {
+        name: MaterialPart(
+            name=name,
+            description="",
+            builder=lambda solid=solid: solid,
+            material=STEEL,
+            material_axis=(0, 0, 1),
+            fem=spec if name == "whole" else None,
+        )
+        for name, solid in solids.items()
+    }
+    bond = Bond("plate", "pin", Cylinder((0, 0, HUB / 2), (0, 0, 1), BORE + 0.5, HUB / 2, BORE - 0.5), "")
+    members = (Member("plate", parts["plate"]), Member("pin", parts["pin"], mesh_size_mm=4))
+    return BondedCheck("pin_in_plate", "", members, (bond,), spec), solids, parts["whole"]
+
+
+def with_flat_elements(mesh: Mesh) -> Mesh:
+    """``mesh`` with elements laid on the plate's bore, each over two facets that meet away from its rims, as
+    a mesher leaves some."""
+    third: dict[frozenset[int], list[int]] = {}
+    for face in mesh.faces:
+        a, b, c = face.nodes[:3]
+        for ends, other in (((a, b), c), ((b, c), a), ((c, a), b)):
+            third.setdefault(frozenset(ends), []).append(other)
+    tets, used = [tet[:4] for tet in mesh.tets], set[int]()
+    for edge, others in third.items():
+        corners = (*edge, *others)
+        points = [mesh.nodes[n] for n in corners]
+        x, y, z = ((p + q) / 2 for p, q in zip(*points[2:], strict=True))
+        on_bore = all(abs(math.hypot(*p[:2]) - BORE) < 0.05 for p in points)
+        turned = math.hypot(x, y) < BORE - 0.03  # not two halves of a flat facet
+        if on_bore and turned and 4 < z < HUB - 4 and not used.intersection(corners):
+            used.update(corners)
+            tets.append(corners)
+    assert len(tets) > len(mesh.tets)
+    numbers = {n: index for index, n in enumerate(mesh.nodes)}
+    connected = np.array([[numbers[n] for n in tet] for tet in tets], dtype=np.int32)
+    return quadratic_mesh(np.array(list(mesh.nodes.values())), connected, mesh.size)
+
+
+@needs_solvers
+def test_the_stress_on_a_tied_bore_is_that_of_the_same_shape_in_one_body(tmp_path, monkeypatch):
+    """A mesher may leave elements that lie flat on a round face. Tied to the pin there, their stress was over ten
+    times that of one body and governed the check; without them the plate's strength is as in one body."""
+    check, solids, whole = pin_in_plate()
+    stls = exported(tmp_path, solids)
+    make_mesh = fem_runner.mesh_stl
+
+    def leaves_flat_elements(stl: Path, sizes: SizeField, work: Path, name: str, first: int = 0) -> Mesh:
+        mesh = make_mesh(stl, sizes, work, name, first)
+        return with_flat_elements(mesh) if name.endswith("_plate") else mesh
+
+    options = RunOptions(refine="never", graded=False)
+    analyze(whole, tmp_path, options, lambda _: None, stls["whole"])
+    monkeypatch.setattr(fem_runner, "mesh_stl", leaves_flat_elements)
+    result = analyze(check, tmp_path, options, lambda _: None, stls)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    assert any("lay flat on a round bonded face" in note for note in result.notes), result.notes
+
+    mesh = read_msh(tmp_path / "whole" / "final.msh", 2.5)
+    stress = read_frd(tmp_path / "whole" / "final_push.frd").stress
+    left_out = 1.5 * 2.5
+    beside = [
+        n
+        for n, (x, y, z) in mesh.nodes.items()
+        for off in [math.hypot(x, y) - BORE]
+        if -0.3 < off < 6 and z < HUB + 0.01 and math.hypot(off, min(z, HUB - z)) >= left_out
+    ]
+    expected = float(von_mises(np.array([stress[n] for n in beside])).max())
+    row = next(c for c in result.criteria if c.name == "strength/plate/push")
+    judged = re.search(r"von Mises ([\d.]+) MPa", row.detail)
+    assert judged is not None and float(judged[1]) == pytest.approx(expected, rel=0.3), (row.detail, expected)
 
 
 @needs_solvers

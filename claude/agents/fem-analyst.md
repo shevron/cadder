@@ -65,7 +65,10 @@ the part's JSON (relative to the repository root), which describe its modeling c
   carries, so report the largest. A bond with `judged_from_mm` (a weld) has its strength judged from that
   distance, not from 1.5 element sizes. It relaxes the criterion: say so, give the report's figure for the usual
   strip too, and question a distance over half the thinnest wall, a material that isn't ductile, or a load that
-  repeats often (fatigue). The weld's throat is not checked. A bond where parts are only screwed overstates the strength: say so.
+  repeats often (fatigue). The weld's throat is not checked. A note `WARNING, coarse mesh` names bonds whose elements are
+  larger than the wall: if one of those members governs or is near its limit, close to that bond, say that the figure is
+  unreliable and recommend a finer mesh there (the bond's `mesh_size_mm`, which leaves the judging distance as it is)
+  before any change to the part. A bond where parts are only screwed overstates the strength: say so.
 - The FEM code is cadder's `cadder.fem` package (only if a tool error needs explaining).
 
 ## Workflow

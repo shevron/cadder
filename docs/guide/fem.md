@@ -446,6 +446,22 @@ BondedCheck(
   material), away from the edges of loaded and supported patches and from each bond's outline
   (where a glued part ends on the other: a re-entrant corner, whose peak grows as the mesh gets
   finer). Displacement limits look at the nodes of every member in their region.
+- **On the bonded faces** stress is judged too, beyond that strip. The mesh is only made fine near loads and supports:
+  beside a bond far from them, elements may be larger than the wall is thick, and the stress on the bonded face far
+  too high (three times, in a round hole through a tube's wall). The report warns of it. If such a point governs, repeat
+  the check with a finer mesh at that bond before changing the part (next).
+- **A finer mesh beside one bond:** `Bond(..., mesh_size_mm=2)` gives both members elements of that size there, and only
+  there, on the first mesh; the second mesh and a quick run scale it like every other size. A size larger than the
+  member's own does nothing.
+    - **It doesn't change where strength is judged:** the strip left out stays 1.5 of the size the elements would have
+      without it, on both meshes. So a finer mesh shows the stress better without moving toward the corner.
+    - **With `judged_from_mm`,** that distance stays, and the finer of the two sizes is used.
+    - **Start with** the wall's thickness, or less. It costs elements, so memory: if the check no longer fits, make the
+      member's own size coarser, but that widens the strip everywhere.
+- **The warning** `coarse mesh` lists each member whose elements on the edge of a bond are larger than the wall there is
+  thick, with both figures. The size is the mean edge length of the surface faces that touch the bond's edge. The wall is
+  measured straight through the part from each of them, and is what the thinnest tenth of these give. It doesn't
+  change a verdict, and no warning doesn't prove that the mesh is fine enough.
 - **Beside a weld:** see [below](#strength-beside-a-weld).
 - **Running:** `cadder fem NAME` and `cadder part NAME --json` take a check's name; results go to
   `fem/results/NAME/` (`member_<member>.stl` placed, `part_<part>.stl` as exported, one mesh per
@@ -471,8 +487,8 @@ Bond("tube", "plate", Box(...), "plate welded to the tube", judged_from_mm=0.5 *
   material with a grain, is an error; cadder can't tell a brittle isotropic material, a glue or a load that repeats, so
   don't use it for those.
 - **The mesh follows:** elements beside that bond, and only there, are made at most 2/3 of the distance (a third of the
-  wall), in a quick run too, whatever `mesh_size_mm` is. The rest of the member keeps its size, so to make the mesh fine
-  beside one bond only, set this.
+  wall), in a quick run too, whatever `mesh_size_mm` is. The rest of the member keeps its size. For elements finer still, add the bond's
+  `mesh_size_mm`.
 - **The sanity check** `mesh beside bond ...` measures the elements that were made. If their mean edge is over 0.8 of the
   distance (0.4 of the wall), the check is INCONCLUSIVE.
 - **The report** also gives the utilization with the usual strip left out instead, and where. Much higher, on a
