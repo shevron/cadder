@@ -685,6 +685,32 @@ def test_the_stress_on_a_tied_bore_is_that_of_the_same_shape_in_one_body(tmp_pat
 
 
 @needs_solvers
+def test_bonds_that_overlap_at_a_square_corner_take_no_element_off(tmp_path):
+    """A block glued in an angle's corner on both legs: the bonds' regions overlap there, so some flat faces
+    are in both. A face and itself are not two neighbors on a round face: the elements behind stay."""
+    leg, thick, side = 20.0, 3.0, 12.0
+    solids = {"angle": cube([leg, W, thick]) + cube([thick, W, leg]), "block": cube([side, W, side])}
+    members = tuple(
+        Member(name, MaterialPart(name=name, description="", builder=lambda s=solid: s, material=STEEL), placed)
+        for (name, solid), placed in zip(solids.items(), (handle([0, 0, 0]), handle([thick, 0, thick])), strict=True)
+    )
+    end = thick + side + 1
+    below = Bond("angle", "block", Box((thick - 1, -1, thick - 1), (end, W + 1, thick + 1)), "")
+    beside = Bond("angle", "block", Box((thick - 1, -1, thick - 1), (thick + 1, W + 1, end)), "")
+    top = Box((0, -1, thick + side - 0.1), (end, W + 1, thick + side + 0.1), facing=(0, 0, 1))
+    spec = FemSpec(
+        load_cases=(LoadCase("push", "", (Force(top, (100.0, 0, 0)),), "test"),),
+        supports=(Support("floor", Box((-1, -1, -0.1), (leg + 1, W + 1, 0.1), facing=(0, 0, -1)), ""),),
+        default_displacement_limit_mm=None,
+        mesh_size_mm=2.5,
+    )
+    check = BondedCheck("corner", "", members, (below, beside), spec)
+    result = analyze(check, tmp_path, RunOptions(refine="never"), lambda _: None, exported(tmp_path, solids))
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    assert not [note for note in result.notes if "lay flat" in note]
+
+
+@needs_solvers
 def test_a_bond_whose_faces_are_mostly_too_far_apart_is_refused(tmp_path):
     """The upper layer tilts off the lower one, by 1 mm at the far end: glued near the wall only, it is not the
     joint that the check describes."""
