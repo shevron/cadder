@@ -38,6 +38,17 @@ B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → Ca
 gmsh is preferred because it gives the same mesh each time. fTetWild meshes anything closed, but
 differently on each run, so results near a limit may vary; the report says when it was used.
 
+gmsh remeshes a surface on a flat map of it. A closed wall much longer than it is round (a tube, a
+rod) has no usable map, so cadder splits it into strips and gives gmsh those as its surfaces. gmsh can
+split such walls itself (`ClassifySurfaces` with `forReparametrization`), but version 5.0 no longer does,
+and with it 4.15 fails on some brackets that it meshes otherwise. The split is the second attempt, and
+only for an STL whose curved walls have facets over 5 times the element size, so that the other parts
+keep their meshes and results.
+
+A mesher that reports success may still have lost the part: fTetWild may move the surface by 0.1 % of
+the diagonal, which on a 3.3 m tube is more than its 2.6 mm wall, and it returned 1 % of the tube. So
+`check_mesh` compares each mesh with the STL's volume and the size field.
+
 ### Two meshes
 
 A load case with a criterion between 0.6 and 1.6 of its limit is solved again on a mesh 1.6 times
@@ -72,6 +83,22 @@ mid-edge node of the finer mesh's face gets an extra node whose displacement is 
   together, before meshing and before each solve.
 - **Reactions are corrected.** CalculiX leaves an equation's forces out of the reactions of the nodes in it, and counts
   the load on a node into the force of its gap. `ccx.with_gap_forces` puts both right.
+
+### Bonds
+
+A `Bond` ties the nodes of one member to the faces of the other (CalculiX's `*TIE`). cadder decides what is tied, and
+gives CalculiX only that:
+
+| Rule | Because |
+|---|---|
+| Only nodes that lie on the other member's face | CalculiX also ties a node beyond the face's edge at times: one inside the bore of a tube, to its wall 18 mm away |
+| Of the member that has more such nodes | A tube's end on a plate: all of the tube's nodes lie on the plate, few of the plate's on the thin wall |
+| Only faces in each other's planes | A wall nearly square to another crosses its plane somewhere, and such stray faces send CalculiX's search astray |
+| `ADJUST=NO` | By default CalculiX moves the nodes onto the faces, which turned sound elements inside out ("nonpositive jacobian") |
+| A round face's tolerance grows with its facets | The facets of a coarse mesh leave gaps of up to 1 mm between round faces that fit |
+| Fewer than half of the nodes close enough: an error | A joint held at a few nodes is softer than the real one, and nothing else in the report shows it |
+
+A node that is tied across a gap keeps it: the gap moves as a rigid arm, so the joint has no slack.
 
 ## Verdicts
 

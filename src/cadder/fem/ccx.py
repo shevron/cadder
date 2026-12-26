@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cadder.fem.mesh import Mesh
+from cadder.fem.mesh import Mesh, TriFace
 from cadder.part import force_axis, push_axis
 from cadder.tools import find_ccx
 from cadder.types import Axes, Vec3
@@ -166,6 +166,15 @@ class Supports:
     #: a radial support's cylinder: its nodes are held along their radius only (``constrain`` is
     #: then all three axes, for the reactions)
     radial: Radial | None = None
+    #: the nodes of its region that another support holds instead of it (a radial support's: they
+    #: can't take its axes too)
+    shared: frozenset[int] = frozenset()
+
+    def own_nodes(self, face: TriFace) -> tuple[int, ...]:
+        """The nodes it holds of a boundary ``face`` in its region; empty for a face outside it, or
+        one that other supports hold altogether."""
+        own = tuple(n for n in face.nodes if n not in self.shared)
+        return own if self.nodes.issuperset(own) else ()
 
     @property
     def push_only(self) -> bool:
@@ -352,9 +361,14 @@ class Body:
     group: int = 0  #: bodies that nothing but contacts join have another number: they move on their own
 
 
+#: How far a tied node may be from the face it is tied to (mm), if both are flat; a node in contact
+#: likewise
+BOND_TOLERANCE_MM = 0.2
+
+
 @dataclass(frozen=True)
 class BondTie:
-    """Two bodies glued on a face: the ``nodes`` of one (the finer mesh) are tied to the
+    """Two bodies glued on a face: the ``nodes`` of one, which lie on the other, are tied to the
     ``faces`` of the other (element number from 1, face number 1-4 as CalculiX counts them)."""
 
     name: str
@@ -362,10 +376,8 @@ class BondTie:
     faces: tuple[tuple[int, int], ...]
     #: every node of the glued faces, of both members (inside the joint: no support holds them)
     glued: frozenset[int] = frozenset()
-
-
-#: How far a tied node may be from the face it is tied to (mm); a node in contact likewise
-BOND_TOLERANCE_MM = 0.2
+    #: how far the nodes may be from the faces (mm)
+    tolerance: float = BOND_TOLERANCE_MM
 
 
 @dataclass(frozen=True)
@@ -528,11 +540,11 @@ def write_input(
     supports, rigid ties, bonds, contacts (``joints``), nodal forces (on mesh nodes and on the ties' reference and
     rotation nodes) and body acceleration."""
     out = ["*NODE, NSET=ALL"]
-    out += [f"{n},{p[0]:.6g},{p[1]:.6g},{p[2]:.6g}" for n, p in mesh.nodes.items()]
+    out += [f"{n},{p[0]:.10g},{p[1]:.10g},{p[2]:.10g}" for n, p in mesh.nodes.items()]
     for tie in ties:
-        out += [f"{n},{tie.point[0]:.6g},{tie.point[1]:.6g},{tie.point[2]:.6g}" for n in _tie_nodes(tie)]
+        out += [f"{n},{tie.point[0]:.10g},{tie.point[1]:.10g},{tie.point[2]:.10g}" for n in _tie_nodes(tie)]
     for joint in joints:
-        out += [f"{g.gap_node}," + ",".join(f"{c:.6g}" for c in mesh.nodes[g.node]) for g in joint.gaps]
+        out += [f"{g.gap_node}," + ",".join(f"{c:.10g}" for c in mesh.nodes[g.node]) for g in joint.gaps]
     for index, body in enumerate(bodies):
         out.append(f"*ELEMENT, TYPE=C3D10, ELSET=E{index}")
         out += [f"{i + 1}," + ",".join(map(str, mesh.tets[i])) for i in body.elements]
@@ -542,7 +554,8 @@ def write_input(
     for index, bond in enumerate(bonds):
         out += [f"*SURFACE, NAME=BS{index}, TYPE=NODE", *(str(n) for n in sorted(bond.nodes))]
         out += [f"*SURFACE, NAME=BM{index}", *(f"{element},S{face}" for element, face in bond.faces)]
-        out += [f"*TIE, NAME=BOND{index}, POSITION TOLERANCE={BOND_TOLERANCE_MM:g}", f"BS{index},BM{index}"]
+        # ADJUST=NO: by default CalculiX moves the nodes onto the faces, which can turn an element inside out
+        out += [f"*TIE, NAME=BOND{index}, ADJUST=NO, POSITION TOLERANCE={bond.tolerance:g}", f"BS{index},BM{index}"]
     for index, support in enumerate(supports):
         out.append(f"*NSET, NSET=SUP{index}")
         out += [str(n) for n in sorted(support.nodes)]

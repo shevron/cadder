@@ -144,9 +144,10 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   hole's wall all round (`inner_radius` and `radius` a little either side of it, no `facing`),
   its `half_length` a little short of the hole's ends so that it takes no face of the part's flat
   sides; `constrain`, `pushes`, `preload`, `clearance_mm` and `stiffness_n_mm3` stay unset. A node
-  another support holds (the washer's, on the hole's rim) is left to that one. CalculiX holds the
-  nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in those
-  axes. The report's *Support reactions* give the force each support puts on the part.
+  another support holds (the washer's, on the hole's rim) is left to that one, and a face with such
+  a node bears on the pin through its others, so a wall one element high is held too. CalculiX
+  holds the nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in
+  those axes. The report's *Support reactions* give the force each support puts on the part.
 
   **Switching a fixed half-pin to it.** A pin held as a fixed `Support` on the half of the hole
   the load presses on (`Cylinder(..., facing=...)`) also stops the part turning on it, so it takes
@@ -209,7 +210,11 @@ not when the support has play: a larger load closes more of the gap. A small par
 pictures.
 
 **Meshing.** gmsh meshes the cleaned STL, retrying with other settings (3D algorithm, sizes 10 %
-larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. If every setting fails,
+larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. A **long round tube or rod**
+is meshed on a second try: gmsh can remesh its wall only after cadder splits it into strips
+(without that it fails, or leaves elements as long as the part). Every mesh is checked before it is
+used: one whose volume is over 25 % off the part's, or with over 25 % of its volume in elements more
+than 5 times the size asked for, counts as failed. If every setting fails,
 gmsh tries again on the STL with its *needle triangles* collapsed: edges are collapsed wherever
 that moves the surface by less than 0.001 mm (manifold3d's `simplify`). Last comes **fTetWild**
 (the `pytetwild` package), which meshes any closed surface (it may move sharp edges by up to
@@ -425,11 +430,13 @@ BondedCheck(
   element size near loads and supports (default: the spec's).
 - **Bonds** glue two members where both have faces inside the bond's region that face each other
   (opposite outward normals): give a thin box around the glued face. They are tied there: no
-  slip and no gap, as a glue line that holds (CalculiX's `*TIE`: the nodes of the finer mesh
-  follow the faces of the coarser one; nodes beyond the other's edge stay free, and the report
-  says how many). A node a support holds is not tied as well. Two members may have several bonds (a
-  plate welded on three sides); the report numbers them in order (`plate-tube #1`, `#2`), as
-  `cadder part NAME` does with their descriptions.
+  slip and no gap, as a glue line or a weld that holds (CalculiX's `*TIE`: the nodes of one member that lie on
+  the other follow its faces; the report says how many). A node a support holds is not tied as well. Two
+  members may have several bonds (a plate welded on three sides); the report numbers them in order
+  (`plate-tube #1`, `#2`), as `cadder part NAME` does with their descriptions.
+- **How close:** flat faces within 0.2 mm. Round faces that fit each other may be further apart, by the gap their
+  facets leave. If less than half of the nodes where the members lie over each other are that close, the check
+  stops with an error, as the joint would be softer than it is: use a finer mesh, or close the gap in the model.
 - **Loads, supports and limits** are an ordinary `FemSpec` in the check's frame; a region acts on
   the faces of every member it covers, and a rigid body's seats may span members. A spec
   has one set of supports, so load cases that need other supports are another check.

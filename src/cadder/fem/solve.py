@@ -134,6 +134,8 @@ class Solved:
     #: the glued faces of each bond, its first member's and its second's, by label
     #: (``"bond <first>-<second>"``, numbered where several have that name)
     bonded: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
+    #: how many nodes tie each bond, by the same label
+    tied_nodes: dict[str, int] = dataclasses.field(default_factory=dict)
     #: the supports as applied, before any contact was found: each one's whole region
     regions: list[Supports] = dataclasses.field(default_factory=list)
     #: the contact as the screws' preloads alone left it (``None``: no preload)
@@ -207,7 +209,9 @@ def update_contact(
     its clearance, if it has play), each along the direction it pushes there (see :func:`push_directions`).
     Contact is judged per face (the net force on its nodes, each node's force shared among its
     faces in contact), not per node: under an even pressure a quadratic face's corner and
-    mid-edge nodes carry forces of opposite sign. Equal to ``active`` once contact is found."""
+    mid-edge nodes carry forces of opposite sign. A face with some nodes that another support holds
+    is judged by the others (see :meth:`~cadder.fem.ccx.Supports.own_nodes`). Equal to ``active``
+    once contact is found."""
     updated = []
     for support, current in zip(supports, active, strict=True):
         if not support.push_only:
@@ -215,7 +219,7 @@ def update_contact(
             continue
         toward = push_directions(mesh, support)
         held = held_along(support, supports)
-        faces = [f.nodes for f in mesh.faces if support.nodes.issuperset(f.nodes)]
+        faces = [own for f in mesh.faces if (own := support.own_nodes(f))]
         touching = [f for f in faces if current.nodes.issuperset(f)]
         shares: dict[int, int] = {}
         for face in touching:
@@ -448,8 +452,8 @@ def _take_contact(
     taken = {
         n
         for f in mesh.faces
-        if support.nodes.issuperset(f.nodes) and sum(into[n] for n in f.nodes) / len(f.nodes) > least
-        for n in f.nodes
+        if (own := support.own_nodes(f)) and sum(into[n] for n in own) / len(own) > least
+        for n in own
     }
     if support.clearance or support.stiffness:  # as in update_contact
         taken -= held_along(support, supports)
@@ -468,14 +472,16 @@ def map_contact(
         if not support.push_only:
             mapped.append(support)
             continue
-        coarse_faces = [f for f in coarse.faces if region.nodes.issuperset(f.nodes)]
-        fine_faces = [f for f in fine.faces if support.nodes.issuperset(f.nodes)]
+        coarse_faces = [f for f in coarse.faces if region.own_nodes(f)]
+        fine_faces = [f for f in fine.faces if support.own_nodes(f)]
         nodes: set[int] = set()
         if coarse_faces and fine_faces:
-            active = np.array([touching.nodes.issuperset(f.nodes) for f in coarse_faces])
+            active = np.array([bool(touching.own_nodes(f)) for f in coarse_faces])
             centroids = np.array([f.centroid for f in coarse_faces])
             nearest = _nearest(np.array([f.centroid for f in fine_faces]), centroids)
-            nodes = {n for face, on in zip(fine_faces, active[nearest], strict=True) if on for n in face.nodes}
+            nodes = {
+                n for face, on in zip(fine_faces, active[nearest], strict=True) if on for n in support.own_nodes(face)
+            }
         held = held_along(support, supports)
         nodes |= support.nodes & held
         if support.clearance or support.stiffness:  # as in update_contact
@@ -635,10 +641,9 @@ def solve_cases(
     supports = [dataclasses.replace(s, nodes=s.nodes - tied) for s in supports]
     # a radial support's nodes take cylindrical axes: a node another support holds stays that one's
     supports = [
-        dataclasses.replace(s, nodes=s.nodes.difference(*(o.nodes for o in supports if o is not s)))
-        if s.radial is not None
-        else s
+        s if s.radial is None else dataclasses.replace(s, nodes=s.nodes - others, shared=s.nodes & others)
         for s in supports
+        for others in [frozenset().union(*(o.nodes for o in supports if o is not s))]
     ]
     # a node held by a support or a rigid body is not tied as well (CalculiX can't do both)
     held = set().union(*(s.nodes for s in supports), *(t.nodes for t in ties))
