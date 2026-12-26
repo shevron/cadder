@@ -15,7 +15,7 @@ from cadder.miters import Miter, describe
 from cadder.outlines import Outline
 
 #: bumped when the data of :func:`plan_dict` changes in a way a client must know about
-SCHEMA = 1
+SCHEMA = 2
 
 
 def mm(value: float) -> str:
@@ -150,6 +150,7 @@ def plan_dict(plan: CutPlan, part_id: Callable[[str], str] = lambda name: name) 
     return {
         "schema": SCHEMA,
         "name": plan.name,
+        "request": None if plan.request is None else plan.request.to_dict(),
         "problems": list(plan.problems),
         "notes": list(plan.notes),
         "total_cost": plan.total_cost,

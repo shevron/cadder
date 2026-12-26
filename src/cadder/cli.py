@@ -23,6 +23,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder diff [A [B]]          # parts changed between git revisions
     cadder plates ASSEMBLY       # an assembly's printed parts laid out on print beds → plates/
     cadder cutlist ASSEMBLY      # an assembly's cut stock and sheet parts → cutlist/
+    cadder cutplan ASSEMBLY      # what stock to buy and how to cut it → cutplan/ (--part, --done: some parts)
     cadder bom [ASSEMBLY]        # bill of materials of the root assembly, sub-assemblies included
     cadder drilling [NAMES]      # drilling templates of the project's boards → drawings/
     cadder docs [SOURCE]         # the booklet (Markdown in booklet/) as HTML and PDF → build/docs/
@@ -47,7 +48,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -60,6 +61,9 @@ from cadder.render import CLOSE_UP_SIZE, export_stls, render_close_ups, render_p
 from cadder.scaffold import run_init
 from cadder.tools import fem_tool_lines
 from cadder.types import Vec3
+
+if TYPE_CHECKING:
+    from cadder.cutplan import CutRequest
 
 
 def reports_errors[**P](command: Callable[P, None]) -> Callable[P, None]:
@@ -666,7 +670,7 @@ def _cutlist_command(
     assemblies = project.assemblies()
     if assembly not in assemblies:
         raise typer.BadParameter(f"no assembly {assembly!r}; there are: {', '.join(sorted(assemblies))}")
-    rows = cut_list(assemblies[assembly].model())
+    rows = cut_list(assemblies[assembly].model(), project.ledger())
     for path in write_cut_list(rows, out or project.path("cutlist"), assembly):
         typer.echo(f"wrote {shown(project, path)}")
     typer.echo(cut_list_text(rows), nl=False)
@@ -698,14 +702,46 @@ def _docs_command(
 
 def _cutplan_command(
     ctx: typer.Context,
-    assembly: Annotated[str, typer.Argument(help="The assembly whose cut parts to plan.")],
+    assembly: Annotated[
+        str | None, typer.Argument(help="The assembly whose cut parts to plan (optional with --request).")
+    ] = None,
+    parts: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--part",
+            metavar="PART[=COUNT]",
+            help="Cut only this part, by IPN or name (repeat for more; no count: all the assembly has).",
+        ),
+    ] = None,
+    done: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--done", metavar="PART[=COUNT]", help="Leave out this part, which is cut already (repeat for more)."
+        ),
+    ] = None,
+    request_file: Annotated[
+        str | None,
+        typer.Option(
+            "--request",
+            metavar="FILE",
+            help="Read the request from a JSON file (-: stdin); other options override it.",
+        ),
+    ] = None,
+    name: Annotated[
+        str | None,
+        typer.Option(help="Name of the plan and its files (default: ASSEMBLY, or ASSEMBLY-partial for some parts)."),
+    ] = None,
     out: OutDir = None,
     paper: Annotated[str, typer.Option(help="Paper of the PDF: a4, a3 or letter (landscape).")] = "a4",
     kerf: Annotated[
         float | None, typer.Option(help="The saw's kerf in mm, for all stock (default: each stock's).")
     ] = None,
-    seed: Annotated[int, typer.Option(help="Seed of the search: the same seed gives the same plan.")] = 0,
-    effort: Annotated[int, typer.Option(help="Restarts of the search (more: slower, maybe fewer bars).")] = 100,
+    seed: Annotated[
+        int | None, typer.Option(help="Seed of the search: the same seed gives the same plan (default: 0).")
+    ] = None,
+    effort: Annotated[
+        int | None, typer.Option(help="Restarts of the search (more: slower, maybe fewer bars; default: 100).")
+    ] = None,
     default_bar: Annotated[
         float | None, typer.Option(help="Length (mm) of bars for stock that Project.stock does not list.")
     ] = None,
@@ -713,8 +749,9 @@ def _cutplan_command(
         str | None, typer.Option(help="Size (LENGTHxWIDTH, mm) of sheets for stock that Project.stock does not list.")
     ] = None,
     strips: Annotated[
-        bool, typer.Option(help="Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width.")
-    ] = False,
+        bool | None,
+        typer.Option(help="Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width."),
+    ] = None,
     inventory_file: Annotated[
         Path | None, typer.Option("--inventory", help="Leftover stock to cut first (default: Project.inventory).")
     ] = None,
@@ -730,53 +767,59 @@ def _cutplan_command(
 
     Bars cut to length and rectangles cut from sheet (by cuts through the whole sheet, in an order
     the plan gives). Writes <assembly>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/.
+    --part and --done plan some of the parts, into <assembly>-partial.*.
     The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file,
     which the plan cuts first. With an inventory, <assembly>.inventory.toml is the inventory after the
     plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
     """
-    from cadder.cutlist import cut_list
     from cadder.cutplan import (
         PAPERS,
-        PlanOptions,
+        RequestError,
         parse_sheet_size,
-        plan,
         plan_dict,
         plan_pdf,
+        plan_request,
         plan_text,
         write_cut_plan,
     )
     from cadder.cutplan.inventory import inventory_toml, load_inventory
 
     project: Project = ctx.obj
-    assemblies = project.assemblies()
-    if assembly not in assemblies:
-        raise typer.BadParameter(f"no assembly {assembly!r}; there are: {', '.join(sorted(assemblies))}")
     if paper not in PAPERS:
         raise typer.BadParameter(f"paper {paper!r}: one of {', '.join(PAPERS)}")
-    try:
-        sheet_size = None if default_sheet is None else parse_sheet_size(default_sheet)
-    except ValueError as error:
-        raise typer.BadParameter(str(error)) from None
-    options = PlanOptions(
-        kerf_mm=kerf, seed=seed, effort=effort, default_bar_mm=default_bar, default_sheet_mm=sheet_size, strips=strips
-    )
     inventory_path = inventory_file or project.inventory_path()
     if update_inventory and (as_json or inventory_path is None):
         raise typer.BadParameter(
             "--update-inventory needs an inventory file (--inventory, or Project.inventory), not --json"
         )
     try:
+        request = _cut_request(
+            request_file,
+            parts,
+            done,
+            strips,
+            assembly=assembly,
+            name=name,
+            kerf_mm=kerf,
+            seed=seed,
+            effort=effort,
+            default_bar_mm=default_bar,
+            default_sheet_mm=None if default_sheet is None else parse_sheet_size(default_sheet),
+        )
         leftovers = () if inventory_path is None else load_inventory(inventory_path)
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
-    found = plan(cut_list(assemblies[assembly].model()), project.stock(), options, assembly, leftovers)
+    try:
+        found = plan_request(project, request, leftovers)
+    except RequestError as error:
+        raise typer.BadParameter(str(error)) from None
     keeps_inventory = inventory_path is not None
     if as_json:
         typer.echo(json.dumps(plan_dict(found), indent=2, ensure_ascii=False))
     else:
         pdf = plan_pdf(found, paper)
         for path in write_cut_plan(
-            found, out or project.path("cutplan"), assembly, pdf, leftovers if keeps_inventory else None
+            found, out or project.path("cutplan"), found.name, pdf, leftovers if keeps_inventory else None
         ):
             typer.echo(f"wrote {shown(project, path)}")
         typer.echo(plan_text(found), nl=False)
@@ -788,6 +831,30 @@ def _cutplan_command(
         inventory_path.parent.mkdir(parents=True, exist_ok=True)
         inventory_path.write_text(inventory_toml(found.inventory_after(leftovers)))
         typer.echo(f"updated {shown(project, inventory_path)}")
+
+
+def _cut_request(
+    source: str | None, parts: list[str] | None, done: list[str] | None, strips: bool | None, **options: Any
+) -> CutRequest:
+    """The request of ``cadder cutplan``: the JSON of ``source`` (a file, or ``-``: stdin), if there is
+    one, with the options that are given (not ``None``) in place of its own."""
+    from cadder.cutplan import CutRequest, CuttingRules, Layout, PartCount, RequestError
+
+    given = {name: value for name, value in options.items() if value is not None}
+    if parts or done:  # a choice of parts replaces the file's
+        given["parts"] = tuple(PartCount.parse(text) for text in parts or ())
+        given["done"] = tuple(PartCount.parse(text) for text in done or ())
+    if strips is not None:
+        given["cutting"] = CuttingRules(Layout.RIP_FIRST if strips else Layout.FREE)
+    if source is None:
+        if "assembly" not in given:
+            raise RequestError("name an assembly, or give a --request")
+        return CutRequest(**given)
+    try:
+        text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    except OSError as error:
+        raise RequestError(f"can't read the request {source}: {error.strerror}") from None
+    return replace(CutRequest.from_json(text, given.get("assembly")), **given)
 
 
 def _bom_command(

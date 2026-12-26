@@ -59,7 +59,7 @@ How BOMs work and why is in their [design](../design/bom.md).
 ## Cut list
 
 `cadder cutlist ASSEMBLY` lists the `CUT` and `SHEET` parts with their stock, material, length or outline
-and count, grouped by stock, with each stock's total length or area. It writes `cutlist/<assembly>.csv` and
+count and IPN, grouped by stock, with each stock's total length or area. It writes `cutlist/<assembly>.csv` and
 `.txt`. It says what is needed, not how to cut it.
 
 ## Cut plan
@@ -98,6 +98,52 @@ It writes into `cutplan/`:
 - **Stock with no spec** is a problem and the command exits with 1. `--default-bar` and `--default-sheet`
   give a size for a quick look.
 - **The same input gives the same plan.** `--effort` searches longer, `--seed` elsewhere.
+
+### Some of the parts
+
+Some parts are cut already, or a few came out wrong and are needed again:
+
+```bash
+cadder cutplan cabinet --part CUST-SHT-SHELF=2 --part side_panel   # only these
+cadder cutplan cabinet --done CUST-SHT-SHELF=3                     # everything but these
+```
+
+- **A part is named** by its IPN or its name, as `cadder cutlist` prints them. Without a count, `--part` cuts as many
+  as the assembly has, and `--done` leaves out all of them.
+- `--part` may ask for more than the assembly has, for spares.
+- Pieces keep the numbers they have in the full plan.
+- The files are `cutplan/<assembly>-partial.*`, so the full plan's stay. `--name` gives another name.
+
+### A plan from JSON
+
+An agent or a script can ask for a plan as JSON, from a file or from stdin (`-`), and read it as JSON:
+
+```bash
+cadder cutplan --request request.json --json
+```
+
+```json
+{
+  "assembly": "cabinet",
+  "parts": [{"part": "CUST-SHT-SHELF", "count": 2}, {"part": "side_panel"}],
+  "kerf_mm": 3.2,
+  "cutting": {"layout": "rip-first"}
+}
+```
+
+| Field | Same as |
+|---|---|
+| `assembly` | The argument; the only one that is required |
+| `parts`, `done` | `--part`, `--done`: lists of `part` and, if wanted, `count`. Give one of the two |
+| `name` | `--name` |
+| `cutting.layout` | `"free"`, or `"rip-first"` for `--strips` |
+| `kerf_mm`, `seed`, `effort` | `--kerf`, `--seed`, `--effort` |
+| `default_bar_mm`, `default_sheet_mm` | `--default-bar`, `--default-sheet` (a list of two sizes) |
+
+Options given with `--request` override its fields; `--part` or `--done` replaces its whole choice of parts. A field or a
+part that is not known is an error. The plan's JSON holds the `request` it was made from, to repeat or change it.
+
+In Python, `cadder.cutplan.plan_request(project, CutRequest(...))` does the same.
 
 ### Leftovers
 

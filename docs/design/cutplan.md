@@ -7,20 +7,30 @@ sheet, in what order, and where the saw goes (C19). Code: `cadder.cutplan`, on t
 ## Layers
 
 ```
-cut_list(model) ─┐
-Project.stock ───┼─► plan() ─► CutPlan ─► text · CSV · JSON · PDF
-inventory ───────┘
+command line · JSON · Python ─► CutRequest ─► plan_request() ─┐
+                                                             │
+cut_list(model), the parts asked for ─┐                      │
+Project.stock ────────────────────────┼─► plan() ◄───────────┘
+inventory ────────────────────────────┘     │
+                                            └─► CutPlan ─► text · CSV · JSON · PDF
 ```
 
 | Module | Does |
 |---|---|
+| `request` | What is asked, as data that converts from and to JSON (`CutRequest`) |
+| `service` | `plan_request`: looks up the request's assembly, parts and stock in the project, and has them planned |
 | `spec` | The stock catalog: sizes sold, kerf, trim, grain, prices (`BarSpec`, `SheetSpec`) |
 | `inventory` | The file of leftovers from earlier jobs |
 | `bars`, `interlock`, `sheets` | The packers |
-| `plan`, `model` | Rows and catalog in, a `CutPlan` of plain frozen data out |
+| `plan`, `plan_bars`, `plan_sheets`, `model` | Rows and catalog in, a `CutPlan` of plain frozen data out |
 | `report`, `draw` | The plan as text, CSV, data and PDF |
 
-- **The logic does no I/O.** Every output is a function of the plan that returns text, bytes or a dict;
+- **Every interface makes a request.** The command line only turns its options into a `CutRequest`, so a web page or an
+  agent that sends one gets the same plan. The plan's JSON holds the request.
+- **A wrong request is an error, not a guess:** an unknown field or part raises `RequestError` with the names like it.
+- **A piece's number is its row on the assembly's whole cut list,** so the drawings of a partial plan agree with the full
+  one's.
+- **The logic does no I/O,** but for `service`, which reads the project's inventory if it is not given one. Every output is a function of the plan that returns text, bytes or a dict;
   only the writers and the command line touch files. A web page can use the same functions.
 - **The JSON is a contract** (`plan_dict`, with a `schema` number): it holds all that is needed to draw
   a board.
@@ -69,4 +79,5 @@ Nesting of free outlines, toolpaths, edge banding, vendors' prices.
 
 ## Open proposals
 
-[The cut plan in the studio](../rfc/cutplan-studio.md).
+- [Requests: chosen parts, stock on hand and the way of cutting](../rfc/cutplan-requests.md)
+- [The cut plan in the studio](../rfc/cutplan-studio.md)

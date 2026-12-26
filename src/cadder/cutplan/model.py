@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from cadder.cutplan.inventory import Leftover, merge, subtract
+from cadder.cutplan.request import CutRequest
 from cadder.cutplan.spec import BarLength, BarSpec, SheetSize, SheetSpec
 from cadder.miters import NO_MITER, Miter
 from cadder.outlines import Outline
@@ -331,6 +332,7 @@ class CutPlan:
     problems: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     options: PlanOptions = PlanOptions()
+    request: CutRequest | None = None  #: what was asked, if the plan was made from a request
 
     def purchase(self) -> list[PurchaseLine]:
         """The stock to buy, by stock and size (not what is cut from stock on hand)."""

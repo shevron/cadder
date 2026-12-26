@@ -131,7 +131,7 @@ def test_the_same_inputs_give_the_same_plan_and_pdf():
 def test_the_plan_as_data_is_json_and_a_client_can_redraw_the_bars_from_it():
     found = plan(_rows(("a", 780, 4), ("b", 1180, 3)), _catalog(BarLength(3000, 12), kerf_mm=3), name="demo")
     data = json.loads(json.dumps(plan_dict(found, lambda name: f"id-{name}")))
-    assert data["schema"] == 1 and data["name"] == "demo" and data["problems"] == []
+    assert data["schema"] == 2 and data["name"] == "demo" and data["problems"] == []
     rebuilt = [
         (piece["part"], piece["start_mm"], piece["length_mm"])
         for board in data["groups"][0]["boards"]
