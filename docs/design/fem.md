@@ -64,6 +64,26 @@ released, faces that press are added, and it repeats until nothing changes. A st
 part free to move is never solved. The contact found on a coarse mesh starts the search on the finer
 one.
 
+Members of a bonded check that press on each other (a `Contact`, module `contact`) join the same search. Each
+mid-edge node of the finer mesh's face gets an extra node whose displacement is its gap to the other member's face
+(CalculiX's `*EQUATION`):
+
+| The gap is | Which means |
+|---|---|
+| Held at zero | In contact, or a rigid fastening |
+| On a spring | An elastic contact, or a fastening with a stiffness |
+| Free | Open |
+
+- **Only mid-edge nodes,** because an even pressure on a quadratic face acts on them alone. So every gap in contact
+  carries a force of the same sign, and each is judged alone.
+- **Not CalculiX's `*CONTACT PAIR`.** It gave the same result for two beams pressed together, but did not converge
+  where one lifts off, it would be a search inside the one for the supports, and it does not notice a member that is
+  free to move.
+- **Members that contacts join are bodies of their own:** `mobility` looks at the rigid motions of all of them
+  together, before meshing and before each solve.
+- **Reactions are corrected.** CalculiX leaves an equation's forces out of the reactions of the nodes in it, and counts
+  the load on a node into the force of its gap. `ccx.with_gap_forces` puts both right.
+
 ## Verdicts
 
 PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails
@@ -111,9 +131,9 @@ names.
 
 - **`AssemblyCheck`** adds the recorded displacements of several parts and the play between them. It
   solves nothing.
-- **`BondedCheck`** (C12) solves glued parts in one model. Each member has its own mesh and material,
-  tied on the glued faces with CalculiX's `*TIE`, because an STL doesn't tell which faces two parts
-  share.
+- **`BondedCheck`** (C12) solves joined parts in one model. Each member has its own mesh and material.
+  Glued faces are tied with CalculiX's `*TIE`, because an STL doesn't tell which faces two parts
+  share; members that slide and lift are joined by [contacts](#contact).
 
 ## Tools
 

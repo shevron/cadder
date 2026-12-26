@@ -146,4 +146,4 @@ from data to an assembly: Python is the only source.
 
 A part's FEM check holds its neighbors rigid. Two things in `cadder.assembly` cover what that misses:
 `AssemblyCheck` adds up the deflections of several parts and the play between them, and `BondedCheck`
-solves glued parts in one model ([`fem.md`](fem.md)).
+solves joined parts (glued, or pressing on each other) in one model ([`fem.md`](fem.md)).
