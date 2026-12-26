@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import demo
+import numpy as np
 import pytest
 from demo.project import LIBRARY, PROJECT
 from typer.testing import CliRunner
@@ -18,8 +19,9 @@ from cadder.cad import Solid, cube, cylinder, export
 from cadder.cli import make_app
 from cadder.fem import runner as fem_runner
 from cadder.fem.applied import SpecError
-from cadder.fem.ccx import write_input
-from cadder.fem.mesh import Mesh, SizeField
+from cadder.fem.ccx import read_frd, write_input
+from cadder.fem.evaluate import von_mises
+from cadder.fem.mesh import Mesh, SizeField, quadratic_mesh, read_msh
 from cadder.fem.report import markdown, status_lines
 from cadder.fem.result import FemResult
 from cadder.fem.runner import RunOptions, analyze, run_checks
@@ -509,6 +511,100 @@ def test_round_faces_that_fit_are_tied_all_round_though_their_facets_leave_a_gap
     assert moved_by_calculix(tmp_path / check.name) < 0.01
     turns = sorted(math.degrees(math.atan2(y, x)) for x, y, _ in tied_nodes(tmp_path / check.name))
     assert max(b - a for a, b in zip(turns, [*turns[1:], turns[0] + 360], strict=True)) < 25  # no arc is left out
+
+
+BORE, PIN_LENGTH, HUB, HUB_WIDTH = 10.0, 50.0, 15.0, 80.0
+
+
+def pin_in_plate() -> tuple[BondedCheck, dict[str, Solid], MaterialPart]:
+    """A pin welded in a plate's hole and pushed sideways at its end, each part's solid by name, and the
+    same shape as one part."""
+    hole = cylinder(r=BORE, h=HUB + 2).translate([0, 0, -1])
+    solids = {
+        "plate": cube([HUB_WIDTH, HUB_WIDTH, HUB]).translate([-HUB_WIDTH / 2, -HUB_WIDTH / 2, 0]) - hole,
+        "pin": cylinder(r=BORE, h=PIN_LENGTH).rotate([0, 0, 7]),  # its facets don't line up with the hole's
+    }
+    edge = Box((-HUB_WIDTH / 2 - 0.1, -HUB_WIDTH, -1), (-HUB_WIDTH / 2 + 0.1, HUB_WIDTH, HUB + 1), facing=(-1, 0, 0))
+    end = Cylinder((0, 0, PIN_LENGTH), (0, 0, 1), BORE + 1, 0.1, facing=(0, 0, 1))
+    spec = FemSpec(
+        load_cases=(LoadCase("push", "", (Force(end, (0, 3000.0, 0)),), "test"),),
+        supports=(Support("edge", edge, ""),),
+        default_displacement_limit_mm=None,
+        mesh_size_mm=2.5,
+    )
+    solids["whole"] = solids["plate"] + solids["pin"]
+    parts = {
+        name: MaterialPart(
+            name=name,
+            description="",
+            builder=lambda solid=solid: solid,
+            material=STEEL,
+            material_axis=(0, 0, 1),
+            fem=spec if name == "whole" else None,
+        )
+        for name, solid in solids.items()
+    }
+    bond = Bond("plate", "pin", Cylinder((0, 0, HUB / 2), (0, 0, 1), BORE + 0.5, HUB / 2, BORE - 0.5), "")
+    members = (Member("plate", parts["plate"]), Member("pin", parts["pin"], mesh_size_mm=4))
+    return BondedCheck("pin_in_plate", "", members, (bond,), spec), solids, parts["whole"]
+
+
+def with_flat_elements(mesh: Mesh) -> Mesh:
+    """``mesh`` with elements laid on the plate's bore, each over two facets that meet away from its rims, as
+    a mesher leaves some."""
+    third: dict[frozenset[int], list[int]] = {}
+    for face in mesh.faces:
+        a, b, c = face.nodes[:3]
+        for ends, other in (((a, b), c), ((b, c), a), ((c, a), b)):
+            third.setdefault(frozenset(ends), []).append(other)
+    tets, used = [tet[:4] for tet in mesh.tets], set[int]()
+    for edge, others in third.items():
+        corners = (*edge, *others)
+        points = [mesh.nodes[n] for n in corners]
+        x, y, z = ((p + q) / 2 for p, q in zip(*points[2:], strict=True))
+        on_bore = all(abs(math.hypot(*p[:2]) - BORE) < 0.05 for p in points)
+        turned = math.hypot(x, y) < BORE - 0.03  # not two halves of a flat facet
+        if on_bore and turned and 4 < z < HUB - 4 and not used.intersection(corners):
+            used.update(corners)
+            tets.append(corners)
+    assert len(tets) > len(mesh.tets)
+    numbers = {n: index for index, n in enumerate(mesh.nodes)}
+    connected = np.array([[numbers[n] for n in tet] for tet in tets], dtype=np.int32)
+    return quadratic_mesh(np.array(list(mesh.nodes.values())), connected, mesh.size)
+
+
+@needs_solvers
+def test_the_stress_on_a_tied_bore_is_that_of_the_same_shape_in_one_body(tmp_path, monkeypatch):
+    """A mesher may leave elements that lie flat on a round face. Tied to the pin there, their stress was over ten
+    times that of one body and governed the check; without them the plate's strength is as in one body."""
+    check, solids, whole = pin_in_plate()
+    stls = exported(tmp_path, solids)
+    make_mesh = fem_runner.mesh_stl
+
+    def leaves_flat_elements(stl: Path, sizes: SizeField, work: Path, name: str, first: int = 0) -> Mesh:
+        mesh = make_mesh(stl, sizes, work, name, first)
+        return with_flat_elements(mesh) if name.endswith("_plate") else mesh
+
+    options = RunOptions(refine="never", graded=False)
+    analyze(whole, tmp_path, options, lambda _: None, stls["whole"])
+    monkeypatch.setattr(fem_runner, "mesh_stl", leaves_flat_elements)
+    result = analyze(check, tmp_path, options, lambda _: None, stls)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    assert any("lay flat on a round bonded face" in note for note in result.notes), result.notes
+
+    mesh = read_msh(tmp_path / "whole" / "final.msh", 2.5)
+    stress = read_frd(tmp_path / "whole" / "final_push.frd").stress
+    left_out = 1.5 * 2.5
+    beside = [
+        n
+        for n, (x, y, z) in mesh.nodes.items()
+        for off in [math.hypot(x, y) - BORE]
+        if -0.3 < off < 6 and z < HUB + 0.01 and math.hypot(off, min(z, HUB - z)) >= left_out
+    ]
+    expected = float(von_mises(np.array([stress[n] for n in beside])).max())
+    row = next(c for c in result.criteria if c.name == "strength/plate/push")
+    judged = re.search(r"von Mises ([\d.]+) MPa", row.detail)
+    assert judged is not None and float(judged[1]) == pytest.approx(expected, rel=0.3), (row.detail, expected)
 
 
 @needs_solvers

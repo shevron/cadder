@@ -147,6 +147,8 @@ class Solved:
     bonded: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
     #: how many nodes tie each bond, by the same label
     tied_nodes: dict[str, int] = dataclasses.field(default_factory=dict)
+    #: how many flat elements were taken off the glued faces (see :func:`cadder.fem.contact.flat_elements`)
+    flat_elements: int = 0
     #: the bonds beside which strength is judged from a fixed distance, by the same label
     fixed_edges: dict[str, FixedEdge] = dataclasses.field(default_factory=dict)
     #: the supports as applied, before any contact was found: each one's whole region

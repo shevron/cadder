@@ -110,6 +110,26 @@ def facet_gap(mesh: Mesh, faces: Sequence[TriFace]) -> float:
     return gap
 
 
+def flat_elements(mesh: Mesh, faces: Sequence[TriFace]) -> set[int]:
+    """The elements (their places in ``mesh.tets``) that lie flat on a smooth patch of ``faces``: two of their faces
+    are in it, so all their corners are too. Tied there, such an element is stretched across next to no thickness."""
+    around: dict[int, list[TriFace]] = {}
+    for face in faces:
+        for n in face.nodes[3:]:
+            around.setdefault(n, []).append(face)
+    smooth = {
+        n
+        for n, pair in around.items()
+        if len(pair) == 2 and float(np.dot(pair[0].normal, pair[1].normal)) >= math.cos(MAX_FACET_TURN)
+    }
+    owners: dict[int, list[int]] = {}
+    for index, tet in enumerate(mesh.tets):
+        for n in tet[4:]:
+            if n in smooth:
+                owners.setdefault(n, []).append(index)
+    return {found[0] for found in owners.values() if len(found) == 1}
+
+
 def nodes_on(
     mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], region: Region | None, tolerance: float
 ) -> frozenset[int]:

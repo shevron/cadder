@@ -5,7 +5,7 @@ import json
 import math
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
@@ -647,6 +647,24 @@ def patch_edge_nodes(faces: Sequence[TriFace]) -> set[int]:
         if n == 1:
             edge |= key | {mids[key]}
     return edge
+
+
+def without_elements(mesh: Mesh, dropped: Collection[int]) -> Mesh:
+    """``mesh`` without the elements at these places in ``mesh.tets``: the faces they shared with others are on its
+    boundary instead of theirs, and nodes of no other element are gone."""
+    tets = [tet for index, tet in enumerate(mesh.tets) if index not in dropped]
+    sides: dict[frozenset[int], tuple[int, ...]] = {}
+    for index in dropped:
+        t = mesh.tets[index]
+        for corners in ((0, 1, 2, 4, 5, 6), (0, 1, 3, 4, 8, 7), (1, 2, 3, 5, 9, 8), (0, 2, 3, 6, 9, 7)):
+            side = tuple(t[i] for i in corners)
+            key = frozenset(side[:3])
+            if sides.pop(key, None) is None:  # one that two dropped elements share is on neither's outside
+                sides[key] = side
+    kept = [face for face in mesh.faces if sides.pop(frozenset(face.nodes[:3]), None) is None]
+    used = {n for tet in tets for n in tet}
+    nodes = {n: position for n, position in mesh.nodes.items() if n in used}
+    return Mesh(nodes, tets, kept + _oriented_faces(nodes, tets, list(sides.values())), mesh.size, mesh.strategy)
 
 
 def merge_meshes(meshes: Sequence[Mesh]) -> tuple[Mesh, list[Mesh], list[range]]:

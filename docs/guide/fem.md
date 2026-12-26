@@ -445,6 +445,10 @@ BondedCheck(
   material), away from the edges of loaded and supported patches and from each bond's outline
   (where a glued part ends on the other: a re-entrant corner, whose peak grows as the mesh gets
   finer). Displacement limits look at the nodes of every member in their region.
+- **On the bonded faces** stress is judged too, beyond that strip. The mesh is only made fine near loads and supports:
+  beside a bond far from them, elements may be larger than the wall is thick, and the stress on the bonded face far
+  too high (three times, in a round hole through a tube's wall). If such a point governs and its peak changes much between
+  the meshes, repeat the check with a finer mesh at that bond before changing the part.
 - **Beside a weld:** see [below](#strength-beside-a-weld).
 - **Running:** `cadder fem NAME` and `cadder part NAME --json` take a check's name; results go to
   `fem/results/NAME/` (`member_<member>.stl` placed, `part_<part>.stl` as exported, one mesh per

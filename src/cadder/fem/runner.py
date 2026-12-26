@@ -33,7 +33,7 @@ from cadder.fem.ccx import (
     scaled_limit,
     size_limit,
 )
-from cadder.fem.contact import bond_outline, contact_joint, facet_gap, facing, nodes_on
+from cadder.fem.contact import bond_outline, contact_joint, facet_gap, facing, flat_elements, nodes_on
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -61,6 +61,7 @@ from cadder.fem.mesh import (
     mesh_stl,
     nodes_in_region,
     patch_edge_nodes,
+    without_elements,
 )
 from cadder.fem.mobility import Members, mechanism, moving_members
 from cadder.fem.quick import quick_refusal
@@ -206,6 +207,14 @@ def _faces_that_meet[T: (Bond, Contact)](
     return found
 
 
+def _flat_on_bonds(views: Sequence[Mesh], bonded: Sequence[Meeting[Bond]]) -> list[set[int]]:
+    """The elements of each member that lie flat on a face of a bond (see :func:`flat_elements`); an empty list if
+    no member has any."""
+    faces = [face for meeting in bonded for face in (*meeting.first, *meeting.second)]
+    found = [flat_elements(view, [f for f in faces if f.nodes[0] in view.nodes]) for view in views]
+    return found if any(found) else []
+
+
 def _bond_ties(
     subject: Subject,
     mesh: Mesh,
@@ -339,6 +348,13 @@ def _mesh_and_solve(
                 raise
             raise RuntimeError(f"{failed}; meshing another way failed too ({exc})") from failed
         mesh, views, ranges = merge_meshes(meshes)
+        bonded = _faces_that_meet(subject, views, subject.bonds)
+        flat = 0
+        while dropped := _flat_on_bonds(views, bonded):
+            flat += sum(map(len, dropped))
+            views = [without_elements(view, found) for view, found in zip(views, dropped, strict=True)]
+            mesh, views, ranges = merge_meshes(views)
+            bonded = _faces_that_meet(subject, views, subject.bonds)
         sizes = (
             ""
             if subject.single
@@ -354,7 +370,6 @@ def _mesh_and_solve(
                 subject.pieces, ranges, members.groups if members else [0] * len(ranges), strict=True
             )
         ]
-        bonded = _faces_that_meet(subject, views, subject.bonds)
         touching = _faces_that_meet(subject, views, subject.contacts)
         bond_ties = _bond_ties(subject, mesh, views, ranges, bonded)
         try:
@@ -383,6 +398,7 @@ def _mesh_and_solve(
             continue
         solved.views = views
         solved.bonded = {f"bond {m.label}": (m.first, m.second) for m in bonded}
+        solved.flat_elements = flat
         solved.touching = {f"contact {m.label}": (m.first, m.second) for m in touching}
         solved.tied_nodes = {f"bond {m.label}": len(tie.nodes) for m, tie in zip(bonded, bond_ties, strict=True)}
         solved.fixed_edges = {
@@ -603,6 +619,21 @@ def _bond_mesh_checks(groups: Sequence[Judged]) -> list[Check]:
         )
         for group in groups
         for label, edge in group.solved.fixed_edges.items()
+    ]
+
+
+def _flat_element_note(groups: Sequence[Judged]) -> list[str]:
+    """How many flat elements were taken off the bonded faces, if any."""
+    flat = [
+        f"{group.solved.flat_elements} of {len(group.solved.mesh.tets)} on the {group.tag} mesh"
+        for group in groups
+        if group.solved.flat_elements
+    ]
+    if not flat:
+        return []
+    return [
+        "Elements that lay flat on a round bonded face were taken off it: tied there, they are stretched across "
+        f"next to no thickness, and their stress means nothing ({' and '.join(flat)})"
     ]
 
 
@@ -1278,6 +1309,7 @@ def analyze(
             "from the outline of each bond (where a glued part ends on the other)"
             + (f"; CalculiX left {missed} of these nodes untied" if missed else "")
         )
+        result.notes += _flat_element_note(groups)
     if subject.contacts:
         areas = ", ".join(
             f"{label.removeprefix('contact ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"
