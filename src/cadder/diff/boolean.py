@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import manifold3d
 import numpy as np
 
+from cadder._manifold import from_mesh
 from cadder.diff.stlio import Triangles
 
 #: Pieces of added/removed material below this volume are noise, mm³.
@@ -29,9 +30,10 @@ def _manifold(tris: Triangles) -> manifold3d.Manifold:
     verts = tris.reshape(-1, 3).astype(np.float32)
     faces = np.arange(len(verts), dtype=np.uint32).reshape(-1, 3)
     mesh = manifold3d.Mesh(vert_properties=verts, tri_verts=faces)
-    mesh.merge()  # weld the triangle soup into a closed surface
-    solid = manifold3d.Manifold(mesh)
-    if solid.status() != manifold3d.Error.NoError or solid.is_empty():
+    # Welding updates the mesh in place in manifold3d 3 and returns a new mesh in 4.
+    merged = mesh.merge()
+    solid = from_mesh(merged if isinstance(merged, manifold3d.Mesh) else mesh, "mesh is not a closed solid")
+    if solid.is_empty():
         raise ValueError(f"mesh is not a closed solid ({solid.status()})")
     return solid
 
@@ -43,7 +45,7 @@ def _pieces(solid: manifold3d.Manifold) -> tuple[Triangles | None, float]:
     kept = [p for p in solid.decompose() if p.volume() >= MIN_PIECE_MM3]
     if not kept:
         return None, 0.0
-    mesh = manifold3d.Manifold.compose(kept).to_mesh()
+    mesh = manifold3d.Manifold.batch_boolean(kept, manifold3d.OpType.Add).to_mesh()
     verts = np.asarray(mesh.vert_properties, dtype=np.float64)[:, :3]
     faces = np.asarray(mesh.tri_verts, dtype=np.int64)
     return verts[faces], float(sum(p.volume() for p in kept))

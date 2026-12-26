@@ -53,6 +53,7 @@ from OCP.TopoDS import TopoDS
 from ocpsvg.ocp import faces_from_wire_soup
 from ocpsvg.svg import wires_from_svg_document
 
+from cadder._manifold import from_mesh
 from cadder.cad import _mesh
 from cadder.cad._b3d import b3d
 from cadder.cad._errors import BooleanError
@@ -615,8 +616,11 @@ def _checked(
 
 def _manifold(points: NDArray[np.float64], triangles: NDArray[np.int64]) -> Any:
     """The mesh as a manifold3d solid, or ``None`` if it is not one (solids that touch along an edge)."""
-    solid = manifold3d.Manifold(manifold3d.Mesh64(vert_properties=points, tri_verts=triangles.astype(np.uint64)))
-    return solid if solid.status() == manifold3d.Error.NoError else None
+    mesh = manifold3d.Mesh64(vert_properties=points, tri_verts=triangles.astype(np.uint64))
+    try:
+        return from_mesh(mesh, "not a closed surface")
+    except ValueError:
+        return None
 
 
 def _expected_solid(operation: type[BRepAlgoAPI_BuilderAlgo], first: Solid, tools: list[Solid]) -> Any:
@@ -1053,7 +1057,7 @@ def _clipper_offset(section: Any, amount: float, round_corners: bool, chamfer: b
         join = manifold3d.JoinType.Square  # cuts at ``amount`` from the corner, as OpenSCAD's chamfer
     # facets per turn that keep a rounded corner within the outline tolerance
     segments = max(16, math.ceil(math.pi / math.acos(1 - min(OUTLINE_TOLERANCE / abs(amount), 0.5))))
-    return section.offset(amount, join, miter_limit=1e6, circular_segments=segments)
+    return section.offset(amount, join, 1e6, segments)
 
 
 def _keeps_outlines(shape: Shape, amount: float) -> bool:
