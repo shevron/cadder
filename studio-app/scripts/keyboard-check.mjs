@@ -225,5 +225,18 @@ check("more menu: a toggle keeps the menu open", stillOpen && pressed >= 1, `ope
 await press("Escape"); await sleep(300);
 const gone = await ev("!document.querySelector('.dock-menu')"); const ret = await ev("__ae().id");
 check("more menu: Esc closes and returns focus to More", gone && ret === "d-more", `closed=${gone} focus=${ret}`);
+// two presses in a row, faster than the page draws: the first enters the menu, the second moves on
+const items = "[...document.querySelectorAll('.dock-menu .menu-item')]";
+const at = `${items}.indexOf(document.activeElement)`;
+const key = (name) => `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}", bubbles: true, cancelable: true }))`;
+await press("Enter"); await until("!!document.querySelector('.dock-menu')");
+await ev(`${key("ArrowDown")}; ${key("ArrowDown")}`); await sleep(1000);
+const quick = await ev(at);
+check("more menu: quick ArrowDowns are not undone", quick === 1, `item ${quick}`);
+for (const [name, want] of [["ArrowDown", "0"], ["ArrowUp", `${items}.length - 1`]]) {
+  await press("Escape"); await until("!document.querySelector('.dock-menu')");
+  await press(name);
+  check(`more menu: ${name} on the closed menu opens it on its ${want === "0" ? "first" : "last"} item`, await until(`${items}.length > 0 && ${at} === ${want}`), await desc());
+}
 
 finish();

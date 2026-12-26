@@ -303,7 +303,7 @@ The More menu of the dock at phone width (700px and below): a small card that op
 - A card above the dock, aligned to the More button's side, `popover-gap` above the dock: `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`, `z-popover`, width at least `menu-min-w`, padding `space-1`.
 - Item: `control-h` high, `radius-md`, icon `icon-md` and a label in `body`, `space-2` gap. Hover `surface-hover`. Pressed: `accent-soft` fill, `on-accent-soft` text, `aria-pressed="true"` (a toggle) or a check mark after the label for a choice.
 - Look from is a row with the label and the native select. Opacity is a row with the label above a full-width slider (`wa-slider`).
-- `role="menu"` with `menuitemcheckbox` or `menuitem`; the More button has `aria-haspopup="menu"` and `aria-expanded`. Arrows move, Home and End jump, Esc closes and returns focus to the More button, a click outside closes it. Choosing a toggle keeps the menu open; choosing a one-shot item closes it.
+- `role="menu"` with `menuitemcheckbox` or `menuitem`; the More button has `aria-haspopup="menu"` and `aria-expanded`. Arrows move, Home and End jump, Esc closes and returns focus to the More button, a click outside closes it. From the More button, Arrow Down goes to the first item and Arrow Up to the last, opening the menu if it is closed. Choosing a toggle keeps the menu open; choosing a one-shot item closes it.
 
 **The consumer provides** the items for the current view and their pressed state.
 

@@ -427,7 +427,7 @@ export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boole
       if (!menu) return;
       const list = focusables(menu);
       const at = list.indexOf((document.activeElement as HTMLElement)?.closest<HTMLElement>(".menu-item, select, wa-slider") as HTMLElement);
-      const move: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 };
+      const move: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at < 0 ? list.length - 1 : at - 1, Home: 0, End: list.length - 1 };
       if (!(e.key in move) || (document.activeElement as HTMLElement)?.tagName === "WA-SLIDER" && (e.key === "Home" || e.key === "End")) return;
       e.preventDefault();
       list[(move[e.key] + list.length) % list.length]?.focus();
@@ -435,11 +435,16 @@ export function dockMore(items: MenuItem[], open: boolean, setOpen: (open: boole
     <button id=${id} type="button" class="dock-button" aria-label="More tools" aria-haspopup="menu" aria-expanded=${String(open)}
       @click=${() => setOpen(!open)}
       @keydown=${(e: KeyboardEvent) => {
-        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-          e.preventDefault();
-          setOpen(true);
-          requestAnimationFrame(() => requestAnimationFrame(() => (e.target as HTMLElement).closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu .menu-item, .dock-menu select, .dock-menu wa-slider")?.focus()));
-        }
+        if (open || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return; // the open menu's keys are handled above
+        e.preventDefault();
+        e.stopPropagation();
+        const button = e.currentTarget as HTMLElement;
+        setOpen(true);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (document.activeElement !== button) return; // another key has moved on already
+          const menu = button.closest(".dock-more")?.querySelector<HTMLElement>(".dock-menu");
+          if (menu) focusables(menu).at(e.key === "ArrowUp" ? -1 : 0)?.focus();
+        }));
       }}>${icon("more", "md")}</button>
     <wa-tooltip for=${id} placement="top">More tools</wa-tooltip>
     ${open
