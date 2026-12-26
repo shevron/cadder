@@ -193,7 +193,7 @@ in the spring's table, an elastic support a finite slope, a radial support a spr
   and 0.1 N at 10 m.
 
 Elastic cases keep today's search. The draft on
-[searching for contact with CalculiX's matrix](https://github.com/shevron/cadder/pull/65) would speed that search up,
+[searching for contact with CalculiX's matrix](fem-contact-factorization.md) would speed that search up,
 but not yielding cases: it reuses the matrix that CalculiX built once, and with plasticity the matrix changes in
 each iteration.
 
