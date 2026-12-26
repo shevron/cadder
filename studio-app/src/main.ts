@@ -85,7 +85,9 @@ class CadderStudio extends LitElement {
     };
     this.applyOptions();
     this.storeChanged();
-    new ResizeObserver(() => this.layout.measure()).observe(host);
+    const resized = new ResizeObserver(() => this.layout.measure());
+    resized.observe(host);
+    resized.observe(this.querySelector(".tree-content")!); // its items render and expand after the page's update
   }
 
   updated(): void {
@@ -247,7 +249,6 @@ class CadderStudio extends LitElement {
     if (path === undefined) return;
     if (open) this.tree.expanded.add(path);
     else this.tree.expanded.delete(path);
-    requestAnimationFrame(() => this.layout.measure()); // the tree's height follows its content
   }
 
   render(): TemplateResult {
@@ -324,7 +325,7 @@ class CadderStudio extends LitElement {
               @wa-expand=${(e: Event) => this.treeExpanded(e, true)}
               @wa-collapse=${(e: Event) => this.treeExpanded(e, false)}
             >
-              ${renderTree(store, this.tree, this.badges())}
+              <div class="tree-content">${renderTree(store, this.tree, this.badges())}</div>
             </div>
           </aside>
           ${divider(layout)}
