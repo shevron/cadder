@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.2 |
+| **Version** | 0.3 |
 | **Created** | 2026-12-24 |
 | **Updated** | 2026-12-26 |
 | **Decisions** | Builds on C10 (materials) and would change the estimate of C14 (memory pool) ([`decisions.md`](../decisions.md)) |
@@ -364,7 +364,12 @@ For the owner; the recommendation is what the text above assumes.
 | 5 | Are the mesh agreement tolerances (10 % and 20 % of the limits) acceptable? | Yes, revisit after real parts |
 | 6 | Is bending shown by a `yields` field, or a new verdict such as `PASS_BENT`? | The field |
 | 7 | Must a yielding case have a permanent limit? | Yes |
-| 8 | Must a yielding case name the load cases that the bent part still carries (`then`)? | It must say; an empty list is allowed and reported |
-| 9 | Which factor do the cases of `then` get: the yielding case's, or their own (default 3, meant for stress)? | The yielding case's |
-| 10 | Is stating the pulse in words (`load_basis`) enough, or should cadder compute a dynamic factor from it? | In words; a factor needs the part's period, which cadder doesn't calculate |
-| 11 | Is the cost acceptable, or should the second mesh refine only where the part yielded? | Accept at first; refine locally if real parts are too slow |
+| 8 | Is the cost acceptable, or should the second mesh refine only where the part yielded? | Accept at first; refine locally if real parts are too slow |
+
+**Settled by the owner** (2026-12-26), as the text above has it:
+
+| Question | Answer |
+|---|---|
+| Must a yielding case name the load cases that the bent part still carries (`then`)? | It must say; an empty list is allowed, and the report points it out |
+| Which factor do the cases of `then` get? | The yielding case's, not their own, which is meant for stress |
+| Is stating the pulse in words (`load_basis`) enough? | Yes. cadder computes no dynamic factor: that needs the part's period, which it doesn't calculate |
