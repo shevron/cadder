@@ -117,9 +117,10 @@ def facet_gap(mesh: Mesh, faces: Sequence[TriFace]) -> float:
 
 def flat_elements(mesh: Mesh, faces: Sequence[TriFace]) -> set[int]:
     """The elements (their places in ``mesh.tets``) that lie flat on a smooth patch of ``faces``: two of their faces
-    are in it, so all their corners are too. Tied there, such an element is stretched across next to no thickness."""
+    are in it, so all their corners are too. Tied there, such an element is stretched across next to no thickness.
+    A face listed twice (by bonds whose regions overlap) counts once."""
     around: dict[int, list[TriFace]] = {}
-    for face in faces:
+    for face in {face.nodes: face for face in faces}.values():
         for n in face.nodes[3:]:
             around.setdefault(n, []).append(face)
     smooth = {
