@@ -5,7 +5,18 @@ import random
 import pytest
 
 from cadder.cutlist import CutRow
-from cadder.cutplan import BarLength, BarSpec, CutPlan, PlanOptions, SheetSize, SheetSpec, plan, plan_pages
+from cadder.cutplan import (
+    BarLength,
+    BarSpec,
+    CutPlan,
+    CuttingRules,
+    Layout,
+    PlanOptions,
+    SheetSize,
+    SheetSpec,
+    plan,
+    plan_pages,
+)
 from cadder.cutplan.inventory import Leftover, inventory_toml, load_inventory
 from cadder.part import CutPiece
 
@@ -121,14 +132,14 @@ def test_the_inventory_keeps_priorities_and_offcuts_have_none(tmp_path):
         load_inventory(path)
 
 
-@pytest.mark.parametrize("strips", [False, True])
+@pytest.mark.parametrize("layout", list(Layout))
 @pytest.mark.parametrize("seed", range(3))
-def test_every_piece_is_cut_once_and_the_amounts_add_up(seed, strips):
+def test_every_piece_is_cut_once_and_the_amounts_add_up(seed, layout):
     generator = random.Random(seed)
     sizes = [(generator.randrange(200, 900, 10), generator.randrange(100, 500, 10)) for _ in range(6)]
     rows = _sheets(*((f"p{index}", *size, generator.randint(1, 3)) for index, size in enumerate(sizes)))
     stock = [Leftover(PLY, 900, 800, 2, priority=1), Leftover(PLY, 1200, 600), Leftover(PLY, 700, 900)]
-    options = PlanOptions(strips=strips, effort=20)
+    options = PlanOptions(cutting=CuttingRules(layout, 1000), effort=20)
     found = plan(rows, SHEET_SPEC, options, inventory=stock)
     assert found.uncut == () and found == plan(rows, SHEET_SPEC, options, inventory=stock)
     placed = [piece.part for board, count in found.groups[0].boards for piece in board.placements * count]

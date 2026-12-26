@@ -58,7 +58,13 @@ own.
 
 Pieces are cut by **guillotine cuts** only: each cut goes right through the piece of sheet it divides,
 as on a table saw or a track saw. That also gives the order of the cuts (`cut_tree`): rips before
-crosscuts. `strips` limits it further, to rips over the whole sheet, then crosscuts, then trims.
+crosscuts. `CuttingRules` limit it further, for the project (`Project.cutting`) or a request:
+
+- **`layout`:** `rip-first` cuts in three stages: rips over the whole sheet, then crosscuts, then trims. `crosscut-first` is
+  the same packer with the axes swapped.
+- **`max_cut_mm`:** the longest cut the saw can make. Of the cuts possible at a step, one within the limit is made first,
+  which shortens the others; the search also tries layouts in stages, which avoid long cuts best. It is not
+  absolute: a piece longer than the limit is still cut, and its cut is marked (`SheetCut.too_long`).
 
 - **Why not `rectpack`,** which lays out print plates: it can't keep one piece from turning, and has no
   kerf or cut tree.
@@ -71,10 +77,11 @@ crosscuts. `strips` limits it further, to rips over the whole sheet, then crossc
 In order:
 
 1. the least left uncut (only without buying, or for pieces that no stock holds)
-2. the lowest cost, by price, else by the amount bought
-3. the most cut from the stock on hand, by priority
-4. the fewest boards, then the fewest cuts
-5. the free space gathered into large offcuts
+2. the fewest cuts longer than `max_cut_mm`
+3. the lowest cost, by price, else by the amount bought
+4. the most cut from the stock on hand, by priority
+5. the fewest boards, then the fewest cuts
+6. the free space gathered into large offcuts
 
 **Stock on hand** is filled one priority after the other, in several ways that leave different pieces. For each the
 cheapest stock for the rest is found, as what is left decides how much to buy: filling a leftover best can leave

@@ -748,9 +748,18 @@ def _cutplan_command(
     default_sheet: Annotated[
         str | None, typer.Option(help="Size (LENGTHxWIDTH, mm) of sheets for stock that Project.stock does not list.")
     ] = None,
-    strips: Annotated[
-        bool | None,
-        typer.Option(help="Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width."),
+    layout: Annotated[
+        str | None,
+        typer.Option(
+            metavar="LAYOUT",
+            help="How sheets are cut: free (any cuts through the whole piece), rip-first (rip the whole sheet, "
+            "crosscut each strip, trim) or crosscut-first (crosscut the whole sheet, rip each section, trim) "
+            "(default: Project.cutting, or free).",
+        ),
+    ] = None,
+    max_cut: Annotated[
+        float | None,
+        typer.Option(help="The longest cut of a sheet (mm) the saw can make; 0: any (default: Project.cutting)."),
     ] = None,
     stock: Annotated[
         list[str] | None,
@@ -811,7 +820,8 @@ def _cutplan_command(
             parts,
             done,
             stock,
-            strips,
+            layout,
+            max_cut,
             buy=buy,
             assembly=assembly,
             name=name,
@@ -853,7 +863,8 @@ def _cut_request(
     parts: list[str] | None,
     done: list[str] | None,
     stock: list[str] | None,
-    strips: bool | None,
+    layout: str | None,
+    max_cut: float | None,
     **options: Any,
 ) -> CutRequest:
     """The request of ``cadder cutplan``: the JSON of ``source`` (a file, or ``-``: stdin), if there is
@@ -867,17 +878,17 @@ def _cut_request(
         given["done"] = tuple(PartCount.parse(text) for text in done or ())
     if stock:  # in the order given, the last of priority 0: before the stock of an inventory that starts at 1
         given["stock"] = tuple(parse_stock(text, index - len(stock)) for index, text in enumerate(stock, 1))
-    if strips is not None:
-        given["cutting"] = CuttingRules(Layout.RIP_FIRST if strips else Layout.FREE)
+    cutting = CuttingRules(None if layout is None else Layout.parse(layout), max_cut)
     if source is None:
         if "assembly" not in given:
             raise RequestError("name an assembly, or give a --request")
-        return CutRequest(**given)
+        return CutRequest(cutting=cutting, **given)
     try:
         text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
     except OSError as error:
         raise RequestError(f"can't read the request {source}: {error.strerror}") from None
-    return replace(CutRequest.from_json(text, given.get("assembly")), **given)
+    asked = CutRequest.from_json(text, given.get("assembly"))
+    return replace(asked, cutting=cutting.over(asked.cutting), **given)
 
 
 def _bom_command(

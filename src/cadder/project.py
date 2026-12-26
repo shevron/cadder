@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     import typer
 
     from cadder.assembly import Assembly, AssemblyCheck, AssemblyNode, BondedCheck
-    from cadder.cutplan import StockSpec
+    from cadder.cutplan import CuttingRules, StockSpec
     from cadder.drilling import DrilledBoard
     from cadder.freecad.model import FreeCadAssembly
     from cadder.ledger import IpnLedger
@@ -123,6 +123,9 @@ class Project:
     #: the inventory file of leftover stock (:mod:`cadder.cutplan.inventory`), relative to ``root``: cut
     #: plans use it before they buy, and ``cutplan --update-inventory`` records the offcuts they keep
     inventory: str | None = None
+    #: how the workshop cuts sheets (the longest cut its saw can make, the layout it prefers): what
+    #: ``cutplan`` goes by, unless it is asked otherwise
+    cutting: CuttingRules | None = None
     #: design rules as ``(ok, message)`` pairs (``check`` and every export run them first)
     design_checks: Callable[[], Iterable[tuple[bool, str]]] | None = None
     #: key numbers printed by ``check``

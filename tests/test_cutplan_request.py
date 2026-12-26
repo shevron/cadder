@@ -216,7 +216,7 @@ def test_the_command_writes_a_partial_plan_beside_the_full_one(tmp_path: Path):
 
 
 def test_the_command_and_a_json_request_give_the_same_plan(tmp_path: Path):
-    options = _run("cabinet", "--part", "shelf=2", "--kerf", "4", "--strips", "--json")
+    options = _run("cabinet", "--part", "shelf=2", "--kerf", "4", "--layout", "rip-first", "--json")
     data = {
         "assembly": "cabinet",
         "parts": [{"part": "shelf", "count": 2}],

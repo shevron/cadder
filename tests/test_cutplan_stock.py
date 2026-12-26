@@ -15,6 +15,8 @@ from cadder.cutlist import CutRow
 from cadder.cutplan import (
     BarLength,
     BarSpec,
+    CuttingRules,
+    Layout,
     PlanOptions,
     SheetSize,
     SheetSpec,
@@ -26,7 +28,7 @@ from cadder.cutplan import (
 from cadder.cutplan.bars import fill_on_hand
 from cadder.cutplan.inventory import Leftover
 from cadder.cutplan.model import Sheet
-from cadder.cutplan.sheets import CutNode, cut_tree, pack_sheets
+from cadder.cutplan.sheets import CutNode, CutRules, cut_tree, pack_sheets
 from cadder.part import CutPiece
 
 BARS = "Flat bar"
@@ -145,8 +147,8 @@ def test_strip_layouts_are_rips_then_crosscuts_then_trims(seed):
     generator = random.Random(seed)
     items = [(generator.randrange(200, 900) + 3, generator.randrange(80, 500) + 3, False) for _ in range(30)]
     region = (2443, 1223)
-    for sheet in pack_sheets(items, region, effort=10, seed=seed, strips=True):
-        patterns = _stage_patterns(cut_tree((0, 0, *region), sheet.boxes, strips=True)[0])
+    for sheet in pack_sheets(items, region, effort=10, seed=seed, rules=CutRules("yxy")):
+        patterns = _stage_patterns(cut_tree((0, 0, *region), sheet.boxes, rules=CutRules("yxy"))[0])
         assert all(re.fullmatch(r"y+x*y*", pattern) for pattern in patterns), patterns
     free = pack_sheets(items, region, effort=10, seed=seed)  # any order: not always so
     assert sorted(box.index for sheet in free for box in sheet.boxes) == list(range(30))
@@ -154,7 +156,11 @@ def test_strip_layouts_are_rips_then_crosscuts_then_trims(seed):
 
 def test_strips_keep_every_piece_once_and_the_first_cut_a_rip():
     rows = _sheets(("a", 700, 300, 6), ("b", 500, 200, 9), ("c", 900, 450, 4))
-    found = plan(rows, {PLY: SheetSpec((SheetSize(2440, 1220),), grain=True)}, PlanOptions(strips=True, effort=10))
+    found = plan(
+        rows,
+        {PLY: SheetSpec((SheetSize(2440, 1220),), grain=True)},
+        PlanOptions(cutting=CuttingRules(Layout.RIP_FIRST), effort=10),
+    )
     sheets = [board for board, _ in found.groups[0].boards if isinstance(board, Sheet)]
     assert (
         sum(len(sheet.placements) * count for sheet, (_, count) in zip(sheets, found.groups[0].boards, strict=True))
@@ -163,8 +169,8 @@ def test_strips_keep_every_piece_once_and_the_first_cut_a_rip():
     assert all(sheet.cuts[0].axis == "y" for sheet in sheets)
 
 
-def test_cutplan_command_takes_strips(tmp_path: Path):
-    result = CliRunner().invoke(make_app(PROJECT), ["cutplan", "stack", "--strips", "--json"])
+def test_cutplan_command_takes_a_layout(tmp_path: Path):
+    result = CliRunner().invoke(make_app(PROJECT), ["cutplan", "stack", "--layout", "rip-first", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["schema"] == 2
     app = make_app(replace(PROJECT, stock=lambda: {}))
@@ -175,7 +181,8 @@ def test_cutplan_command_takes_strips(tmp_path: Path):
             [
                 "cutplan",
                 "stack",
-                "--strips",
+                "--layout",
+                "rip-first",
                 "--default-bar",
                 "3000",
                 "--default-sheet",

@@ -8,10 +8,10 @@ layout). Both kinds give the same accounting in their own unit (mm of length, or
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from cadder.cutplan.inventory import Leftover, merge, subtract
-from cadder.cutplan.request import CutRequest
+from cadder.cutplan.request import CutRequest, CuttingRules
 from cadder.cutplan.spec import BarLength, BarSpec, SheetSize, SheetSpec
 from cadder.miters import NO_MITER, Miter
 from cadder.outlines import Outline
@@ -26,9 +26,7 @@ class PlanOptions:
     effort: int = 100  #: restarts of the search (not a time: the plan must not depend on the machine)
     default_bar_mm: float | None = None  #: the length of bars for bar stock without a spec
     default_sheet_mm: tuple[float, float] | None = None  #: the size (longer side first) of sheets without a spec
-    #: cut sheets in strips only: rip the sheet across its whole length, crosscut each strip, trim to
-    #: width (a table saw with a crosscut sled), instead of any order of cuts through the whole sheet
-    strips: bool = False
+    cutting: CuttingRules = field(default_factory=CuttingRules)  #: which cuts sheets are cut by
     buy: bool = True  #: buy what the stock on hand doesn't hold (False: those pieces are not cut)
 
 
@@ -194,6 +192,12 @@ class SheetCut:
     start_mm: float
     end_mm: float
     region: tuple[float, float, float, float]
+    too_long: bool = False  #: longer than the longest cut the workshop can make (``max_cut_mm``)
+
+    @property
+    def length_mm(self) -> float:
+        """How long the cut is."""
+        return self.end_mm - self.start_mm
 
 
 @dataclass(frozen=True)

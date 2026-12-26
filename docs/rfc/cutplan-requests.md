@@ -117,6 +117,9 @@ packers:
 | `rip-first` | 86 | 1146 | 2400 | 247 |
 | `crosscut-first` | 88 | 1361 | **1200** | **0** |
 
+As built, the search also looks for layouts without long cuts: `free` with `max_cut_mm` 1400 then takes 83 sheets and
+1204 cuts, none longer than 1393 mm.
+
 So crosscutting first costs about 7 % more sheets and 25 % more cuts, and removes the long cuts. `middle-out` on top
 of it adds no cuts, and lowers the area of material handled, summed over the cuts, by 23 %.
 

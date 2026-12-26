@@ -9,11 +9,13 @@ from cadder.cutlist import CutRow
 from cadder.cutplan.bars import UNIT, units
 from cadder.cutplan.model import Bar, Offcut, PlanOptions, Sheet, SheetCut, SheetPlacement
 from cadder.cutplan.on_hand import Boards, OnHand, by_priority
-from cadder.cutplan.sheets import Box, Packed, cut_tree, fill_sheets, pack_sheets
+from cadder.cutplan.request import Layout
+from cadder.cutplan.sheets import ANY_CUTS, Box, CutRules, Packed, cut_tree, fill_sheets, pack_sheets
 from cadder.cutplan.spec import SheetSize, SheetSpec
 
 _Piece = tuple[int, int, int, bool]  #: label, extent along x, along y, may turn
 _Region = tuple[int, int]
+_STAGES = {Layout.RIP_FIRST: "yxy", Layout.CROSSCUT_FIRST: "xyx"}
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,10 @@ class _SheetPlanner:
     ) -> None:
         self.spec, self.for_sale, self.by_label, self.options = spec, for_sale, by_label, options
         self.kerf, self.trim = units(spec.kerf_mm), units(spec.trim_mm)
+        longest = options.cutting.max_cut_mm
+        self.rules = CutRules(
+            _STAGES.get(options.cutting.layout or Layout.FREE, ""), units(longest) + self.kerf if longest else None
+        )
         self.tiers = by_priority(on_hand)
         self.ready = [item for tier in self.tiers for item in tier]
         self.pieces: list[_Piece] = []
@@ -75,7 +81,7 @@ class _SheetPlanner:
                 self.kerf,
                 self.trim,
                 sheet.ready is not None,
-                self.options.strips,
+                self.rules,
             )
             for size, sheet in best.sheets
         ]
@@ -91,13 +97,13 @@ class _SheetPlanner:
             yield self._bought([], everything)
             return
         regions = [[self._region(_size(item)) for item in tier] for tier in self.tiers]
-        effort, seed, strips = self.options.effort, self.options.seed, self.options.strips
-        for filling in fill_sheets(self.items, regions, effort, seed, strips, unsold):
+        effort, seed, rules = self.options.effort, self.options.seed, self.rules
+        for filling in fill_sheets(self.items, regions, effort, seed, rules, unsold):
             yield self._bought([self._tidied(sheet) for sheet in filling.sheets], filling.rest)
         for size in self.for_sale:
             if all(self._fits(size, index) for index in everything):
                 ready = [region for tier in regions for region in tier]
-                packed = pack_sheets(self.items, self._region(size), effort, seed, ready, strips)
+                packed = pack_sheets(self.items, self._region(size), effort, seed, ready, rules)
                 yield _Layout([self._sized(size, sheet) for sheet in packed], [])
 
     def _bought(self, filled: Sequence[Packed], rest: Sequence[int]) -> _Layout:
@@ -115,8 +121,8 @@ class _SheetPlanner:
         return min(found, key=self._key) if found else _Layout(sheets, list(rest), no_single_size=True)
 
     def _key(self, layout: _Layout) -> tuple[object, ...]:
-        """Smaller is better: what is not cut, the cost, then as much as possible cut from the sheets on
-        hand by priority, the sheets, the cuts, and the smaller sheets on hand."""
+        """Smaller is better: what is not cut, the cuts that are too long, the cost, then as much as
+        possible cut from the sheets on hand by priority, the sheets, the cuts, and the smaller sheets on hand."""
         cut = [0] * len(self.ready)
         for _, sheet in layout.sheets:
             if sheet.ready is not None:
@@ -124,10 +130,11 @@ class _SheetPlanner:
         amounts = iter(cut)
         return (
             sum(self._piece_area(index) for index in layout.uncut),
+            sum(self._cuts(sheet)[0] for _, sheet in layout.sheets),
             sum(_sheet_price(self.spec, size) for size, sheet in layout.sheets if sheet.ready is None),
             tuple(-sum(next(amounts) for _ in tier) for tier in self.tiers),
             len(layout.sheets),
-            sum(self._cuts(sheet) for _, sheet in layout.sheets),
+            sum(self._cuts(sheet)[1] for _, sheet in layout.sheets),
             sum(_area(size) for size, sheet in layout.sheets if sheet.ready is not None),
         )
 
@@ -149,7 +156,7 @@ class _SheetPlanner:
     def _pack(self, members: Sequence[int], size: SheetSize, effort: int) -> list[Packed]:
         """New sheets of ``size`` with the pieces ``members``."""
         items = [self.items[index] for index in members]
-        packed = pack_sheets(items, self._region(size), effort, self.options.seed, (), self.options.strips)
+        packed = pack_sheets(items, self._region(size), effort, self.options.seed, (), self.rules)
         return [_renumbered(sheet, members) for sheet in packed]
 
     def _sized(self, size: SheetSize, sheet: Packed) -> tuple[SheetSize, Packed]:
@@ -162,7 +169,7 @@ class _SheetPlanner:
                 self._fits(smaller, index) for index in members
             ):
                 again = self._pack(members, smaller, max(1, self.options.effort // 4))
-                if len(again) == 1:
+                if len(again) == 1 and self._cuts(again[0])[0] <= self._cuts(sheet)[0]:
                     return smaller, again[0]
         return size, sheet
 
@@ -170,13 +177,15 @@ class _SheetPlanner:
         """A sheet on hand with the same pieces laid out for fewer cuts, if there is such a layout."""
         members = [box.index for box in sheet.boxes]
         items, effort = [self.items[index] for index in members], max(1, self.options.effort // 4)
-        again = pack_sheets(items, sheet.region, effort, self.options.seed, (), self.options.strips)
+        again = pack_sheets(items, sheet.region, effort, self.options.seed, (), self.rules)
         if len(again) > 1 or self._cuts(again[0]) >= self._cuts(sheet):
             return sheet
         return replace(_renumbered(again[0], members), ready=sheet.ready)
 
-    def _cuts(self, sheet: Packed) -> int:
-        return len(cut_tree((0, 0, *sheet.region), sheet.boxes, self.options.strips)[0])
+    def _cuts(self, sheet: Packed) -> tuple[int, int]:
+        """How many cuts of a sheet are too long, and how many there are."""
+        cuts = cut_tree((0, 0, *sheet.region), sheet.boxes, self.rules)[0]
+        return self.rules.long_cuts(cuts), len(cuts)
 
     def _region(self, size: SheetSize) -> _Region:
         """What can be used of a sheet, and a kerf (:mod:`cadder.cutplan.sheets`)."""
@@ -223,11 +232,11 @@ def _build_sheet(
     kerf: int,
     trim: int,
     from_stock: bool = False,
-    strips: bool = False,
+    rules: CutRules = ANY_CUTS,
 ) -> Sheet:
     """A sheet with its packed ``boxes``: the pieces, the cuts to make them in order, the offcuts."""
     region = (0, 0, units(size.length_mm) - 2 * trim + kerf, units(size.width_mm) - 2 * trim + kerf)
-    nodes, free = cut_tree(region, boxes, strips)
+    nodes, free = cut_tree(region, boxes, rules)
 
     def mm(value: int) -> float:
         return value / UNIT
@@ -263,6 +272,7 @@ def _build_sheet(
                     mm(trim + y),
                     mm(trim + y + height - kerf),
                     (mm(trim + x), mm(trim + y), mm(width - kerf), mm(height - kerf)),
+                    rules.breaks(node.axis, node.region),
                 )
             )
         else:
@@ -275,6 +285,7 @@ def _build_sheet(
                     mm(trim + x),
                     mm(trim + x + width - kerf),
                     (mm(trim + x), mm(trim + y), mm(width - kerf), mm(height - kerf)),
+                    rules.breaks(node.axis, node.region),
                 )
             )
     offcuts = tuple(

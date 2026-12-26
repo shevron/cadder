@@ -91,6 +91,8 @@ def plan(
         if found.boards:
             used = merge(item.stock for item in found.used if item.listed)
             groups.append(GroupPlan(stock, material, spec, found.boards, used))
+        if long := _long_cuts(found.boards, options.cutting.max_cut_mm):
+            notes.append(f"{title}: {long}")
         if found.problem:
             problems.append(f"{title}: {found.problem}")
         elif not known and options.buy and _count(found.boards) < sum(row.count for row in members):
@@ -166,6 +168,21 @@ def _assumptions(spec: StockSpec, options: PlanOptions) -> str:
     kerf = spec.kerf_mm if options.kerf_mm is None else options.kerf_mm
     turned = " and pieces may be turned across the grain" if isinstance(spec, SheetSpec) else ""
     return f"a kerf of {kerf:g} mm is assumed{turned}"
+
+
+def _long_cuts(boards: Sequence[tuple[Bar | Sheet, int]], limit: float | None) -> str:
+    """The note about cuts that are longer than the saw can make (``""``: there are none)."""
+    lengths = [
+        cut.length_mm
+        for board, count in boards
+        if isinstance(board, Sheet)
+        for cut in board.cuts * count
+        if cut.too_long
+    ]
+    if not lengths:
+        return ""
+    cuts = "1 cut is" if len(lengths) == 1 else f"{len(lengths)} cuts are"
+    return f"{cuts} longer than max_cut_mm ({limit:g} mm): the longest is {max(lengths):g} mm"
 
 
 def _count(boards: Sequence[tuple[Bar | Sheet, int]]) -> int:

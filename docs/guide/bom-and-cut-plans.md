@@ -93,11 +93,49 @@ It writes into `cutplan/`:
 | `<assembly>.csv` | What to buy |
 | `<assembly>.json` | All of it as data |
 
-- **Sheets** are cut by cuts through the whole piece, as on a table saw. `--strips` limits that to rips, then
-  crosscuts, then trims. Shaped parts are drawn in their true outline.
+- **Sheets** are cut by cuts through the whole piece, as on a table saw. [Which cuts](#cuts-that-suit-the-workshop) can be
+  limited. Shaped parts are drawn in their true outline.
 - **Stock with no spec** is a problem and the command exits with 1. `--default-bar` and `--default-sheet`
   give a size for a quick look.
 - **The same input gives the same plan.** `--effort` searches longer, `--seed` elsewhere.
+
+### Cuts that suit the workshop
+
+A 2400 mm rip is hard with a short track saw. Say what the workshop can do, once for the project:
+
+```python
+from cadder.cutplan import CuttingRules, Layout
+
+PROJECT = Project(..., cutting=CuttingRules(max_cut_mm=1400))
+```
+
+or for one plan, which comes before the project's rules:
+
+```bash
+cadder cutplan cabinet --max-cut 1400
+cadder cutplan cabinet --layout crosscut-first
+```
+
+| Setting | Does |
+|---|---|
+| `max_cut_mm`, `--max-cut` | Avoids longer cuts, even if that takes another sheet. `0`: no limit, also where the project has one |
+| `layout`, `--layout` | `free`: any cuts through the whole piece. `rip-first`: rip the whole sheet, crosscut each strip, trim to width. `crosscut-first`: crosscut the whole sheet into sections, rip each section, trim to length |
+
+For 40 random jobs on 2400 × 1200 sheets, with pieces up to 1140 mm:
+
+| | Sheets | Cuts | Longest cut |
+|---|---|---|---|
+| `free` | 82 | 1087 | 2400 |
+| `free` with `--max-cut 1400` | 83 | 1204 | 1393 |
+| `crosscut-first` | 88 | 1361 | 1200 |
+| `rip-first` | 86 | 1146 | 2400 |
+
+- **Start with `--max-cut`:** it takes the least material. `crosscut-first` always starts with the same kind of cut, and
+  every section is then as wide as the sheet.
+- **A piece longer than the limit** still needs a long cut. The plan makes it, marks it in the drawing and the list of
+  cuts, and says so in its notes.
+- **The limit is for the cuts in the plan.** To square off (`trim_mm`) the long edges of a sheet with short cuts, do it
+  section by section, after the crosscuts.
 
 ### Some of the parts
 
@@ -128,7 +166,7 @@ cadder cutplan --request request.json --json
   "parts": [{"part": "CUST-SHT-SHELF", "count": 2}, {"part": "side_panel"}],
   "stock": [{"stock": "Plywood 18 mm", "length_mm": 900, "width_mm": 800, "priority": 1}],
   "kerf_mm": 3.2,
-  "cutting": {"layout": "rip-first"}
+  "cutting": {"max_cut_mm": 1400}
 }
 ```
 
@@ -140,7 +178,7 @@ cadder cutplan --request request.json --json
 | `stock` | `--stock`: a list of `stock`, `length_mm`, `width_mm` (for a sheet) and, if wanted, `count` and `priority` |
 | `buy` | `--no-buy` is `false` |
 | `use_inventory` | `false`: leave the project's inventory out |
-| `cutting.layout` | `"free"`, or `"rip-first"` for `--strips` |
+| `cutting.layout`, `cutting.max_cut_mm` | `--layout`, `--max-cut` |
 | `kerf_mm`, `seed`, `effort` | `--kerf`, `--seed`, `--effort` |
 | `default_bar_mm`, `default_sheet_mm` | `--default-bar`, `--default-sheet` (a list of two sizes) |
 

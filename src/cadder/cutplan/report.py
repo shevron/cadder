@@ -59,7 +59,10 @@ def sheet_steps(sheet: Sheet) -> list[str]:
     for cut in sheet.cuts:
         _, _, length, width = cut.region
         kind, edge = ("Rip", "bottom") if cut.axis == "y" else ("Crosscut", "left")
-        steps.append(f"{cut.number}. {kind} {mm(length)} × {mm(width)} at {mm(cut.offset_mm)} from the {edge} edge")
+        long = f" (too long: a cut of {mm(cut.length_mm)} mm)" if cut.too_long else ""
+        steps.append(
+            f"{cut.number}. {kind} {mm(length)} × {mm(width)} at {mm(cut.offset_mm)} from the {edge} edge{long}"
+        )
     return steps
 
 
@@ -132,10 +135,12 @@ def _board_line(board: Bar | Sheet, count: int) -> str:
     pieces = " + ".join(
         f"{placement.label}:{mm(placement.length_mm)}×{mm(placement.width_mm)}" for placement in board.placements
     )
+    too_long = sum(1 for cut in board.cuts if cut.too_long)
+    long = f", {too_long} too long" if too_long else ""
     kept = [f"{mm(offcut.length_mm)}×{mm(offcut.width_mm)}" for offcut in board.offcuts if offcut.reusable]
     return (
         f"  {count:>3} × {mm(board.size.length_mm)}×{mm(board.size.width_mm)}{origin}: {pieces}  "
-        f"({len(board.cuts)} cuts; keep {', '.join(kept) if kept else 'nothing'})"
+        f"({len(board.cuts)} cuts{long}; keep {', '.join(kept) if kept else 'nothing'})"
     )
 
 
@@ -309,6 +314,8 @@ def _sheet_dict(sheet: Sheet, count: int, part_id: Callable[[str], str]) -> dict
                 "offset_mm": cut.offset_mm,
                 "start_mm": cut.start_mm,
                 "end_mm": cut.end_mm,
+                "length_mm": cut.length_mm,
+                "too_long": cut.too_long,
                 "region": list(cut.region),
             }
             for cut in sheet.cuts

@@ -374,6 +374,11 @@ def _sheet_pages(group: GroupPlan, width: float, height: float, shapes: Mapping[
         lines = [
             "Rip: along the sheet's long side. Crosscut: across it.",
             "Each cut divides the piece named; measure from its edge.",
+            *(
+                ["A thick line is a cut that is longer than the saw can make."]
+                if any(c.too_long for c in board.cuts)
+                else []
+            ),
             *([f"First square off {mm(board.trim_mm)} mm from every edge (dashed line)."] if board.trim_mm else []),
             *(
                 [
@@ -473,11 +478,12 @@ def draw_sheet(
             drawing.line(middle_x + 5, arrow_y, middle_x + 3.5, arrow_y + 0.9, "#777", 0.2)
             drawing.line(middle_x + 5, arrow_y, middle_x + 3.5, arrow_y - 0.9, "#777", 0.2)
     for cut in sheet.cuts:
+        thickness = 0.8 if cut.too_long else 0.3
         if cut.axis == "x":
-            drawing.line(at_x(cut.at_mm), at_y(cut.start_mm), at_x(cut.at_mm), at_y(cut.end_mm), _CUT_COLOR, 0.3)
+            drawing.line(at_x(cut.at_mm), at_y(cut.start_mm), at_x(cut.at_mm), at_y(cut.end_mm), _CUT_COLOR, thickness)
             drawing.text(at_x(cut.at_mm) + 0.8, at_y(cut.end_mm) - 2.8, str(cut.number), size=_SMALL)
         else:
-            drawing.line(at_x(cut.start_mm), at_y(cut.at_mm), at_x(cut.end_mm), at_y(cut.at_mm), _CUT_COLOR, 0.3)
+            drawing.line(at_x(cut.start_mm), at_y(cut.at_mm), at_x(cut.end_mm), at_y(cut.at_mm), _CUT_COLOR, thickness)
             drawing.text(at_x(cut.start_mm) + 0.8, at_y(cut.at_mm) + 0.8, str(cut.number), size=_SMALL)
 
 

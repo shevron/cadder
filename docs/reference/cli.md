@@ -282,7 +282,8 @@ Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 | `--effort <int>` | Restarts of the search (more: slower, maybe fewer bars; default: 100). |  |
 | `--default-bar <float>` | Length (mm) of bars for stock that Project.stock does not list. |  |
 | `--default-sheet <str>` | Size (LENGTHxWIDTH, mm) of sheets for stock that Project.stock does not list. |  |
-| `--strips`, `--no-strips` | Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width. |  |
+| `--layout LAYOUT` | How sheets are cut: free (any cuts through the whole piece), rip-first (rip the whole sheet, crosscut each strip, trim) or crosscut-first (crosscut the whole sheet, rip each section, trim) (default: Project.cutting, or free). |  |
+| `--max-cut <float>` | The longest cut of a sheet (mm) the saw can make; 0: any (default: Project.cutting). |  |
 | `--stock STOCK=SIZE[*COUNT]` | Stock on hand for this plan, cut first and in the order given: 'Plywood 18 mm=900x800' (along the grain first), or a bar's length (repeat for more). |  |
 | `--buy`, `--no-buy` | Buy what the stock on hand doesn't hold, or list those pieces as not cut. |  |
 | `--inventory <path>` | Leftover stock to cut first (default: Project.inventory). |  |

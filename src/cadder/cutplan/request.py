@@ -13,7 +13,7 @@ import difflib
 import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from enum import StrEnum
 from typing import Any
 
@@ -36,13 +36,36 @@ class Layout(StrEnum):
 
     FREE = "free"  #: any cuts through the whole piece of sheet they divide
     RIP_FIRST = "rip-first"  #: rips over the whole sheet, then crosscuts of each strip, then trims to width
+    CROSSCUT_FIRST = (
+        "crosscut-first"  #: crosscuts over the whole sheet, then rips of each section, then trims to length
+    )
+
+    @classmethod
+    def parse(cls, text: str) -> Layout:
+        """The layout called ``text``."""
+        if text not in list(cls):
+            raise RequestError(f"layout {text!r}: {closest(text, cls)}")
+        return cls(text)
 
 
 @dataclass(frozen=True)
 class CuttingRules:
-    """How the workshop cuts."""
+    """How the workshop cuts. A project states its own in ``Project.cutting``; what a request states
+    comes before it, and ``None`` is not stated."""
 
-    layout: Layout = Layout.FREE
+    layout: Layout | None = None  #: how sheets are cut (not stated anywhere: ``FREE``)
+    #: the longest cut of a sheet that the saw can make; 0: any, also where the project has a limit.
+    #: A plan breaks it only for a piece, or a ``layout``, that needs a longer cut
+    max_cut_mm: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_cut_mm is not None and self.max_cut_mm < 0:
+            raise RequestError("max_cut_mm can't be negative")
+
+    def over(self, other: CuttingRules) -> CuttingRules:
+        """These rules, with the ones of ``other`` where these state none."""
+        stated = {field.name: value for field in fields(self) if (value := getattr(self, field.name)) is not None}
+        return replace(other, **stated)
 
 
 @dataclass(frozen=True)
@@ -229,10 +252,12 @@ def _stock(value: object) -> Leftover:
 
 
 def _cutting(value: object) -> CuttingRules:
-    layout = _object(value, "cutting", CuttingRules).get("layout", Layout.FREE)
-    if layout not in list(Layout):
-        raise RequestError(f"layout {layout!r}: {closest(str(layout), Layout)}")
-    return CuttingRules(Layout(str(layout)))
+    found = _object(value, "cutting", CuttingRules)
+    layout, max_cut = found.get("layout"), found.get("max_cut_mm")
+    return CuttingRules(
+        None if layout is None else Layout.parse(_text(layout, "layout")),
+        None if max_cut is None else _number(max_cut, "max_cut_mm"),
+    )
 
 
 def _text(value: object, what: str) -> str:
