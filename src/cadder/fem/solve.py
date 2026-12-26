@@ -134,6 +134,8 @@ class Solved:
     #: the glued faces of each bond, its first member's and its second's, by label
     #: (``"bond <first>-<second>"``)
     bonded: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
+    #: how many nodes tie each bond, by the same label
+    tied_nodes: dict[str, int] = dataclasses.field(default_factory=dict)
     #: the supports as applied, before any contact was found: each one's whole region
     regions: list[Supports] = dataclasses.field(default_factory=list)
     #: the contact as the screws' preloads alone left it (``None``: no preload)

@@ -84,6 +84,22 @@ mid-edge node of the finer mesh's face gets an extra node whose displacement is 
 - **Reactions are corrected.** CalculiX leaves an equation's forces out of the reactions of the nodes in it, and counts
   the load on a node into the force of its gap. `ccx.with_gap_forces` puts both right.
 
+### Bonds
+
+A `Bond` ties the nodes of one member to the faces of the other (CalculiX's `*TIE`). cadder decides what is tied, and
+gives CalculiX only that:
+
+| Rule | Because |
+|---|---|
+| Only nodes that lie on the other member's face | CalculiX also ties a node beyond the face's edge at times: one inside the bore of a tube, to its wall 18 mm away |
+| Of the member that has more such nodes | A tube's end on a plate: all of the tube's nodes lie on the plate, few of the plate's on the thin wall |
+| Only faces in each other's planes | A wall nearly square to another crosses its plane somewhere, and such stray faces send CalculiX's search astray |
+| `ADJUST=NO` | By default CalculiX moves the nodes onto the faces, which turned sound elements inside out ("nonpositive jacobian") |
+| A round face's tolerance grows with its facets | The facets of a coarse mesh leave gaps of up to 1 mm between round faces that fit |
+| Fewer than half of the nodes close enough: an error | A joint held at a few nodes is softer than the real one, and nothing else in the report shows it |
+
+A node that is tied across a gap keeps it: the gap moves as a rigid arm, so the joint has no slack.
+
 ## Verdicts
 
 PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails
