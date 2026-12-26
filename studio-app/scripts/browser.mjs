@@ -20,7 +20,9 @@ const chrome = spawn(
   ],
   { stdio: "ignore" },
 );
-export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
 let targets;
 for (let i = 0; i < 50; i++) {
   try {
@@ -36,27 +38,27 @@ const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebugge
 await new Promise((r) => ws.addEventListener("open", r));
 let id = 0;
 const pending = new Map();
+/** Settle the call `i`, if it still waits. */
+function answer(i, result) {
+  pending.get(i)?.(result);
+  pending.delete(i);
+}
 ws.addEventListener("message", (m) => {
   const d = JSON.parse(m.data);
-  if (d.id && pending.has(d.id)) {
-    pending.get(d.id)(d);
-    pending.delete(d.id);
-  }
+  answer(d.id, d);
 });
-export const send = (method, params = {}) =>
-  new Promise((r) => {
+export function send(method, params = {}) {
+  return new Promise((r) => {
     const i = ++id;
     pending.set(i, r);
-    setTimeout(() => {
-      if (pending.has(i)) {
-        pending.delete(i);
-        r({});
-      }
-    }, 60000);
+    setTimeout(answer, 60000, i, {});
     ws.send(JSON.stringify({ id: i, method, params }));
   });
-export const ev = async (expression) =>
-  (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
+}
+export async function ev(expression) {
+  const reply = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  return reply.result?.result?.value;
+}
 await send("Page.enable");
 const BASE = process.env.STUDIO_URL ?? "http://127.0.0.1:8767/";
 const VK = {
@@ -110,12 +112,12 @@ export async function open(hash, w, h, theme = "light") {
     window.__d=()=>{const e=__ae();return e?__area(e.getRootNode().host||e)+':'+e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+'['+((e.getAttribute&&e.getAttribute('aria-label'))||e.textContent||'').trim().slice(0,24)+']':'none'}`);
 }
 const results = [];
-export const check = (name, ok, detail = "") => {
+export function check(name, ok, detail = "") {
   results.push([ok, name, detail]);
   console.log(ok ? "PASS" : "FAIL", name, detail);
-};
+}
 /** Wait (up to 6 s) until the page's `expression` is true: animations are slow in software rendering. */
-export const until = async (expression) => {
+export async function until(expression) {
   for (let i = 0; i < 40; i++) {
     if (await ev(expression)) {
       return true;
@@ -123,12 +125,15 @@ export const until = async (expression) => {
     await sleep(150);
   }
   return false;
-};
-export const area = () =>
-  ev(
+}
+export function area() {
+  return ev(
     "__area((()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e.getRootNode().host&&!e.closest?.('header')?e.getRootNode().host:e})())",
   );
-export const desc = () => ev("__d()");
+}
+export function desc() {
+  return ev("__d()");
+}
 
 /** Print the summary and exit: 1 if a check failed. */
 export function finish() {

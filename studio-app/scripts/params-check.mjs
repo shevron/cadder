@@ -39,7 +39,7 @@ for (const [w, h] of part && part !== "sliders"
 const gap = `(()=>{const t=document.querySelector('.workspace.browse .panel.tree').getBoundingClientRect();const p=${paramsPanel}?.getBoundingClientRect();return p?Math.round(p.top-t.bottom):null})()`;
 const treeHeight = "document.querySelector('.workspace.browse .tree wa-tree').offsetHeight";
 /** Do `action` in the page, wait until the tree has grown or shrunk and come to rest, and check the panel's place. */
-const below = async (name, action) => {
+async function below(name, action) {
   const before = await ev(treeHeight);
   await ev(action);
   const moved = await until(`${treeHeight} !== ${before} && !!${paramsPanel}`);
@@ -55,7 +55,7 @@ const below = async (name, action) => {
     moved && at && Math.abs(at.gap - at.inset) <= 1 && at.bottom >= 0,
     JSON.stringify({ moved, ...at }),
   );
-};
+}
 for (const [w, h] of [
   [1600, 1000],
   [1440, 500],

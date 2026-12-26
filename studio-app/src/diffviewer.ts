@@ -10,11 +10,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { ViewHelper } from "three/addons/helpers/ViewHelper.js";
+import type { Axis } from "./dock";
 import { onThemeChange, token } from "./theme";
 
 export type DiffMode = "changes" | "overlay" | "swipe" | "before" | "after";
 export type View = "iso" | "front" | "back" | "left" | "right" | "top" | "bottom";
-export type Axis = "x" | "y" | "z";
 
 /** A part, or an assembly instance, in the two revisions (triangles: 9 floats each). */
 export interface DiffItem {
@@ -69,6 +69,24 @@ const VIEWS: Record<View, [number, number, number]> = {
 };
 
 type Pass = number; // a three.js layer
+
+const PART_GHOST = 0.22; // the opacity of a part's unchanged material
+
+/** How a shape is drawn. */
+interface Look {
+  color: string;
+  opacity?: number; // default: 1, opaque
+  onTop?: boolean; // drawn over what lies at the same depth
+  edges?: string; // the color of its edge lines; none: not drawn
+}
+
+/** An item's shape before and after; an unchanged one has only one of the two. */
+function beforeOf(item: DiffItem): Float32Array | null {
+  return item.A ?? (item.status === "unchanged" ? item.B : null);
+}
+function afterOf(item: DiffItem): Float32Array | null {
+  return item.B ?? (item.status === "unchanged" ? item.A : null);
+}
 
 export class DiffViewer {
   private readonly renderer: THREE.WebGLRenderer;
@@ -256,77 +274,91 @@ export class DiffViewer {
       edges.dispose();
     }
     this.edgeGeometries = [];
-    const { mode, opacity, focus } = this.options;
-    const before = (item: DiffItem) => item.A ?? (item.status === "unchanged" ? item.B : null);
-    const after = (item: DiffItem) => item.B ?? (item.status === "unchanged" ? item.A : null);
+    const { mode } = this.options;
     this.swipe = mode === "swipe";
-    if (mode === "before" || mode === "after") {
-      for (const item of this.items) {
-        this.add((mode === "before" ? before : after)(item), 1, COLORS.solid, 1, item.id);
-      }
-      this.passes = [1];
-    } else if (mode === "swipe") {
-      for (const item of this.items) {
-        this.add(before(item), 1, COLORS.solid, 1, item.id);
-        this.add(after(item), 2, COLORS.solid, 1, item.id);
-      }
-      this.passes = [1, 2];
-    } else if (mode === "overlay") {
-      for (const item of this.items) {
-        // only before: removed; only after: added; identical in both: neutral, drawn once
-        if (item.status === "unchanged") {
-          this.add(after(item), 1, COLORS.ghost, opacity, item.id);
-        } else {
-          this.add(before(item), 1, COLORS.before, opacity, item.id, false, COLORS.beforeEdge);
-          this.add(after(item), 2, COLORS.after, opacity, item.id, false, COLORS.afterEdge);
-        }
-      }
-      this.passes = [1, 2];
-    } else {
-      const inFocus = (item: DiffItem) => item.status !== "unchanged" && (focus === null || item.id === focus);
-      for (const item of this.items) {
-        if (inFocus(item)) {
-          this.addChange(item);
-        } else if (!this.assembly || item.printed || this.options.hardware || item.status !== "unchanged") {
-          this.add(item.B ?? item.A, 1, COLORS.ghost, this.assembly ? opacity * 0.4 : 0.22, item.id);
-        }
-      }
-      this.passes = [1, 2];
+    this.passes = mode === "before" || mode === "after" ? [1] : [1, 2];
+    for (const item of this.items) {
+      this.addItem(item, mode);
     }
     this.applySection();
+  }
+
+  private addItem(item: DiffItem, mode: DiffMode): void {
+    const solid = { color: COLORS.solid };
+    switch (mode) {
+      case "before":
+        this.add(beforeOf(item), item.id, 1, solid);
+        break;
+      case "after":
+        this.add(afterOf(item), item.id, 1, solid);
+        break;
+      case "swipe":
+        this.add(beforeOf(item), item.id, 1, solid);
+        this.add(afterOf(item), item.id, 2, solid);
+        break;
+      case "overlay":
+        this.addOverlay(item);
+        break;
+      case "changes":
+        this.addInContext(item);
+        break;
+    }
+  }
+
+  /** Before and after, translucent: only before is removed, only after added; what is identical in both is neutral
+   * and drawn once. */
+  private addOverlay(item: DiffItem): void {
+    const { opacity } = this.options;
+    if (item.status === "unchanged") {
+      this.add(afterOf(item), item.id, 1, { color: COLORS.ghost, opacity });
+    } else {
+      this.add(beforeOf(item), item.id, 1, { color: COLORS.before, opacity, edges: COLORS.beforeEdge });
+      this.add(afterOf(item), item.id, 2, { color: COLORS.after, opacity, edges: COLORS.afterEdge });
+    }
+  }
+
+  /** An item's change, or the item as faint context: unchanged, or out of focus. */
+  private addInContext(item: DiffItem): void {
+    const { focus, hardware, opacity } = this.options;
+    const changed = item.status !== "unchanged";
+    if (changed && (focus === null || item.id === focus)) {
+      this.addChange(item);
+    } else if (changed || !this.assembly || item.printed || hardware) {
+      const faint = this.assembly ? opacity * 0.4 : PART_GHOST;
+      this.add(item.B ?? item.A, item.id, 1, { color: COLORS.ghost, opacity: faint });
+    }
   }
 
   /** An item's change, drawn on top of the context. */
   private addChange(item: DiffItem): void {
     const id = item.id;
+    const { removed, added, modified } = COLORS;
+    const marked = Boolean(item.Add || item.Rem);
     if (item.status === "removed") {
-      this.add(item.A, 2, COLORS.removed, 1, id);
+      this.add(item.A, id, 2, { color: removed });
     } else if (item.status === "added") {
-      this.add(item.B, 2, COLORS.added, 1, id);
+      this.add(item.B, id, 2, { color: added });
     } else if (item.status === "moved") {
-      this.add(item.A, 2, COLORS.removed, 0.3, id);
-      this.add(item.B, 2, COLORS.modified, 1, id);
-    } else if (this.assembly || !(item.Add || item.Rem)) {
+      this.add(item.A, id, 2, { color: removed, opacity: 0.3 });
+      this.add(item.B, id, 2, { color: modified });
+    } else if (this.assembly || !marked) {
       // the new shape, its added and removed material marked
-      this.add(item.B, 2, COLORS.modified, item.Add || item.Rem ? 0.9 : 1, id);
-      this.add(item.Rem, 2, COLORS.removed, 1, id, true);
-      this.add(item.Add, 2, COLORS.added, 1, id, true);
+      this.add(item.B, id, 2, { color: modified, opacity: marked ? 0.9 : 1 });
+      this.add(item.Rem, id, 2, { color: removed, onTop: true });
+      this.add(item.Add, id, 2, { color: added, onTop: true });
     } else {
       // a part: just the material that changed, the rest is the ghost
-      this.add(item.B ?? item.A, 1, COLORS.ghost, 0.22, id);
-      this.add(item.Rem, 2, COLORS.removed, 1, id);
-      this.add(item.Add, 2, COLORS.added, 1, id);
+      this.add(item.B ?? item.A, id, 1, { color: COLORS.ghost, opacity: PART_GHOST });
+      this.add(item.Rem, id, 2, { color: removed });
+      this.add(item.Add, id, 2, { color: added });
     }
   }
 
   private add(
     tris: Float32Array | null,
-    pass: Pass,
-    color: string,
-    opacity: number,
     id: number,
-    onTop = false,
-    edgeColor: string | null = null,
+    pass: Pass,
+    { color, opacity = 1, onTop = false, edges }: Look,
   ): void {
     if (!tris || tris.length === 0) {
       return;
@@ -359,9 +391,9 @@ export class DiffViewer {
     mesh.layers.set(pass);
     mesh.userData.item = id;
     this.content.add(mesh);
-    if (edgeColor) {
+    if (edges) {
       // overlay: full-color edge lines keep each state identifiable where they overlap
-      const lines = new THREE.LineSegments(this.edges(geometry), new THREE.LineBasicMaterial({ color: edgeColor }));
+      const lines = new THREE.LineSegments(this.edges(geometry), new THREE.LineBasicMaterial({ color: edges }));
       this.materials.push(lines.material);
       lines.layers.set(pass);
       lines.raycast = () => {};

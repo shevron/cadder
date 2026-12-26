@@ -23,7 +23,7 @@ make test-cpsk-core                  # cpsk_core's tests on FreeCAD's Python 3.1
 make test-new-project                # a new project's checks and tests, on the newest packages it can install
 make freecad-addon                   # link the CPSK addon into FreeCAD's Mod folder
 make studio                          # build the studio's page (needs Node.js)
-make studio-check                    # the front end's checks: formatting, lint, types
+make studio-check                    # the front end's checks: formatting, lint, types, tests
 make studio-format                   # re-format the studio's front end (Prettier)
 make studio-run                      # the studio on the fixture project
 cd studio-app && npm run dev         # the page with hot reload, its API proxied to a running `cadder studio`

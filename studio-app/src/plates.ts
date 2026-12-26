@@ -6,7 +6,9 @@ import { platesUrl, type PlacedData, type PlatesData } from "./api";
 import type { Store } from "./store";
 import { button, download, message } from "./ui";
 
-const mm = (value: number) => (Math.round(value * 10) / 10).toString();
+function mm(value: number): string {
+  return (Math.round(value * 10) / 10).toString();
+}
 
 /** The "Print plates" section of an assembly's information. */
 export function renderPlates(store: Store): TemplateResult {
@@ -51,6 +53,19 @@ export function renderPlates(store: Store): TemplateResult {
   `;
 }
 
+/** A part's footprint on a bed `depth` deep. */
+function footprint(store: Store, placed: PlacedData, depth: number): TemplateResult {
+  return svg`<rect
+    class="footprint"
+    x=${placed.x}
+    y=${depth - placed.y - placed.size[1]}
+    width=${placed.size[0]}
+    height=${placed.size[1]}
+    @mouseenter=${() => store.highlightPart(placed.part)}
+    @mouseleave=${() => store.highlightPart(null)}
+  ><title>${placed.name}${placed.turned ? " (turned 90°)" : ""}</title></rect>`;
+}
+
 function renderPlate(
   store: Store,
   data: PlatesData,
@@ -67,17 +82,7 @@ function renderPlate(
     <figure class="plate">
       <svg viewBox="0 0 ${width} ${depth}" role="img" aria-label="plate ${number}">
         <rect class="bed" width=${width} height=${depth}></rect>
-        ${plate.parts.map(
-          (placed: PlacedData) => svg`<rect
-            class="footprint"
-            x=${placed.x}
-            y=${depth - placed.y - placed.size[1]}
-            width=${placed.size[0]}
-            height=${placed.size[1]}
-            @mouseenter=${() => store.highlightPart(placed.part)}
-            @mouseleave=${() => store.highlightPart(null)}
-          ><title>${placed.name}${placed.turned ? " (turned 90°)" : ""}</title></rect>`,
-        )}
+        ${plate.parts.map((placed) => footprint(store, placed, depth))}
       </svg>
       <figcaption>
         <strong>plate_${number}.stl</strong

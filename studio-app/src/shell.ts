@@ -2,61 +2,60 @@
 // hide and show it (layout.ts holds the state; shell.css the look).
 
 import { html, nothing, type TemplateResult } from "lit";
-import type { ShellLayout } from "./layout";
+import { type ShellLayout, tokenNumber } from "./layout";
 import { iconButton, segmented } from "./ui";
 
 const STEP = 24;
-const px = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
-const MIN_TREE = () => px("--panel-min-tree");
-const MIN_INFO = () => px("--panel-min-details");
+
+function minTree(): number {
+  return tokenNumber("--panel-min-tree");
+}
+
+/** The floating panel `name` of the shell that `el` is in. */
+function panelNear(el: HTMLElement, name: "tree" | "info"): HTMLElement {
+  return el.closest<HTMLElement>(".shell")!.querySelector<HTMLElement>(`.panel.${name}`)!;
+}
+
+/** Give the tree the height `wanted`, within what leaves the details their minimum. */
+function moveDivider(layout: ShellLayout, el: HTMLElement, wanted: number): void {
+  const room = panelNear(el, "tree").offsetHeight + panelNear(el, "info").offsetHeight;
+  const low = minTree();
+  const high = Math.max(low, room - tokenNumber("--panel-min-details"));
+  layout.setDivider(Math.min(high, Math.max(low, wanted)));
+}
+
+function dragDivider(layout: ShellLayout, e: PointerEvent): void {
+  const el = e.currentTarget as HTMLElement;
+  el.setPointerCapture(e.pointerId);
+  const start = panelNear(el, "tree").offsetHeight - e.clientY;
+  function drag(m: PointerEvent): void {
+    moveDivider(layout, el, start + m.clientY);
+  }
+  el.addEventListener("pointermove", drag);
+  el.addEventListener("pointerup", () => el.removeEventListener("pointermove", drag), { once: true });
+}
+
+function dividerKey(layout: ShellLayout, e: KeyboardEvent): void {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") {
+    return;
+  }
+  const el = e.currentTarget as HTMLElement;
+  moveDivider(layout, el, panelNear(el, "tree").offsetHeight + (e.key === "ArrowUp" ? -STEP : STEP));
+  e.preventDefault();
+}
 
 /** The divider between the tree and the details in the narrow column. */
 export function divider(layout: ShellLayout): TemplateResult {
-  const limits = (el: HTMLElement): [number, number] => {
-    const shell = el.closest<HTMLElement>(".shell")!;
-    const info = shell.querySelector<HTMLElement>(".panel.info")!;
-    const tree = shell.querySelector<HTMLElement>(".panel.tree")!;
-    const total = tree.offsetHeight + el.offsetHeight + info.offsetHeight;
-    return [MIN_TREE(), Math.max(MIN_TREE(), total - el.offsetHeight - MIN_INFO())];
-  };
-  const height = (el: HTMLElement) =>
-    el.closest<HTMLElement>(".shell")!.querySelector<HTMLElement>(".panel.tree")!.offsetHeight;
-  const move = (el: HTMLElement, wanted: number) => {
-    const [low, high] = limits(el);
-    layout.setDivider(Math.min(high, Math.max(low, wanted)));
-  };
   return html`<div
     class="divider-h"
     role="separator"
     aria-orientation="horizontal"
     aria-label="Resize the tree and the details"
-    aria-valuemin=${MIN_TREE()}
+    aria-valuemin=${minTree()}
     aria-valuenow=${layout.state.dividerPx ?? nothing}
     tabindex="0"
-    @pointerdown=${(e: PointerEvent) => {
-      const el = e.currentTarget as HTMLElement;
-      el.setPointerCapture(e.pointerId);
-      const y0 = e.clientY;
-      const px0 = height(el);
-      const drag = (m: PointerEvent) => move(el, px0 + m.clientY - y0);
-      const stop = () => {
-        el.removeEventListener("pointermove", drag);
-        el.removeEventListener("pointerup", stop);
-      };
-      el.addEventListener("pointermove", drag);
-      el.addEventListener("pointerup", stop);
-    }}
-    @keydown=${(e: KeyboardEvent) => {
-      const el = e.currentTarget as HTMLElement;
-      if (e.key === "ArrowUp") {
-        move(el, height(el) - STEP);
-      } else if (e.key === "ArrowDown") {
-        move(el, height(el) + STEP);
-      } else {
-        return;
-      }
-      e.preventDefault();
-    }}
+    @pointerdown=${(e: PointerEvent) => dragDivider(layout, e)}
+    @keydown=${(e: KeyboardEvent) => dividerKey(layout, e)}
     @dblclick=${() => layout.setDivider(null)}
   ></div>`;
 }

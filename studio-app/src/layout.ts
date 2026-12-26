@@ -3,7 +3,7 @@
 // the free area of the viewport between the floating panels (for framing the model and for
 // centering the dock). Both the studio and the changes view use it.
 
-import { normalizeDock } from "./ui";
+import { normalizeDock } from "./dock";
 
 const SETTINGS_KEY = "cadder-studio-settings";
 
@@ -25,10 +25,43 @@ export interface LayoutState {
 }
 
 /** A design token's value as a number (px, or a share for a percentage). */
-function tokenNumber(name: string): number {
+export function tokenNumber(name: string): number {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return (parseFloat(value) || 0) / (value.endsWith("%") ? 100 : 1);
 }
+
+/** The value in px that the CSS variable `name` has at `el`. */
+function pxAt(el: HTMLElement, name: string): number {
+  return parseFloat(getComputedStyle(el).getPropertyValue(name)) || 0;
+}
+
+/** The view's free area between the floating panels: its margins include the inset. */
+interface FreeArea {
+  host: HTMLElement;
+  box: DOMRect;
+  inset: number;
+  left: number;
+  right: number;
+}
+
+/** How far the floating panels reach into the view from its left and right edges. */
+function coveredStrips(host: HTMLElement, box: DOMRect): { left: number; right: number } {
+  let left = 0;
+  let right = 0;
+  for (const panel of host.querySelectorAll<HTMLElement>(".shell .panel:not(.params)")) {
+    const rect = panel.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0 || getComputedStyle(panel).visibility === "hidden") {
+      continue;
+    }
+    if (rect.left + rect.width / 2 < box.left + box.width / 2) {
+      left = Math.max(left, rect.right - box.left);
+    } else {
+      right = Math.max(right, box.right - rect.left);
+    }
+  }
+  return { left, right };
+}
+
 const DEFAULTS: LayoutState = {
   treeCollapsed: false,
   infoCollapsed: false,
@@ -67,7 +100,7 @@ function saveLayout(state: LayoutState): void {
 export class ShellLayout {
   state = storedLayout();
   overlayOpen = false; // below OVERLAY the column is an overlay, closed until asked
-  private insets: unknown[] = [];
+  private framed = ""; // what `frame` was last told
   private readonly queries = [COLUMN, COMPACT, OVERLAY].map((q) => matchMedia(q));
 
   constructor(
@@ -130,73 +163,65 @@ export class ShellLayout {
       return;
     }
     const box = host.getBoundingClientRect();
-    const inset = parseFloat(getComputedStyle(host).getPropertyValue("--inset")) || 14;
-    let left = 0;
-    let right = 0;
-    if (!this.overlay) {
-      for (const panel of host.querySelectorAll<HTMLElement>(".shell .panel:not(.params)")) {
-        const rect = panel.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0 || getComputedStyle(panel).visibility === "hidden") {
-          continue;
-        }
-        if (rect.left + rect.width / 2 < box.left + box.width / 2) {
-          left = Math.max(left, rect.right - box.left);
-        } else {
-          right = Math.max(right, box.right - rect.left);
-        }
-      }
-    }
-    left = Math.round(left ? left + inset : inset);
-    right = Math.round(right ? right + inset : inset);
+    const inset = pxAt(host, "--inset") || 14;
+    const covered = this.overlay ? { left: 0, right: 0 } : coveredStrips(host, box);
+    const left = Math.round(covered.left + inset);
+    const right = Math.round(covered.right + inset);
+    const area = { host, box, inset, left, right };
     const shell = host.querySelector<HTMLElement>(".shell");
-    shell?.style.setProperty("--free-left", `${left}px`);
-    shell?.style.setProperty("--free-right", `${right}px`);
-    // the parameters panel sits under the tree panel, and the dock stays clear of it
-    const params = host.querySelector<HTMLElement>(".shell .panel.params");
-    shell?.style.setProperty("--below-tree", params && !this.narrow ? `${params.offsetHeight + inset}px` : "0px");
+    const dockLeft = shell ? this.placePanels(shell, area) : left;
+    this.fitDock(host, box.width - dockLeft - right);
+    this.reportFraming(area);
+  }
+
+  /** Set the shell's CSS variables for what depends on the panels' sizes. Returns where the dock's room starts. */
+  private placePanels(shell: HTMLElement, { host, box, inset, left, right }: FreeArea): number {
+    const { style } = shell;
+    style.setProperty("--free-left", `${left}px`);
+    style.setProperty("--free-right", `${right}px`);
+    // the parameters panel sits under the tree panel, and the dock stays clear of it (not in the narrow layout)
+    const params = this.narrow ? null : host.querySelector<HTMLElement>(".shell .panel.params");
+    style.setProperty("--below-tree", params ? `${params.offsetHeight + inset}px` : "0px");
     const tree = host.querySelector<HTMLElement>(".shell .panel.tree");
-    shell?.style.setProperty(
-      "--params-top",
-      tree ? `${tree.getBoundingClientRect().bottom - box.top + inset}px` : "auto",
-    );
-    const dockLeft =
-      params && !this.narrow
-        ? Math.max(left, Math.round(params.getBoundingClientRect().right - box.left + inset))
-        : left;
-    shell?.style.setProperty("--dock-left", `${dockLeft}px`);
-    shell?.style.setProperty("--dock-right", `${right}px`);
-    shell?.style.setProperty("--tree-h", `${this.treeHeight(host)}px`);
+    style.setProperty("--params-top", tree ? `${tree.getBoundingClientRect().bottom - box.top + inset}px` : "auto");
+    const dockLeft = params
+      ? Math.max(left, Math.round(params.getBoundingClientRect().right - box.left + inset))
+      : left;
+    style.setProperty("--dock-left", `${dockLeft}px`);
+    style.setProperty("--dock-right", `${right}px`);
+    style.setProperty("--tree-h", `${this.treeHeight(host)}px`);
     // the parameters panel: above the dock in the column layouts, the full free width when that is under 360px
     const free = box.width - left - right;
-    shell?.style.setProperty("--params-w", free < tokenNumber("--param-full-w") ? `${free}px` : "var(--tree-w)");
+    style.setProperty("--params-w", free < tokenNumber("--param-full-w") ? `${free}px` : "var(--tree-w)");
     const zone = host.querySelector<HTMLElement>(".dock-zone"); // the dock and, above it, the section pill
-    shell?.style.setProperty("--dock-h", `${zone ? zone.offsetHeight : 0}px`);
-    this.fitDock(host, box.width - dockLeft - right);
+    style.setProperty("--dock-h", `${zone?.offsetHeight ?? 0}px`);
+    return dockLeft;
+  }
+
+  /** Tell the viewer the free area and the axis helper's place, when they changed. */
+  private reportFraming({ host, box, inset, left, right }: FreeArea): void {
     // the top band over the view (the Changes mode bar and its legend) counts as covered
-    const band = host.querySelector<HTMLElement>(".shell .over.mode-bar");
-    const top = band && !this.overlay ? Math.max(0, Math.round(band.getBoundingClientRect().bottom - box.top)) : 0;
-    const axisSize = tokenNumber("--axis-size");
-    const axisX = left;
-    const axisY = (top ? top : 0) + inset;
+    const band = this.overlay ? null : host.querySelector<HTMLElement>(".shell .over.mode-bar");
+    const top = band ? Math.max(0, Math.round(band.getBoundingClientRect().bottom - box.top)) : 0;
     const key = [left, right, top, this.overlay].join();
-    if (key !== this.insets.join()) {
-      this.insets = [left, right, top, this.overlay] as never;
-      this.frame({
-        left: this.overlay ? 0 : left - inset,
-        right: this.overlay ? 0 : right - inset,
-        top,
-        axis: { x: axisX, y: axisY, size: axisSize, visible: !this.overlay },
-      });
+    if (key === this.framed) {
+      return;
     }
+    this.framed = key;
+    this.frame({
+      left: this.overlay ? 0 : left - inset,
+      right: this.overlay ? 0 : right - inset,
+      top,
+      axis: { x: left, y: top + inset, size: tokenNumber("--axis-size"), visible: !this.overlay },
+    });
   }
 
   /** The tree's height in the narrow column: dragged, else its content's, up to 40% of the column
    * and leaving the details their minimum. */
   private treeHeight(host: HTMLElement): number {
-    const px = (name: string) => parseFloat(getComputedStyle(host).getPropertyValue(name)) || 0;
     const column = host.querySelector<HTMLElement>(".shell")?.clientHeight ?? 0;
-    const room = column - 2 * px("--inset") - px("--inset") - px("--panel-min-details"); // the divider's strip too
-    const low = px("--panel-min-tree");
+    const room = column - 3 * pxAt(host, "--inset") - pxAt(host, "--panel-min-details"); // the divider's strip too
+    const low = pxAt(host, "--panel-min-tree");
     if (this.state.dividerPx !== null) {
       return Math.max(low, Math.min(this.state.dividerPx, room));
     }

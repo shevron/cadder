@@ -290,12 +290,15 @@ export async function fetchFile(url: string): Promise<{ name: string; blob: Blob
 }
 
 /** Where to download a part as a file of the format `key`. */
-export const partDownloadUrl = (id: string, key: string) =>
-  `api/part/${encodeURIComponent(id)}/download/${encodeURIComponent(key)}`;
+export function partDownloadUrl(id: string, key: string): string {
+  return `api/part/${encodeURIComponent(id)}/download/${encodeURIComponent(key)}`;
+}
 
 /** A file of a part's official FEM result (a picture, report.md); `version` busts the cache. */
-export const femFileUrl = (name: string, path: string, version = "") =>
-  `api/fem/${encodeURIComponent(name)}/files/${path.split("/").map(encodeURIComponent).join("/")}?v=${encodeURIComponent(version)}`;
+export function femFileUrl(name: string, path: string, version = ""): string {
+  const file = path.split("/").map(encodeURIComponent).join("/");
+  return `api/fem/${encodeURIComponent(name)}/files/${file}?v=${encodeURIComponent(version)}`;
+}
 
 /** The plates' JSON ("plates") or their zip ("plates.zip"). */
 export function platesUrl(query: PlatesQuery, file: "plates" | "plates.zip"): string {

@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint",
-    "check": "npm run format:check && npm run lint && npm run typecheck"
+    "test": "node --test",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test"
   },
   "dependencies": {
     "@awesome.me/webawesome": "^3.15.0",

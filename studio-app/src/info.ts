@@ -5,24 +5,33 @@ import {
   assemblyDownloadUrl,
   partDownloadUrl,
   type AssemblyInfo,
+  type BomData,
   type DownloadFormat,
   type ConnectionData,
   type NodeData,
   type PartInfo,
+  type PartKind,
   type SceneData,
 } from "./api";
 import { renderFem } from "./fem";
 import { renderPlates } from "./plates";
 import { label } from "./labels";
-import { walk, type Store } from "./store";
+import { walk } from "./scene";
+import type { Store } from "./store";
 import { badge, button, downloadMenu, message } from "./ui";
 
-const mm = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(1) : value.toFixed(2)).replace(/\.?0+$/, "");
+function mm(value: number): string {
+  return value.toFixed(Math.abs(value) >= 100 ? 1 : 2).replace(/\.?0+$/, "");
+}
 
 /** A mass as shown: in grams, above 1000 g in kilograms. */
-const mass = (grams: number) => (grams > 1000 ? `${Number((grams / 1000).toFixed(3))} kg` : `${grams} g`);
+function mass(grams: number): string {
+  return grams > 1000 ? `${Number((grams / 1000).toFixed(3))} kg` : `${grams} g`;
+}
 
-const size = ([low, high]: [number[], number[]]) => `${high.map((value, i) => mm(value - low[i])).join(" × ")} mm`;
+function size([low, high]: [number[], number[]]): string {
+  return `${high.map((value, i) => mm(value - low[i])).join(" × ")} mm`;
+}
 
 // fields the part panel shows on rows of their own
 const SHOWN = new Set(["material", "profile", "build_direction"]);
@@ -65,9 +74,13 @@ export function renderInfo(store: Store, part: PartInfo | null, details: Assembl
   return renderPart(store, scene, node, part);
 }
 
+/** The row that waits for what the server measures. */
+const WAITING = html`<tr>
+  <td colspan="2"><wa-spinner></wa-spinner></td>
+</tr>`;
+
 function renderAssembly(store: Store, scene: SceneData, node: NodeData, details: AssemblyDetails | null): Info {
   const parts = [...walk(node)].filter((n) => n.kind === "part");
-  const bom = scene.boms[node.path];
   const problems = node.path === "" ? scene.problems : scene.problems.filter((p) => p.startsWith(node.path + "/"));
   const body = html`
     <h2>${node.path === "" ? scene.name : node.name}</h2>
@@ -75,57 +88,11 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData, details:
     <p>${node.path === "" ? scene.description : node.description}</p>
     <table class="props">
       ${row("path", node.path || "(root)")}${row("parts", parts.length)}
-      ${
-        details
-          ? renderMeasured(details.result)
-          : html`<tr>
-              <td colspan="2"><wa-spinner></wa-spinner></td>
-            </tr>`
-      }
+      ${details ? renderMeasured(details.result) : WAITING}
     </table>
-    ${
-      problems.length
-        ? message(
-            "danger",
-            html`<strong>Problems</strong>`,
-            html`<ul>
-              ${problems.map((p) => html`<li>${p}</li>`)}
-            </ul>`,
-          )
-        : message("success", "Checks pass.")
-    }
+    ${renderProblems(problems)}
     <h3>Bill of materials</h3>
-    <table class="bom ui-table">
-      <tr>
-        <th scope="col" class="num">Qty</th>
-        <th scope="col">Part</th>
-      </tr>
-      ${bom.lines.map(
-        (line) =>
-          html`<tr
-            class="clickable ${line.kind}"
-            tabindex="0"
-            @mouseenter=${() => store.highlightPart(line.id)}
-            @mouseleave=${() => store.highlightPart(null)}
-            @focus=${() => store.highlightPart(line.id)}
-            @blur=${() => store.highlightPart(null)}
-            @click=${() => store.show({ type: "part", id: line.id })}
-            @keydown=${(e: KeyboardEvent) => {
-              if (e.key === "Enter" || e.key === " ") {
-                store.show({ type: "part", id: line.id });
-              }
-            }}
-            title="Show this part on its own (Enter)"
-          >
-            <td class="num">${line.qty}</td>
-            <td title=${line.description}>${line.name} <span class="muted">${line.ipn}</span></td>
-          </tr>`,
-      )}
-      <tr class="total">
-        <td class="num">${bom.total}</td>
-        <td class="muted">in all, sub-assemblies included</td>
-      </tr>
-    </table>
+    ${renderBom(store, scene.boms[node.path])}
     ${node.path === "" && store.view.type === "assembly" && hasPrintedParts(scene) ? renderPlates(store) : nothing}
   `;
   const name = store.view.type === "assembly" ? store.view.name : "";
@@ -136,9 +103,59 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData, details:
   return { body, actions };
 }
 
+function renderProblems(problems: string[]): TemplateResult {
+  if (!problems.length) {
+    return message("success", "Checks pass.");
+  }
+  return message(
+    "danger",
+    html`<strong>Problems</strong>`,
+    html`<ul>
+      ${problems.map((p) => html`<li>${p}</li>`)}
+    </ul>`,
+  );
+}
+
+function renderBom(store: Store, bom: BomData): TemplateResult {
+  return html`<table class="bom ui-table">
+    <tr>
+      <th scope="col" class="num">Qty</th>
+      <th scope="col">Part</th>
+    </tr>
+    ${bom.lines.map((line) => renderBomLine(store, line))}
+    <tr class="total">
+      <td class="num">${bom.total}</td>
+      <td class="muted">in all, sub-assemblies included</td>
+    </tr>
+  </table>`;
+}
+
+/** A line of the bill of materials: marks its parts in the 3D view, and shows the part when picked. */
+function renderBomLine(store: Store, line: BomData["lines"][number]): TemplateResult {
+  return html`<tr
+    class="clickable ${line.kind}"
+    tabindex="0"
+    @mouseenter=${() => store.highlightPart(line.id)}
+    @mouseleave=${() => store.highlightPart(null)}
+    @focus=${() => store.highlightPart(line.id)}
+    @blur=${() => store.highlightPart(null)}
+    @click=${() => store.show({ type: "part", id: line.id })}
+    @keydown=${(e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        store.show({ type: "part", id: line.id });
+      }
+    }}
+    title="Show this part on its own (Enter)"
+  >
+    <td class="num">${line.qty}</td>
+    <td title=${line.description}>${line.name} <span class="muted">${line.ipn}</span></td>
+  </tr>`;
+}
+
 /** Whether there is anything to lay out on print plates. */
-const hasPrintedParts = (scene: SceneData): boolean =>
-  Object.values(scene.parts).some((part) => part.kind === "printed");
+function hasPrintedParts(scene: SceneData): boolean {
+  return Object.values(scene.parts).some((part) => part.kind === "printed");
+}
 
 /** The rows with an assembly's size, materials and mass; parts of unknown density are not in the mass. */
 function renderMeasured(result: AssemblyDetails["result"]): TemplateResult {
@@ -168,66 +185,71 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
   const info = scene.parts[node.part!];
   const body = html`
     <h2>${node.name}</h2>
-    <p class="class">
-      ${badge(kindLabel(info?.kind), info?.kind === "printed" ? "printed" : "neutral", info?.class ?? node.class)}${parentCaption(scene, node)}
-    </p>
+    <p class="class">${kindBadge(info?.kind, info?.class ?? node.class)}${parentCaption(scene, node)}</p>
     <p>${info?.description}</p>
     <table class="props">
-      ${row("path", node.path || undefined)} ${quantity > 1 ? row("quantity", `${quantity} ×`) : nothing}
-      ${
-        part
-          ? html`
-              ${row("size", size(part.bbox))} ${row("volume", `${mm(part.volume_mm3 / 1000)} cm³`)}
-              ${row("material", part.material)}
-              ${row("mass", part.mass_g !== undefined ? `${mass(part.mass_g)} (solid)` : undefined)}
-              ${row("profile", part.profile)} ${row("build_direction", part.build_direction?.join(", "))}
-              ${Object.entries(part.fields)
-                .filter(([k]) => !SHOWN.has(k))
-                .map(([k, v]) => row(k, Array.isArray(v) ? v.join(" × ") : String(v)))}
-              ${row(
-                "source",
-                part.source?.file
-                  ? `${part.source.file}${part.source.line ? `:${part.source.line}` : ""}`
-                  : part.source?.module,
-              )}
-            `
-          : html`<tr>
-              <td colspan="2"><wa-spinner></wa-spinner></td>
-            </tr>`
-      }
+      ${row("path", node.path)} ${quantity > 1 ? row("quantity", `${quantity} ×`) : nothing}
+      ${part ? renderPartRows(part) : WAITING}
     </table>
-    ${part?.material !== undefined ? renderFem(store, node.part!) : nothing}
-    ${connections.length ? renderConnections(node, connections) : nothing}
-    ${
-      part && part.handles.length
-        ? html`<h3>Handles</h3>
-            <table class="handles ui-table">
-              <tr>
-                <th>Name</th>
-                <th>Kind</th>
-                <th>Size</th>
-                <th>At (mm)</th>
-              </tr>
-              ${part.handles.map(
-                (h) =>
-                  html`<tr>
-                    <td>${h.name}</td>
-                    <td>${h.kind}</td>
-                    <td>${h.size ?? ""}</td>
-                    <td class="num">${[0, 1, 2].map((i) => mm(h.matrix[i][3])).join(", ")}</td>
-                  </tr>`,
-              )}
-            </table>`
-        : nothing
-    }
+    ${part?.material !== undefined ? renderFem(store, node.part!) : nothing} ${renderConnections(node, connections)}
+    ${renderHandles(part?.handles ?? [])}
   `;
-  const actions = html`${
+  return { body, actions: partActions(store, node.part!, info?.downloads) };
+}
+
+function partActions(store: Store, id: string, formats: DownloadFormat[] | undefined): TemplateResult {
+  return html`${
     store.view.type === "assembly"
-      ? button("Show on its own", { small: true, onClick: () => store.show({ type: "part", id: node.part! }) })
+      ? button("Show on its own", { small: true, onClick: () => store.show({ type: "part", id }) })
       : nothing
   }
-  ${renderDownloads(store, info?.downloads, (key) => partDownloadUrl(node.part!, key))}`;
-  return { body, actions };
+  ${renderDownloads(store, formats, (key) => partDownloadUrl(id, key))}`;
+}
+
+/** The rows with a part's own properties. */
+function renderPartRows(part: PartInfo): TemplateResult {
+  return html`
+    ${row("size", size(part.bbox))} ${row("volume", `${mm(part.volume_mm3 / 1000)} cm³`)}
+    ${row("material", part.material)}
+    ${row("mass", part.mass_g !== undefined ? `${mass(part.mass_g)} (solid)` : undefined)}
+    ${row("profile", part.profile)} ${row("build_direction", part.build_direction?.join(", "))}
+    ${Object.entries(part.fields)
+      .filter(([k]) => !SHOWN.has(k))
+      .map(([k, v]) => row(k, Array.isArray(v) ? v.join(" × ") : String(v)))}
+    ${row("source", sourceText(part.source))}
+  `;
+}
+
+/** Where a part is defined: its file and line, else its module. */
+function sourceText(source: PartInfo["source"]): string | null | undefined {
+  if (!source?.file) {
+    return source?.module;
+  }
+  return source.line ? `${source.file}:${source.line}` : source.file;
+}
+
+function renderHandles(handles: PartInfo["handles"]): TemplateResult | typeof nothing {
+  if (!handles.length) {
+    return nothing;
+  }
+  return html`<h3>Handles</h3>
+    <table class="handles ui-table">
+      <tr>
+        <th>Name</th>
+        <th>Kind</th>
+        <th>Size</th>
+        <th>At (mm)</th>
+      </tr>
+      ${handles.map(
+        (h) =>
+          html`<tr>
+            <td>${h.name}</td>
+            <td>${h.kind}</td>
+            <td>${h.size ?? ""}</td>
+            <td class="num">${[0, 1, 2].map((i) => mm(h.matrix[i][3])).join(", ")}</td>
+          </tr>`,
+      )}
+    </table>`;
 }
 
 /** The Download menu: the formats the server offers for this part or assembly (nothing without any). */
@@ -247,28 +269,38 @@ function renderDownloads(
   );
 }
 
-function renderConnections(node: NodeData, connections: ConnectionData[]): TemplateResult {
+function renderConnections(node: NodeData, connections: ConnectionData[]): TemplateResult | typeof nothing {
+  if (!connections.length) {
+    return nothing;
+  }
   return html`
     <h3>Connections</h3>
     <table class="connections ui-table">
-      ${connections.map((c) => {
-        const own = c.own.path === node.path;
-        const mine = own ? c.own : c.target;
-        const other = own ? c.target : c.own;
-        const j = c.joint;
-        const motion =
-          j.type === "Fixed"
-            ? ""
-            : ` ${mm(j.value ?? 0)} ${j.type === "Slider" ? "mm" : "°"}${j.limits ? ` (${j.limits.join("…")})` : ""}`;
-        return html`<tr>
-          <td>${mine.handle}</td>
-          <td>${own ? "→" : "←"}</td>
-          <td>${other.path.split("/").pop()}.${other.handle}</td>
-          <td class="joint ${j.type}">${c.check ? "check" : j.type}${motion}</td>
-        </tr>`;
-      })}
+      ${connections.map((c) => renderConnection(node, c))}
     </table>
   `;
+}
+
+/** A connection as seen from `node`: its handle, the other one and the joint. */
+function renderConnection(node: NodeData, c: ConnectionData): TemplateResult {
+  const own = c.own.path === node.path;
+  const mine = own ? c.own : c.target;
+  const other = own ? c.target : c.own;
+  return html`<tr>
+    <td>${mine.handle}</td>
+    <td>${own ? "→" : "←"}</td>
+    <td>${other.path.split("/").pop()}.${other.handle}</td>
+    <td class="joint ${c.joint.type}">${c.check ? "check" : c.joint.type}${motionText(c.joint)}</td>
+  </tr>`;
+}
+
+/** How far a joint is moved and its limits, after its type ("": it can't move). */
+function motionText(joint: ConnectionData["joint"]): string {
+  if (joint.type === "Fixed") {
+    return "";
+  }
+  const unit = joint.type === "Slider" ? "mm" : "°";
+  return ` ${mm(joint.value ?? 0)} ${unit}${joint.limits ? ` (${joint.limits.join("…")})` : ""}`;
 }
 
 /** "in slide": the assembly the node sits in (the kind is the badge before it, never repeated here). */
@@ -281,14 +313,14 @@ function parentCaption(scene: SceneData, node: NodeData): TemplateResult | typeo
   return html` <span class="caption muted">in ${parent}</span>`;
 }
 
-function kindLabel(kind: string | undefined): string {
-  return (
-    {
-      printed: "Printed part",
-      cut: "Cut part",
-      sheet: "Sheet part",
-      purchased: "Purchased part",
-      reference: "Reference",
-    }[kind ?? ""] ?? "Part"
-  );
+const KIND_LABELS: Record<PartKind, string> = {
+  printed: "Printed part",
+  cut: "Cut part",
+  sheet: "Sheet part",
+  purchased: "Purchased part",
+  reference: "Reference",
+};
+
+function kindBadge(kind: PartKind | undefined, className: string): TemplateResult {
+  return badge(kind ? KIND_LABELS[kind] : "Part", kind === "printed" ? "printed" : "neutral", className);
 }
