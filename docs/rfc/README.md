@@ -14,6 +14,7 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 |---|---|---|
 | [`fem-from-brep.md`](fem-from-brep.md) | ACCEPTED | Mesh the exact geometry for FEM checks, not an STL |
 | [`fem-permanent-bending.md`](fem-permanent-bending.md) | ACCEPTED | FEM load cases where permanent bending is accepted |
+| [`cutplan-requests.md`](cutplan-requests.md) | ACCEPTED | Cut plans of chosen parts, from stock on hand in order, cut the way a workshop can |
 | [`cutplan-studio.md`](cutplan-studio.md) | DRAFT | The cut plan in cadder studio |
 | [`export-formats.md`](export-formats.md) | ACCEPTED | 3MF, DXF and technical drawings, offered by the kind of part |
 | [`fem-third-mesh.md`](fem-third-mesh.md) | DEFERRED | Solve a third mesh when two don't converge |
