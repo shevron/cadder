@@ -37,7 +37,7 @@ The Download button of the Details panel: a small secondary button with a caret 
 
 **Use**
 - One per panel, for the files of what is selected. A file that belongs to one section (the print plates' zip) keeps its own Download button there.
-- The server lists the formats (`cadder.studio.downloads`); the page has no list of its own.
+- The server lists the formats of each part and assembly (`cadder.formats`); the page has no list of its own.
 
 **Specs**
 - `wa-dropdown`, `top-start` (the button is at the panel's bottom): `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`.
@@ -303,7 +303,7 @@ The More menu of the dock at phone width (700px and below): a small card that op
 - A card above the dock, aligned to the More button's side, `popover-gap` above the dock: `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`, `z-popover`, width at least `menu-min-w`, padding `space-1`.
 - Item: `control-h` high, `radius-md`, icon `icon-md` and a label in `body`, `space-2` gap. Hover `surface-hover`. Pressed: `accent-soft` fill, `on-accent-soft` text, `aria-pressed="true"` (a toggle) or a check mark after the label for a choice.
 - Look from is a row with the label and the native select. Opacity is a row with the label above a full-width slider (`wa-slider`).
-- `role="menu"` with `menuitemcheckbox` or `menuitem`; the More button has `aria-haspopup="menu"` and `aria-expanded`. Arrows move, Home and End jump, Esc closes and returns focus to the More button, a click outside closes it. Choosing a toggle keeps the menu open; choosing a one-shot item closes it.
+- `role="menu"` with `menuitemcheckbox` or `menuitem`; the More button has `aria-haspopup="menu"` and `aria-expanded`. Arrows move, Home and End jump, Esc closes and returns focus to the More button, a click outside closes it. From the More button, Arrow Down goes to the first item and Arrow Up to the last, opening the menu if it is closed. Choosing a toggle keeps the menu open; choosing a one-shot item closes it.
 
 **The consumer provides** the items for the current view and their pressed state.
 
@@ -357,7 +357,7 @@ A tree row is one assembly or part in the project tree, with an expand chevron f
 - Indent 20px per level (starting at `space-2`). Assemblies are bold at the first level and carry a chevron; parts do not.
 - Printed parts show the `printed` dot before the name. The tree footer or the tooltip explains the dot, since color alone is not enough: the Parts list also names the kind in the inspector.
 - Selecting a row selects the node in 3D and fills the inspector at once. Keyboard: arrow keys move, Right and Left expand and collapse, Enter selects.
-- An eye at the row's end hides the node's parts in the 3D view and shows them again (`eye.svg`, `eye-off.svg`). An assembly's eye works on all its parts; a single part can then be shown alone. It does not select the row. Keyboard: H on the focused row. Parts of their own (the Parts list) have no eye.
+- An eye at the row's end hides the node's parts in the 3D view and shows them again (`eye.svg`, `eye-off.svg`). An assembly's eye works on all its parts; a single part can then be shown alone. Cmd+click (Ctrl+click off the Mac) shows only the node's parts; again, it goes back to what was hidden before, or shows everything. It does not select the row. Keyboard: H on the focused row, Shift+H to show only it. Parts of their own (the Parts list) have no eye.
 - The row under the filter holds "List hardware" (off: purchased parts leave the tree but stay in the 3D view; remembered) and, while parts are hidden, a ghost "Show all (n)".
 - Matching text from the tree filter is highlighted in `accent-soft`; non-matching rows hide, ancestors of a match stay.
 

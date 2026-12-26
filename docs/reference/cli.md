@@ -14,6 +14,7 @@ change them (`Project.outputs`), and most commands take `--out`.
 | [`check`](#check) | Run the design checks and print the project's key numbers. |
 | [`stl`](#stl) | Export the printed parts to STL, into stl/. |
 | [`step`](#step) | Export parts and assemblies to STEP, into step/. |
+| [`export`](#export) | Export parts and assemblies in one or more formats, into export/. |
 | [`render`](#render) | Render parts and assemblies to PNG, into renders/. |
 | [`part`](#part) | Show a part's print profile, material and FEM properties. |
 | [`fem`](#fem) | FEM check of parts, bonded checks and assembly checks (needs the fem extra and `fem-setup`). |
@@ -71,6 +72,22 @@ The files have exact surfaces, names, face colors and placements, and one shape 
 | `--out <path>` | Output folder. |  |
 | `--print-frame`, `--no-print-frame` | Export parts as they are printed (default: their model frame). |  |
 
+## `export`
+
+```text
+cadder export [OPTIONS] [names]...
+```
+
+Export parts and assemblies in one or more formats, into export/.
+
+Without names, everything is written in those of the formats that fit it: an STL only for printed parts. A part given by name is written in any format a part has. These are the files of the studio's Download menu.
+
+| Argument or option | What it does | Default |
+|---|---|---|
+| `names...` | Part or assembly names (default: the assemblies and the made parts). |  |
+| `--format <str>` | Formats, separated by commas: stl, step, bom (assemblies only). |  |
+| `--out <path>` | Output folder. |  |
+
 ## `render`
 
 ```text
@@ -84,6 +101,8 @@ Render parts and assemblies to PNG, into renders/.
 | `names...` | Part or assembly names (default: all). |  |
 | `--out <path>` | Output folder. |  |
 | `--inspect`, `--no-inspect` | Render all views (iso, rear iso, front, rear, left, right, top) to renders/inspect/. |  |
+| `--at X,Y,Z` | Close-ups of the spot round this point of one part or assembly (mm, in its model frame), cut out and with its edges drawn, in all views to renders/inspect/. Repeat it for more spots. |  |
+| `--size <float>` | Side of the cube that --at shows, in mm (default: 30). |  |
 
 ## `part`
 
@@ -208,7 +227,7 @@ cadder plates [OPTIONS] {assembly}
 
 Lay out an assembly's printed parts on print beds: one STL per plate and parts.txt.
 
-Each material and print profile gets plates of its own. The files go into plates/\<assembly\>/. Exits with 1 if a part doesn't fit the printer.
+Each material and print profile gets plates of its own. The files go into plates/\<assembly\>/. Exits with 1 if a part doesn't fit the printer. Writes nothing for an assembly without printed parts.
 
 Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 

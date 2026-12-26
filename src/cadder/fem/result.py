@@ -52,8 +52,11 @@ class FemResult:
     #: why the check could not be run (a solver or spec error); empty if it ran
     error: str = ""
     #: each support's reaction on the part (N, the force it puts on the part), by load case and
-    #: support name
+    #: support name, and each held rigid body's (``"rigid body <name>"``)
     reactions: dict[str, dict[str, list[float]]] = field(default_factory=dict)
+    #: the couple each support puts on the part (N·mm) about the middle of the faces in its region,
+    #: by load case and support name
+    couples: dict[str, dict[str, list[float]]] = field(default_factory=dict)
     #: the result this one is compared with: ``source``, ``finished``, ``status`` and the
     #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
     baseline: dict[str, object] = field(default_factory=dict)

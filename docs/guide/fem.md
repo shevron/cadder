@@ -1,6 +1,6 @@
 # FEM checks
 
-How cadder checks that a part (or several parts glued together) withstands its loads: how to write
+How cadder checks that a part (or several parts joined together) withstands its loads: how to write
 a part's FEM specification, how to run a check, and how to read a result. Code: `cadder.fem` (the
 runner), `cadder.part` (the specification), `cadder.regions` (where loads, supports and limits act).
 A project keeps its own list of which parts need a check, its materials and print profiles, and its
@@ -144,9 +144,10 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   hole's wall all round (`inner_radius` and `radius` a little either side of it, no `facing`),
   its `half_length` a little short of the hole's ends so that it takes no face of the part's flat
   sides; `constrain`, `pushes`, `preload`, `clearance_mm` and `stiffness_n_mm3` stay unset. A node
-  another support holds (the washer's, on the hole's rim) is left to that one. CalculiX holds the
-  nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in those
-  axes. The report's *Support reactions* give the force each support puts on the part.
+  another support holds (the washer's, on the hole's rim) is left to that one, and a face with such
+  a node bears on the pin through its others, so a wall one element high is held too. CalculiX
+  holds the nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in
+  those axes. The report's *Support reactions* give the force each support puts on the part.
 
   **Switching a fixed half-pin to it.** A pin held as a fixed `Support` on the half of the hole
   the load presses on (`Cylinder(..., facing=...)`) also stops the part turning on it, so it takes
@@ -185,7 +186,7 @@ cadder fem NAME... [--viz] [--refine auto|always|never] [--size MM] [--uniform]
                    [--quick | --bypass-quick-run]
 ```
 
-It needs cadder's `fem` extra (the gmsh, pytetwild, manifold3d and VTK Python packages, and
+It needs cadder's `fem` extra (the gmsh, pytetwild and VTK Python packages, and
 py-rattler) and CalculiX:
 `cadder fem-setup` installs conda-forge's build (about 26 MB, no conda needed) into
 `~/.cache/cadder/tools` (`CADDER_TOOLS_DIR`) and lists the tools a check would use. CalculiX is
@@ -209,7 +210,11 @@ not when the support has play: a larger load closes more of the gap. A small par
 pictures.
 
 **Meshing.** gmsh meshes the cleaned STL, retrying with other settings (3D algorithm, sizes 10 %
-larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. If every setting fails,
+larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. A **long round tube or rod**
+is meshed on a second try: gmsh can remesh its wall only after cadder splits it into strips
+(without that it fails, or leaves elements as long as the part). Every mesh is checked before it is
+used: one whose volume is over 25 % off the part's, or with over 25 % of its volume in elements more
+than 5 times the size asked for, counts as failed. If every setting fails,
 gmsh tries again on the STL with its *needle triangles* collapsed: edges are collapsed wherever
 that moves the surface by less than 0.001 mm (manifold3d's `simplify`). Last comes **fTetWild**
 (the `pytetwild` package), which meshes any closed surface (it may move sharp edges by up to
@@ -353,12 +358,16 @@ after editing them, Reload.
 - **Thresholds.** Status: PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. A load case
   is solved on a second mesh when one of its criteria is between 0.6 and 1.6. The report flags a possible
   sharp-corner singularity when the peak stress changes by more than 25 % between meshes.
-  Sanity checks: reactions balance the loads within 1 % (a body load included, as the
-  nodal forces CalculiX applies for it), compliance (external work) agrees
+  Sanity checks: reactions balance the loads within 1 %, their forces and their moments (a body load
+  included, as the nodal forces CalculiX applies for it; the moments' share is of the loads at half the
+  mesh's diagonal), compliance (external work) agrees
   between the two meshes within 5 %, mesh volume within 2 % of the STL.
-- **Support reactions.** The report lists the force each support puts on the part per load case
-  (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds, along the axes
-  it holds them. Compare a stop's or a pin's with a hand calculation of the part's statics; a
+- **Support reactions.** The report lists the force each support and each held rigid body puts on the
+  part per load case (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds,
+  along the axes it holds them, or on the body's reference. A support's couple about the middle of the
+  faces in its region is given too (N·mm; `couples`). The balance of moments counts that couple as a
+  reaction, so it can't tell that a support should not carry one (a pin, a patch that only steadies
+  the part): look at it here. Compare a stop's or a pin's with a hand calculation of the part's statics; a
   patch held in every direction carries couples too, so its share can differ from statics.
 - **Verdict** of a part: the worst criterion; **INCONCLUSIVE** if a sanity check failed.
 - **Which load case matters.** Every case is judged; the one with the highest utilization governs
@@ -392,7 +401,7 @@ from the recorded member results, and also after a `fem` of all its members. It 
 `fem/results/<assembly>/report.md` and `result.json` and records the verdict in
 `fem/verdicts.toml`; `fem-status` flags it stale when a member's recorded verdict changed.
 
-## Bonded checks: parts glued together
+## Bonded checks: parts joined together
 
 A part's own check holds what it is fastened to as supports. That is wrong where parts are glued
 over whole faces, such as a plywood skin on timber stringers: each stiffens the other, and a part
@@ -421,9 +430,13 @@ BondedCheck(
   element size near loads and supports (default: the spec's).
 - **Bonds** glue two members where both have faces inside the bond's region that face each other
   (opposite outward normals): give a thin box around the glued face. They are tied there: no
-  slip and no gap, as a glue line that holds (CalculiX's `*TIE`: the nodes of the finer mesh
-  follow the faces of the coarser one; nodes beyond the other's edge stay free, and the report
-  says how many). A node a support holds is not tied as well.
+  slip and no gap, as a glue line or a weld that holds (CalculiX's `*TIE`: the nodes of one member that lie on
+  the other follow its faces; the report says how many). A node a support holds is not tied as well. Two
+  members may have several bonds (a plate welded on three sides); the report numbers them in order
+  (`plate-tube #1`, `#2`), as `cadder part NAME` does with their descriptions.
+- **How close:** flat faces within 0.2 mm. Round faces that fit each other may be further apart, by the gap their
+  facets leave. If less than half of the nodes where the members lie over each other are that close, the check
+  stops with an error, as the joint would be softer than it is: use a finer mesh, or close the gap in the model.
 - **Loads, supports and limits** are an ordinary `FemSpec` in the check's frame; a region acts on
   the faces of every member it covers, and a rigid body's seats may span members. A spec
   has one set of supports, so load cases that need other supports are another check.
@@ -431,6 +444,7 @@ BondedCheck(
   material), away from the edges of loaded and supported patches and from each bond's outline
   (where a glued part ends on the other: a re-entrant corner, whose peak grows as the mesh gets
   finer). Displacement limits look at the nodes of every member in their region.
+- **Beside a weld:** see [below](#strength-beside-a-weld).
 - **Running:** `cadder fem NAME` and `cadder part NAME --json` take a check's name; results go to
   `fem/results/NAME/` (`member_<member>.stl` placed, `part_<part>.stl` as exported, one mesh per
   member), the verdict to `fem/verdicts.toml` under the check's name. Its spec hash covers the
@@ -438,13 +452,91 @@ BondedCheck(
   lists it after the parts. A structural part with no spec of its own that a bonded check covers
   is listed as checked there.
 
+### Strength beside a weld
+
+Where one member ends on another, the model has a sharp corner that the real weld doesn't have, and the stress there
+grows without limit as the mesh gets finer. The usual strip of 1.5 element sizes shrinks with the mesh, so the verdict
+can depend on the element size. For a weld, give the bond a distance instead:
+
+```python
+Bond("tube", "plate", Box(...), "plate welded to the tube", judged_from_mm=0.5 * WALL)
+```
+
+- **The distance:** half the thickness of the thinnest wall at the weld. A larger one needs its reason in the check's
+  `source`. This is a **convention of cadder, not a rule of a standard**: the nearest guidance is for fatigue, where the
+  notch of a weld is taken to act up to 0.4 of the wall's thickness (IIW-1823-07, 2.2.3.3).
+- **Only for ductile metal under static load,** which yields a little at the corner and passes the load on. A print, or a
+  material with a grain, is an error; cadder can't tell a brittle isotropic material, a glue or a load that repeats, so
+  don't use it for those.
+- **The mesh follows:** elements beside that bond, and only there, are made at most 2/3 of the distance (a third of the
+  wall), in a quick run too, whatever `mesh_size_mm` is. The rest of the member keeps its size, so to make the mesh fine
+  beside one bond only, set this.
+- **The sanity check** `mesh beside bond ...` measures the elements that were made. If their mean edge is over 0.8 of the
+  distance (0.4 of the wall), the check is INCONCLUSIVE.
+- **The report** also gives the utilization with the usual strip left out instead, and where. Much higher, on a
+  fine mesh, it shows how much stress the distance leaves out. It can be a little lower: the usual strip starts at the
+  edge of the mesh's faces, which may lie up to an element past the weld's. A raw peak over the limit still makes a PASS a MARGINAL.
+- **The weld itself is not checked.** Check its throat by hand.
+- **Other sharp corners are not covered,** such as a tube's inner corners modeled without their radius: their stress grows
+  with the mesh too, and can govern instead. Model the radius.
+
+### Members that slide and lift: contacts
+
+A `Bond` is glue. Where members only lie on each other, or are screwed in slots so that wood can swell, a bond
+makes them bend as one deep section and **overstates their strength**. Use a `Contact` there: the faces push on
+each other but never pull, without friction, so the members slide along them and lift off.
+
+```python
+BondedCheck(
+    ...,
+    bonds=(),
+    contacts=(
+        Contact(
+            "board",
+            "batten",
+            Box(...),  # a thin box around the touching faces, as for a Bond
+            "batten under the board, screwed in slots",
+            fastenings=(
+                Fastening("front", Cylinder(...)),
+                Fastening("middle", Cylinder(...), slip_n_mm=1500),  # a round hole: holds along the faces too
+                Fastening("back", Cylinder(...)),
+            ),
+        ),
+    ),
+)
+```
+
+| Field | Means | Default |
+|---|---|---|
+| `Contact.stiffness_n_mm3` | The faces give: pressure (MPa) per mm they sink into each other, as for an elastic support | 0: rigid |
+| `Fastening.pull_n_mm` | The screw's stiffness against parting the faces, over its region | 0: rigid |
+| `Fastening.slip_n_mm` | The screw's stiffness along the faces, in every direction, such as its slip modulus (EN 1995's K_ser) | 0: free, a slot |
+
+- **To switch a `Bond` to a `Contact`,** move it from `bonds` to `contacts` with the same members, region and
+  description, add a `Fastening` for each screw, and make sure that something holds each member along the faces.
+  The check's verdict goes stale, as its spec changed. Checks without contacts keep theirs.
+- **Every member must be held.** Without friction a board that only lies on battens can slide off them, and the
+  check stops with an error that names the member and its motion: *board can slide in any direction across
+  (0, 0, 1)*. Hold it as in reality: a support, or a fastening with `slip_n_mm` where the screw's hole is round. A
+  fastening in a slot holds only across the faces. Where the load lifts a member off and nothing holds it down, the
+  error says that too.
+- **Fastening regions** reach over the screw's place on the contact: its clamped area rather than its hole. The mesh is
+  fine there, as at a support; a region that holds no node of the contact is an error.
+- **The search** for what is in contact is the one of push-only supports, and starts on a rough mesh too, so a check
+  with contacts takes several solves.
+- **In the report,** a note per load case says how much of each contact touches and what each fastening carries across
+  and along the faces, for checking the screws by hand. Strength is judged away from the outline of each contact and
+  fastening.
+- **Not modeled:** friction, the screws' tightening force, a gap between the faces at the start (they must touch, within
+  0.2 mm) and the strength of the screws.
+
 ## Limits of the method
 
 - FDM parts are not solid: the infill knockdown is a guess, and layer adhesion and under-extrusion
   vary. Expect ±30-50 % on stress and stiffness; hence the large safety factors.
 - No friction or nonlinear material; bolted joints are supports, rigid bodies bonded on their
-  seats, or preloads on a push-only base. Contact is only the push-only supports: frictionless, against a rigid
-  base, with no gap at the start.
+  seats, or preloads on a push-only base. Contact is only the push-only supports, against a rigid base, and the contacts
+  between the members of a bonded check: frictionless, with no gap at the start.
 - Loads are uniform traction over the covered area unless `bearing=True` (axle bores); a flat
   patch can put a stress step at its edge.
 - Thin features loaded on small patches, sharp inside corners and couples applied on thin
@@ -453,7 +545,7 @@ BondedCheck(
   surfaces are polygons, and a fillet's stress concentration is only as accurate as its facets
   and the elements across it. A part fTetWild meshed (see *Meshing*) gives slightly different
   results on each run; read a verdict near a threshold with that in mind.
-- One part at a time, or glued parts in one bonded check: effects across a machine (shaft sag,
+- One part at a time, or joined parts in one bonded check: effects across a machine (shaft sag,
   beam bending) need hand calculations or an assembly check. A bond is a glue line that holds:
-  the glue itself is not checked, and screws or other fasteners between members are not modeled
-  (only supports, or the bond).
+  the glue itself is not checked. Screws between members are modeled only as the fastenings of a contact, and
+  are not checked either.

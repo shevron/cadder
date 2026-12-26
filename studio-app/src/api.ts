@@ -21,6 +21,7 @@ export interface PartLabel {
   kind: PartKind;
   description: string;
   fields: Record<string, unknown>;
+  downloads: DownloadFormat[];
 }
 
 /** A bill of materials (cadder.bom.Bom.to_dict): the assembly's parts with sub-assemblies included. */
@@ -59,10 +60,9 @@ export interface ProjectData {
   root_assembly: string | null; // the assembly that is the whole project, if the project names it
   assembly_trees: AssemblyTreeData[]; // the assemblies no other one holds, as trees (the root's first)
   settings: { bed_mm: [number, number]; height_mm: number | null };
-  downloads: { part: DownloadFormat[]; assembly: DownloadFormat[] };
 }
 
-/** A file format the server offers (cadder.studio.downloads). */
+/** A file format the server offers for a part or an assembly (cadder.formats). */
 export interface DownloadFormat {
   key: string;
   label: string;
@@ -79,6 +79,7 @@ export interface NodeData {
   color?: string | null;
   description?: string;
   part?: string;
+  downloads?: DownloadFormat[]; // an assembly's (a part's are in its label)
   children?: NodeData[];
 }
 
@@ -130,11 +131,18 @@ export interface PartInfo extends PartLabel {
   source: { module: string | null; file: string | null; line: number | null } | null;
   handles: HandleData[];
   registered: boolean;
-  stl: boolean;
   material?: string;
   mass_g?: number;
   profile?: string;
   build_direction?: number[];
+}
+
+/** An assembly's size, mass and materials (scene.assembly_info); reference geometry doesn't count. */
+export interface AssemblyInfo {
+  bbox: [number[], number[]] | null; // in the assembly's own frame (null: no geometry)
+  mass_g: number | null; // of the parts whose density is known (null: there are none)
+  unweighed: number; // how many parts have no known density
+  materials: string[];
 }
 
 /** A part on a print plate: its footprint's corner at x, y on the bed (mm), turned 90° or not. */
@@ -250,6 +258,8 @@ export const api = {
   project: () => json<ProjectData>("api/project"),
   assembly: (name: string, values: Record<string, number>) =>
     json<SceneData>(`api/assembly/${encodeURIComponent(name)}?values=${encodeURIComponent(JSON.stringify(values))}`),
+  assemblyInfo: (name: string, values: Record<string, number>, path: string) =>
+    json<AssemblyInfo>(`api/assembly/${encodeURIComponent(name)}/info?${new URLSearchParams({ values: JSON.stringify(values), path })}`),
   part: (id: string) => json<PartInfo>(`api/part/${encodeURIComponent(id)}`),
   mesh: async (id: string) => decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
   plates: (query: PlatesQuery) => json<PlatesData>(platesUrl(query, "plates")),

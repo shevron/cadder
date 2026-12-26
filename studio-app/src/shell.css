@@ -241,6 +241,10 @@
   .shell > .panel .panel-body {
     flex: 1 1 0;
   }
+  /* the parameters float over the view, as tall as their content: their body must not shrink to nothing */
+  .shell > .panel.params .panel-body {
+    flex: 0 1 auto;
+  }
   /* the parameters sit above the dock here, not beside it */
   .shell > .panel.params,
   .shell > .params-chip {

@@ -31,7 +31,7 @@ def test_volume_of_a_part_with_a_hole():
 def test_shell_count_finds_loose_pieces_and_voids():
     assert shell_count(cube(10)) == 1
     assert shell_count(cube(10) | cube(10).translate([20, 0, 0])) == 2
-    assert shell_count(cube(10) - sphere(r=2, fn=16).translate([5, 5, 5])) == 2
+    assert shell_count(cube(10) - sphere(r=2).translate([5, 5, 5])) == 2
 
 
 @pytest.mark.parametrize(

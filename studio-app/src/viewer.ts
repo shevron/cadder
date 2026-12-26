@@ -175,6 +175,8 @@ export class Viewer {
   private overlayToken = 0;
   onPick: (event: PickEvent | null) => void = () => {};
   onProgress: (loaded: number, total: number) => void = () => {};
+  /** Every mesh of the scene was fetched, or failed. */
+  onLoaded: (scene: SceneData) => void = () => {};
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -269,6 +271,9 @@ export class Viewer {
         }),
       );
     }
+    void Promise.allSettled(pending).then(() => {
+      if (this.data === data) this.onLoaded(data);
+    });
     this.applyStyles();
     this.updateOverlay();
     if (fit || !sameScene || !this.fitted) {

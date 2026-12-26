@@ -2,24 +2,27 @@
 
 import dataclasses
 import datetime
+import itertools
 import json
 import math
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
 
-from cadder.assembly.bonded import Bond, BondedCheck
+from cadder.assembly.bonded import Bond, BondedCheck, Contact, joint_labels
 from cadder.fem import applied
 from cadder.fem.ccx import (
     BOND_TOLERANCE_MM,
     DEFAULT_SOLVER,
     Body,
     BondTie,
+    ContactJoint,
     DeckError,
     Results,
     SolverMaterial,
@@ -30,9 +33,11 @@ from cadder.fem.ccx import (
     scaled_limit,
     size_limit,
 )
+from cadder.fem.contact import bond_outline, contact_joint, facet_gap, facing, nodes_on
 from cadder.fem.evaluate import (
     Status,
     Strengths,
+    StressResult,
     displacement_value,
     near_nodes,
     status_for,
@@ -46,6 +51,7 @@ from cadder.fem.mesh import (
     GMSH,
     GMSH_COLLAPSED,
     TETWILD,
+    FineBox,
     Mesh,
     SizeField,
     TriFace,
@@ -56,23 +62,32 @@ from cadder.fem.mesh import (
     nodes_in_region,
     patch_edge_nodes,
 )
-from cadder.fem.mobility import mechanism
+from cadder.fem.mobility import Members, mechanism, moving_members
 from cadder.fem.quick import quick_refusal
 from cadder.fem.report import geometry_hash, markdown, update_verdicts
 from cadder.fem.result import Check, Criterion, FemResult, criterion_key
-from cadder.fem.solve import Forces, Solved, solve_cases
-from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl
+from cadder.fem.solve import FixedEdge, Forces, Solved, solve_cases
+from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl, read_triangles
 from cadder.fem.summary import block, elapsed_text
 from cadder.fem.viz import node_utilization, render, write_case_data
 from cadder.part import FemSpec, LoadCase, MaterialPart
 from cadder.regions import Cylinder, Region
-from cadder.types import Matrix, Vec3
+from cadder.types import Axes, Matrix, Vec3
 
+#: The widest gap (mm) that the facets of two round faces glued to each other may leave between them,
+#: beyond the bond tolerance.
+MAX_FACET_GAP_MM = 1.0
+#: The fewest nodes that stand for a bond, and the least share of those where the members lie over each other.
+MIN_TIED_NODES, MIN_TIED_SHARE = 3, 0.5
+#: Beside a bond that says how far from it strength is judged: the element size asked for, and the
+#: largest the mesh may have, as shares of that distance. With half a wall's thickness as the distance,
+#: the latter is 0.4 of the thickness.
+SHARE_OF_DISTANCE, MAX_SHARE_OF_DISTANCE = 1 / 1.5, 0.8
 #: How much finer the second mesh of the convergence check is.
 REFINEMENT = 1.6
 #: Allowed change of the external work (compliance) between the two meshes.
 CONVERGENCE_TOL = 0.05
-#: Allowed unbalance of reaction forces against the applied loads (share of the load).
+#: Allowed unbalance of the reactions (forces and moments) against the applied loads (share of the load).
 EQUILIBRIUM_TOL = 0.01
 #: Allowed difference between mesh and STL volume.
 VOLUME_TOL = 0.02
@@ -88,10 +103,6 @@ PREVIOUS_RESULT = "previous_result.json"
 RUN_LOG = "run.log"
 #: A quick run's mesh: its element sizes are this many times the official ones (unless ``--size``).
 QUICK_COARSENING = 1.75
-
-
-#: Two faces face each other (a bond) when the cosine between their normals is below minus this.
-FACING_COS = 0.95
 
 
 @dataclass(frozen=True)
@@ -113,6 +124,7 @@ class Subject:
     spec: FemSpec
     pieces: tuple[Piece, ...]
     bonds: tuple[Bond, ...] = ()
+    contacts: tuple[Contact, ...] = ()
 
     @property
     def name(self) -> str:
@@ -129,7 +141,7 @@ def subject_of(target: MaterialPart | BondedCheck) -> Subject:
     """What a check of ``target`` analyzes."""
     if isinstance(target, BondedCheck):
         pieces = tuple(Piece(m.name, m.part, m.axis, m.placement, m.mesh_size_mm) for m in target.members)
-        return Subject(target, target.fem, pieces, target.bonds)
+        return Subject(target, target.fem, pieces, target.bonds, target.contacts)
     if target.fem is None:
         raise applied.SpecError(f"{target.name} has no FEM spec (fem_status: {target.fem_status})")
     return Subject(target, target.fem, (Piece(target.name, target, target.axis),))
@@ -158,41 +170,39 @@ def _solver_material(part: MaterialPart) -> SolverMaterial:
     )
 
 
-def _facing(faces: Sequence[TriFace], others: Sequence[TriFace]) -> list[TriFace]:
-    """The faces that lie on one of the ``others``, facing it: opposite outward normals, in its
-    plane (within the bond tolerance) and near it."""
-    if not faces or not others:
-        return []
-    centroids = np.array([f.centroid for f in others])
-    normals = np.array([f.normal for f in others])
-    reach = 2 * math.sqrt(2 * max(f.area for f in (*faces, *others)))  # about two element edges
-    found = []
-    for face in faces:
-        normal, offset = np.array(face.normal), centroids - np.array(face.centroid)
-        near = (
-            (normals @ normal < -FACING_COS)
-            & (np.abs(offset @ normal) <= BOND_TOLERANCE_MM)
-            & (np.linalg.norm(offset, axis=1) <= reach)
-        )
-        if near.any():
-            found.append(face)
-    return found
+@dataclass(frozen=True)
+class Meeting[T: (Bond, Contact)]:
+    """A bond or a contact on a mesh: the faces of its first and of its second member that meet."""
+
+    joint: T
+    label: str  #: its own among the check's bonds or contacts (see :func:`joint_labels`)
+    first: list[TriFace]
+    second: list[TriFace]
+    tolerance: float  #: how far apart (mm) the faces may be
 
 
-def _bonded_faces(subject: Subject, views: Sequence[Mesh]) -> list[tuple[Bond, list[TriFace], list[TriFace]]]:
-    """Each bond with the faces of its first and second member that are glued: inside its region,
-    facing each other."""
+def _faces_that_meet[T: (Bond, Contact)](
+    subject: Subject, views: Sequence[Mesh], joints: Sequence[T]
+) -> list[Meeting[T]]:
+    """Each of ``joints`` (bonds or contacts) with the faces of its first and second member that
+    meet: inside its region, facing each other. A bond's may be apart by as much as the facets of a
+    round face leave between them; how far (mm) is given too."""
     names = [piece.name for piece in subject.pieces]
     found = []
-    for bond in subject.bonds:
-        first = [c.face for c in cover_region(views[names.index(bond.first)], bond.region)]
-        second = [c.face for c in cover_region(views[names.index(bond.second)], bond.region)]
-        first, second = _facing(first, second), _facing(second, first)
+    for joint, label in zip(joints, joint_labels(joints), strict=True):
+        one, other = views[names.index(joint.first)], views[names.index(joint.second)]
+        first = [c.face for c in cover_region(one, joint.region)]
+        second = [c.face for c in cover_region(other, joint.region)]
+        tolerance = BOND_TOLERANCE_MM
+        if isinstance(joint, Bond):
+            widest = BOND_TOLERANCE_MM + MAX_FACET_GAP_MM
+            first, second = facing(first, second, widest), facing(second, first, widest)
+            tolerance = min(widest, BOND_TOLERANCE_MM + max(facet_gap(one, first), facet_gap(other, second)))
+        first, second = facing(first, second, tolerance), facing(second, first, tolerance)
         if not first or not second:
-            raise applied.SpecError(
-                f"bond {bond.first}-{bond.second}: its region holds no faces of both members that face each other"
-            )
-        found.append((bond, first, second))
+            kind = "bond" if isinstance(joint, Bond) else "contact"
+            raise applied.SpecError(f"{kind} {label}: its region holds no faces of both members that face each other")
+        found.append(Meeting(joint, label, first, second, tolerance))
     return found
 
 
@@ -201,31 +211,102 @@ def _bond_ties(
     mesh: Mesh,
     views: Sequence[Mesh],
     ranges: Sequence[range],
-    bonded: Sequence[tuple[Bond, list[TriFace], list[TriFace]]],
+    bonded: Sequence[Meeting[Bond]],
 ) -> list[BondTie]:
-    """The ties of the bonds: the nodes of the member with the finer mesh tied to the other's faces."""
+    """The ties of the bonds: the nodes of one member that lie on the other's faces, tied to them. Of
+    the member that has more such nodes: usually the finer mesh, but always the one whose face is inside
+    the other's (the end of a tube on a plate, whose own nodes mostly miss the tube's thin wall)."""
     names = [piece.name for piece in subject.pieces]
     ties = []
-    for bond, first, second in bonded:
+    for meeting in bonded:
+        bond, first, second, tolerance = meeting.joint, meeting.first, meeting.second, meeting.tolerance
         one, other = names.index(bond.first), names.index(bond.second)
-        nodes_from, faces_of, master = (
-            (first, second, other)
-            if views[one].size <= views[other].size
-            else (
-                second,
-                first,
-                one,
-            )
-        )
+        on_second = nodes_on(mesh, first, second, bond.region, tolerance)
+        on_first = nodes_on(mesh, second, first, bond.region, tolerance)
+        finer = views[one].size <= views[other].size
+        tie_first = (len(on_second), finer) >= (len(on_first), not finer)
+        nodes, faces_of, master = (on_second, second, other) if tie_first else (on_first, first, one)
+        _refuse_loose_bond(meeting, mesh, views[one], views[other], nodes, tie_first)
         ties.append(
             BondTie(
-                f"{bond.first}-{bond.second}",
-                frozenset(n for f in nodes_from for n in f.nodes if bond.region.contains(mesh.nodes[n])),
+                meeting.label,
+                nodes,
                 tuple(element_faces(mesh, ranges[master], faces_of)),
                 frozenset(n for f in (*first, *second) for n in f.nodes),
+                tolerance,
             )
         )
     return ties
+
+
+def _refuse_loose_bond(
+    meeting: Meeting[Bond], mesh: Mesh, one: Mesh, other: Mesh, tied: frozenset[int], tie_first: bool
+) -> None:
+    """Stop if the ``tied`` nodes (of the first member, with ``tie_first``) are too few to stand for the
+    bond: fewer than :data:`MIN_TIED_SHARE` of the nodes that lie over the other member, the rest being too far from
+    its faces, or than :data:`MIN_TIED_NODES`. The joint would be softer than it is, unnoticed."""
+    bond, widest = meeting.joint, BOND_TOLERANCE_MM + MAX_FACET_GAP_MM
+    first, second = ([c.face for c in cover_region(view, bond.region)] for view in (one, other))
+    first, second = facing(first, second, widest), facing(second, first, widest)
+    over = nodes_on(mesh, *((first, second) if tie_first else (second, first)), bond.region, widest)
+    if len(tied) < max(MIN_TIED_NODES, MIN_TIED_SHARE * len(over)):
+        raise applied.CoarseMeshError(
+            f"bond {meeting.label}: only {len(tied)} of the {len(over)} nodes where the members lie over each other "
+            "are close enough to be tied: use a finer mesh, or close the gap between the members' faces"
+        )
+
+
+def _fixed_edge(
+    subject: Subject, mesh: Mesh, views: Sequence[Mesh], size_fields: Sequence[SizeField], meeting: Meeting[Bond]
+) -> FixedEdge:
+    """The edge of a bond that says how far from it strength is judged."""
+    names = [piece.name for piece in subject.pieces]
+    distance = meeting.joint.judged_from_mm
+    assert distance is not None
+    pair = [names.index(meeting.joint.first), names.index(meeting.joint.second)]
+    one, other = (views[index] for index in pair)
+    outline = bond_outline(mesh, ((meeting.first, other.faces), (meeting.second, one.faces)), meeting.tolerance)
+    sizes = [box.size for index in pair for box in size_fields[index].finer if box.label == meeting.label]
+    measured = max(_face_size_near(view, mesh, outline, distance) for view in (one, other))
+    return FixedEdge((meeting.joint.first, meeting.joint.second), distance, outline, max(sizes), measured)
+
+
+def _face_size_near(view: Mesh, mesh: Mesh, outline: frozenset[int], distance: float) -> float:
+    """The mean edge length of the surface faces of ``view`` within ``distance`` of the ``outline``'s
+    nodes (0 if there are none)."""
+    if not outline:
+        return 0.0
+    points = np.array([mesh.nodes[n] for n in outline])
+    corners = view.face_corners
+    centers = corners.mean(axis=1)
+    low, high = points.min(axis=0) - distance, points.max(axis=0) + distance
+    index = np.flatnonzero(((centers >= low) & (centers <= high)).all(axis=1))
+    close = [i for i in index if np.linalg.norm(points - centers[i], axis=1).min() <= distance]
+    if not close:
+        return 0.0
+    chosen = corners[close]
+    return float(np.linalg.norm(chosen - np.roll(chosen, 1, axis=1), axis=2).mean())
+
+
+def _contact_joints(
+    subject: Subject,
+    mesh: Mesh,
+    views: Sequence[Mesh],
+    touching: Sequence[Meeting[Contact]],
+) -> list[ContactJoint]:
+    """The joints of the contacts: the gaps are on the member with the finer mesh. Their extra nodes
+    are numbered after the mesh's and the rigid bodies' two each."""
+    names = [piece.name for piece in subject.pieces]
+    joints: list[ContactJoint] = []
+    number = max(mesh.nodes) + 1 + 2 * len(subject.spec.rigid_bodies)
+    for meeting in touching:
+        contact = meeting.joint
+        one, other = names.index(contact.first), names.index(contact.second)
+        finer = (views[one].size, one) <= (views[other].size, other)
+        faces, opposite = (meeting.first, meeting.second) if finer else (meeting.second, meeting.first)
+        joints.append(contact_joint(contact, meeting.label, mesh, faces, opposite, number))
+        number += len(joints[-1].gaps)
+    return joints
 
 
 def _mesh_and_solve(
@@ -239,17 +320,24 @@ def _mesh_and_solve(
     seed: Solved | None = None,
     reference: Solved | None = None,
     cases: Sequence[LoadCase] | None = None,
+    members: Members | None = None,
 ) -> Solved:
     """Mesh every piece and solve its load cases (only ``cases``, if given; push-only contact
-    starting from ``seed``'s, if given), each CalculiX run within the time ``reference``'s runs
-    predict (see :func:`ccx_limit`); if CalculiX fails on the mesh, mesh again the next way
-    (:data:`ATTEMPTS`)."""
+    starting from ``seed``'s, if given; ``members`` that contacts let move on their own), each
+    CalculiX run within the time ``reference``'s runs predict (see :func:`ccx_limit`); if CalculiX
+    fails on the mesh, mesh again the next way (:data:`ATTEMPTS`)."""
     first = 0
+    failed: RuntimeError | None = None  # CalculiX, on the mesh before
     while first < len(ATTEMPTS):
-        meshes = [
-            mesh_stl(stl, sizes, work, tag if subject.single else f"{tag}_mesh_{piece.name}", first)
-            for piece, stl, sizes in zip(subject.pieces, stls, size_fields, strict=True)
-        ]
+        try:
+            meshes = [
+                mesh_stl(stl, sizes, work, tag if subject.single else f"{tag}_mesh_{piece.name}", first)
+                for piece, stl, sizes in zip(subject.pieces, stls, size_fields, strict=True)
+            ]
+        except RuntimeError as exc:
+            if failed is None:
+                raise
+            raise RuntimeError(f"{failed}; meshing another way failed too ({exc})") from failed
         mesh, views, ranges = merge_meshes(meshes)
         sizes = (
             ""
@@ -261,10 +349,14 @@ def _mesh_and_solve(
         by = ", ".join(sorted({m.mesher for m in meshes} - {GMSH}))
         log(f"  {tag} mesh: {len(mesh.tets)} tets{sizes}{f' by {by}' if by else ''}; CalculiX runs {each} each")
         bodies = [
-            Body(piece.name, _solver_material(piece.part), piece.axis, elements)
-            for piece, elements in zip(subject.pieces, ranges, strict=True)
+            Body(piece.name, _solver_material(piece.part), piece.axis, elements, group)
+            for piece, elements, group in zip(
+                subject.pieces, ranges, members.groups if members else [0] * len(ranges), strict=True
+            )
         ]
-        bonded = _bonded_faces(subject, views)
+        bonded = _faces_that_meet(subject, views, subject.bonds)
+        touching = _faces_that_meet(subject, views, subject.contacts)
+        bond_ties = _bond_ties(subject, mesh, views, ranges, bonded)
         try:
             solved = solve_cases(
                 subject.spec,
@@ -274,10 +366,11 @@ def _mesh_and_solve(
                 tag,
                 log,
                 options.solver,
-                _bond_ties(subject, mesh, views, ranges, bonded),
+                bond_ties,
                 seed,
                 limit_s,
                 cases,
+                _contact_joints(subject, mesh, views, touching),
             )
         except SolverMissingError, SolverTimeoutError, SolverMemoryError, DeckError:
             raise  # no mesh helps
@@ -286,10 +379,17 @@ def _mesh_and_solve(
             if "CalculiX failed" not in str(exc) or strategy + 1 >= len(ATTEMPTS):
                 raise
             log(f"    CalculiX failed on the {tag} mesh ({str(exc)[:70]}); meshing again")
-            first = strategy + 1
+            first, failed = strategy + 1, exc
             continue
         solved.views = views
-        solved.bonded = {f"bond {b.first}-{b.second}": (one, other) for b, one, other in bonded}
+        solved.bonded = {f"bond {m.label}": (m.first, m.second) for m in bonded}
+        solved.touching = {f"contact {m.label}": (m.first, m.second) for m in touching}
+        solved.tied_nodes = {f"bond {m.label}": len(tie.nodes) for m, tie in zip(bonded, bond_ties, strict=True)}
+        solved.fixed_edges = {
+            f"bond {m.label}": _fixed_edge(subject, mesh, views, size_fields, m)
+            for m in bonded
+            if m.joint.judged_from_mm is not None
+        }
         return solved
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
@@ -301,19 +401,20 @@ def _rough_contact(
     work: Path,
     options: RunOptions,
     log: Callable[[str], None],
+    members: Members | None = None,
 ) -> Solved | None:
-    """The load cases solved on a mesh rougher than the coarse one, where finding the push-only
-    supports' contact takes the same passes for a fraction of the cost; ``None`` without push-only
-    supports, when not seeding, or if the rough mesh can't be solved (the coarse one then searches
+    """The load cases solved on a mesh rougher than the coarse one, where finding the contact of
+    the push-only supports and the members takes the same passes for a fraction of the cost; ``None``
+    without either, when not seeding, or if the rough mesh can't be solved (the coarse one then searches
     from scratch)."""
-    if not options.seed_contact or not any(s.push_only for s in subject.spec.supports):
+    if not options.seed_contact or not (subject.contacts or any(s.push_only for s in subject.spec.supports)):
         return None
     rougher = [sizes.scaled(REFINEMENT) for sizes in size_fields]
     try:
-        return _mesh_and_solve(subject, stls, rougher, work, "rough", options, log)
+        return _mesh_and_solve(subject, stls, rougher, work, "rough", options, log, members=members)
     except SolverMissingError:
         raise
-    except RuntimeError as exc:
+    except (RuntimeError, applied.CoarseMeshError) as exc:
         log(f"  no contact from a rough mesh ({str(exc)[:70]}); the coarse mesh searches from scratch")
         return None
 
@@ -384,19 +485,26 @@ def _load_regions(spec: FemSpec) -> list[Region]:
 def _patch_edges(spec: FemSpec, solved: Solved, case: str) -> dict[str, set[int]]:
     """Nodes on the outline of every loaded, supported and bonded patch, by label. A push-only
     support's patch is the part of it still in contact as the load case ended, since its stress
-    peaks at the edge of that contact, not at the edge of the region. A bond's outline is where a
-    glued part ends on the other: a re-entrant corner."""
+    peaks at the edge of that contact, not at the edge of the region. A bond's or a
+    contact's outline is where a part ends on the other: a re-entrant corner. A fastening's is that
+    of the faces it holds (all its nodes, if it holds no whole face)."""
     mesh = solved.mesh
-    touching = {s.name: s.nodes for s in solved.supports.get(case, ()) if s.push_only}
+    touching = {s.name: s for s in solved.supports.get(case, ()) if s.push_only}
     edges = {}
     for label, region in _named_regions(spec):
         faces = [c.face for c in cover_region(mesh, region)]
         held = touching.get(label.removeprefix("support ")) if label.startswith("support ") else None
         if held is not None:
-            faces = [f for f in faces if held.issuperset(f.nodes)]
+            faces = [f for f in faces if held.own_nodes(f)]
         edges[label] = patch_edge_nodes(faces)
-    for label, (first, second) in solved.bonded.items():
+    for label, (first, second) in (solved.bonded | solved.touching).items():
         edges[label] = patch_edge_nodes(first) | patch_edge_nodes(second)
+    for joint in solved.joints.get(case, ()):
+        for fastened in joint.fastened:
+            both = itertools.chain(*solved.touching[f"contact {joint.name}"])
+            faces = [f for f in both if fastened.nodes.issuperset(f.nodes[3:])]
+            outline = patch_edge_nodes(faces) or set(fastened.nodes)
+            edges[f"fastening {fastened.name} of contact {joint.name}"] = outline
     return edges
 
 
@@ -417,11 +525,16 @@ def _held_cylinders(spec: FemSpec) -> dict[str, Cylinder]:
     return held
 
 
-def _unjudged(spec: FemSpec, mesh: Mesh, edges: dict[str, set[int]], size: float) -> set[int]:
-    """Nodes within 1.5 element sizes ``size`` of a patch's outline (``edges``) or of a cylinder
-    that holds the part rigidly (inside it too): stress peaks there are artifacts."""
-    radius = 1.5 * size
-    found = near_nodes(mesh, set().union(*edges.values()), radius)
+def _unjudged(
+    spec: FemSpec, mesh: Mesh, edges: dict[str, set[int]], size: float, distances: Mapping[str, float] | None = None
+) -> set[int]:
+    """Nodes within 1.5 element sizes ``size`` of a patch's outline (``edges``; within its own distance
+    if ``distances`` has one) or of a cylinder that holds the part rigidly (inside it too): stress peaks
+    there are artifacts."""
+    radius, distances = 1.5 * size, distances or {}
+    found = near_nodes(mesh, set().union(*(e for label, e in edges.items() if label not in distances)), radius)
+    for label, distance in distances.items():
+        found |= near_nodes(mesh, edges[label], distance)
     held = _held_cylinders(spec)
     if held:
         ids = np.fromiter(mesh.nodes, dtype=np.int64, count=len(mesh.nodes))
@@ -435,7 +548,62 @@ def _excluded_nodes(spec: FemSpec, solved: Solved, case: str, size: float) -> se
     """Nodes near the edges of loaded, supported (push-only ones: of their contact) and bonded
     patches, and near cylinders that hold the part rigidly, within 1.5 element sizes ``size``:
     stress peaks there are artifacts."""
-    return _unjudged(spec, solved.mesh, _patch_edges(spec, solved, case), size)
+    edges, distances = _judged_edges(solved, _patch_edges(spec, solved, case))
+    return _unjudged(spec, solved.mesh, edges, size, distances)
+
+
+def _judged_edges(solved: Solved, edges: dict[str, set[int]]) -> tuple[dict[str, set[int]], dict[str, float]]:
+    """The patches' outlines (``edges``) with the exact ones of the bonds that say how far from them
+    strength is judged, and those distances."""
+    fixed = solved.fixed_edges
+    return edges | {label: set(edge.outline) for label, edge in fixed.items()}, {
+        label: edge.distance for label, edge in fixed.items()
+    }
+
+
+def _usual_strip_note(
+    spec: FemSpec,
+    solved: Solved,
+    member: str,
+    size: float,
+    edges: dict[str, set[int]],
+    judge: Callable[[set[int]], StressResult],
+    safety_factor: float,
+) -> str:
+    """For a member with a bond that says how far from it strength is judged: that distance, and the
+    utilization with the usual 1.5 element sizes left out instead."""
+    own = {label: edge for label, edge in solved.fixed_edges.items() if member in edge.members}
+    if not own:
+        return ""
+    strips = {label: 1.5 * edge.size for label, edge in solved.fixed_edges.items()}
+    usual = judge(_unjudged(spec, solved.mesh, edges, size, strips))
+    x, y, z = (round(c, 1) for c in solved.mesh.nodes[usual.robust_node])
+    at: dict[float, list[str]] = {}
+    for label, edge in own.items():
+        at.setdefault(edge.distance, []).append(label)
+    beside = " and ".join(
+        f"{distance:g} mm beside {labels[0] if len(labels) == 1 else f'{len(labels)} bonds'}"
+        for distance, labels in at.items()
+    )
+    widths = ", ".join(dict.fromkeys(f"{strips[label]:.2g} mm" for label in own))
+    return (
+        f"; judged from {beside}: with the usual 1.5 element sizes ({widths}) left out it would be "
+        f"{usual.robust * safety_factor:.0%}, at {(x, y, z)}"
+    )
+
+
+def _bond_mesh_checks(groups: Sequence[Judged]) -> list[Check]:
+    """The elements beside each bond with a distance of its own must be small enough for it."""
+    return [
+        Check(
+            f"mesh beside {label}" + (f"/{group.tag}" if len(groups) > 1 else ""),
+            edge.measured <= MAX_SHARE_OF_DISTANCE * edge.distance,
+            f"elements of {edge.measured:.2g} mm, at most {MAX_SHARE_OF_DISTANCE * edge.distance:.2g} mm for strength "
+            f"judged from {edge.distance:g} mm",
+        )
+        for group in groups
+        for label, edge in group.solved.fixed_edges.items()
+    ]
 
 
 def _nearest_patch(
@@ -498,18 +666,31 @@ class RunOptions:
     bypass_quick_run: bool = False
 
 
-def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: RunOptions) -> SizeField:
-    """Element sizes of a piece: fine near the loads and supports, coarser elsewhere. ``own_size``
-    is a bonded member's own size near loads (``None``: the spec's)."""
+def _size_field(
+    spec: FemSpec,
+    own_size: float | None,
+    extent: float,
+    options: RunOptions,
+    fastenings: Sequence[Region] = (),
+    bonds: Mapping[str, Bond] | None = None,
+) -> SizeField:
+    """Element sizes of a piece: fine near the loads, supports and ``fastenings``, coarser elsewhere. ``own_size``
+    is a bonded member's own size near loads (``None``: the spec's). Beside those of its ``bonds`` (by
+    label) that say how far from them strength is judged, the elements suit that distance, in a quick run too."""
     spec_size = own_size or spec.mesh_size_mm
     default = SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE
     near = options.size or (spec_size or default) * (QUICK_COARSENING if options.quick else 1)
+    finer = tuple(
+        _box_beside(label, bond.region, bond.judged_from_mm, near)
+        for label, bond in (bonds or {}).items()
+        if bond.judged_from_mm is not None
+    )
     if not options.graded:
-        return SizeField(near, near)
+        return SizeField(near, near, finer=finer)
     far = GRADING * near if spec_size else min(GRADING * near, MAX_FAR_SIZE)
     margin = 2 * near
     boxes = []
-    for region in _load_regions(spec):
+    for region in [*_load_regions(spec), *fastenings]:
         low, high = region.bounds()
         boxes.append(
             (
@@ -517,7 +698,19 @@ def _size_field(spec: FemSpec, own_size: float | None, extent: float, options: R
                 (high[0] + margin, high[1] + margin, high[2] + margin),
             )
         )
-    return SizeField(near, far, tuple(boxes), transition=3 * near)
+    return SizeField(near, far, tuple(boxes), transition=3 * near, finer=finer)
+
+
+def _box_beside(label: str, region: Region, distance: float, near: float) -> FineBox:
+    """The box where the mesh suits judging strength from ``distance`` of a bond in ``region``."""
+    low, high = region.bounds()
+    margin = 2 * distance
+    return FineBox(
+        label,
+        (low[0] - margin, low[1] - margin, low[2] - margin),
+        (high[0] + margin, high[1] + margin, high[2] + margin),
+        min(near, SHARE_OF_DISTANCE * distance),
+    )
 
 
 def _strength_name(subject: Subject, piece: Piece, case: str) -> str:
@@ -539,14 +732,16 @@ def _judge(
     mesh = solved.mesh
     rows = []
     for case in spec.load_cases if cases is None else cases:
-        edges = _patch_edges(spec, solved, case.name)
+        usual_edges = _patch_edges(spec, solved, case.name)
+        edges, distances = _judged_edges(solved, usual_edges)
         safety_factor = case.safety_factor or spec.safety_factor
         run = solved.results[case.name]
         for index, piece in enumerate(subject.pieces):
             view = solved.views[index]
-            excluded = _unjudged(spec, mesh, edges, view.size)
+            excluded = _unjudged(spec, mesh, edges, view.size, distances)
             allow = _strengths(piece.part, case.sustained)
-            stresses = stress_result(view, _piece_stress(solved, index, case.name), piece.axis, allow, excluded)
+            judge = partial(stress_result, view, _piece_stress(solved, index, case.name), piece.axis, allow)
+            stresses = judge(excluded)
             util = stresses.robust * safety_factor
             status = status_for(util)
             note, mesh_change = "", None
@@ -568,6 +763,7 @@ def _judge(
                 note += f"; peak stress changed {drift:+.0%} from the first mesh"
                 if abs(drift) > 0.25:
                     note += " (sharp-corner singularity likely: judge with care)"
+            note += _usual_strip_note(spec, solved, piece.name, view.size, usual_edges, judge, safety_factor)
             where = tuple(round(c, 1) for c in mesh.nodes[stresses.robust_node])
             components = _stress_detail(
                 run.stress[stresses.robust_node], piece.axis, allow, stresses.robust_section_mean
@@ -633,7 +829,8 @@ def _judge(
 
 
 def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
-    """Reactions must balance the loads on the free directions, the body load's included."""
+    """Reactions must balance the loads on the free directions, the body load's included: their
+    forces and their moments."""
     checks = []
     for case in cases:
         supports = solved.supports[case.name]
@@ -646,10 +843,8 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
             old = loads.get(n, (0.0, 0.0, 0.0))
             loads[n] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
         total = applied.net_force(loads, supports, solved.ties)
-        reaction = [0.0, 0.0, 0.0]
-        for n, axes in held.items():
-            support_reaction = run.reaction.get(n, (0.0, 0.0, 0.0))
-            reaction = [reaction[i] + (support_reaction[i] if axes[i] else 0.0) for i in range(3)]
+        reactions = {n: _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), axes) for n, axes in held.items()}
+        reaction = [sum(f[i] for f in reactions.values()) for i in range(3)]
         inertia = applied.net_force(body)
         scale = sum(math.sqrt(sum(c * c for c in f)) for f in forces.values()) + math.sqrt(sum(c * c for c in inertia))
         unbalance = math.sqrt(sum((total[i] + reaction[i]) ** 2 for i in range(3))) / (scale or 1.0)
@@ -663,12 +858,42 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
                 + f": unbalance {unbalance:.2%}",
             )
         )
+        checks.append(_moment_balance(case.name, solved, loads, reactions, scale))
     return checks
 
 
+def _held_part(force: Vec3, axes: Axes) -> Vec3:
+    """The components of ``force`` along the marked ``axes``."""
+    x, y, z = (c if held else 0.0 for c, held in zip(force, axes, strict=True))
+    return x, y, z
+
+
+def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces, force_scale: float) -> Check:
+    """The moments of the reactions must balance those of the loads on the free directions, both
+    about the middle of the mesh; the unbalance is a share of the loads (``force_scale``) at half the
+    mesh's diagonal, plus the couples on rigid bodies."""
+    points = np.array(list(solved.mesh.nodes.values()))
+    low, high = points.min(axis=0), points.max(axis=0)
+    about = (low + high) / 2
+    ties = solved.ties
+    free = applied.free_forces(loads, solved.supports[case], ties)
+    applied_moment = applied.net_moment(solved.mesh, free, about, ties)
+    held_moment = applied.net_moment(solved.mesh, reactions, about, ties)
+    couples = sum(float(np.linalg.norm(loads.get(tie.rotation_node, (0.0, 0.0, 0.0)))) for tie in ties)
+    scale = force_scale * float(np.linalg.norm(high - low)) / 2 + couples
+    unbalance = float(np.linalg.norm(applied_moment + held_moment)) / (scale or 1.0)
+    return Check(
+        f"moment_equilibrium/{case}",
+        unbalance <= EQUILIBRIUM_TOL,
+        f"moments of the reactions {tuple(round(float(c), 1) for c in held_moment)} vs of the loads on free "
+        f"directions {tuple(round(float(c), 1) for c in applied_moment)} N·mm: unbalance {unbalance:.2%}",
+    )
+
+
 def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
-    """Each support's reaction on the part in each of ``cases``: the reactions on the nodes it holds,
-    along the axes it holds them (a node two supports hold counts for the first)."""
+    """The reaction on the part of each support, and of each held rigid body (``"rigid body
+    <name>"``), in each of ``cases``: a support's is the reactions on the nodes it holds, along the axes
+    it holds them (a node two supports hold counts for the first), a body's is on its reference."""
     found: dict[str, dict[str, list[float]]] = {}
     for case in cases:
         run, counted = solved.results[case.name], set[int]()
@@ -680,6 +905,31 @@ def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str,
                 total = [total[i] + (reaction[i] if support.constrain[i] else 0.0) for i in range(3)]
             counted |= support.nodes
             found[case.name][support.name] = [round(c, 3) for c in total]
+        for tie in solved.ties:
+            if any(tie.held):
+                force = _held_part(run.reaction.get(tie.reference_node, (0.0, 0.0, 0.0)), tie.held)
+                found[case.name][f"rigid body {tie.name}"] = [round(c, 3) for c in force]
+    return found
+
+
+def _support_couples(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
+    """The couple each support puts on the part in each of ``cases``, about the middle of the faces
+    in its region (a held rigid body's is none: it is free to turn)."""
+    regions = {region.name: region.nodes for region in solved.regions}
+    found: dict[str, dict[str, list[float]]] = {}
+    for case in cases:
+        run, counted = solved.results[case.name], set[int]()
+        found[case.name] = {}
+        for support in solved.supports[case.name]:
+            forces = {
+                n: _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), support.constrain) for n in support.nodes - counted
+            }
+            counted |= support.nodes
+            points = np.array([solved.mesh.nodes[n] for n in regions[support.name]]).reshape(-1, 3)
+            if not len(points):  # other joints hold all its nodes
+                continue
+            couple = applied.net_moment(solved.mesh, forces, (points.min(axis=0) + points.max(axis=0)) / 2)
+            found[case.name][support.name] = [round(float(c), 1) for c in couple]
     return found
 
 
@@ -894,16 +1144,33 @@ def analyze(
 
     cleans = _prepare_geometry(subject, work, options, stl, log)
     size_fields = [
-        _size_field(spec, piece.mesh_size_mm, max(c.bbox[1][i] - c.bbox[0][i] for i in range(3)), options)
+        _size_field(
+            spec,
+            piece.mesh_size_mm,
+            max(c.bbox[1][i] - c.bbox[0][i] for i in range(3)),
+            options,
+            [f.region for c in subject.contacts if piece.name in (c.first, c.second) for f in c.fastenings],
+            {
+                label: bond
+                for label, bond in zip(joint_labels(subject.bonds), subject.bonds, strict=True)
+                if piece.name in (bond.first, bond.second)
+            },
+        )
         for piece, c in zip(subject.pieces, cleans, strict=True)
     ]
     stls = [c.path for c in cleans]
-    free = mechanism(spec, stls, min(sizes.near for sizes in size_fields))
+    spacing = min(sizes.near for sizes in size_fields)
+    members = None
+    if subject.contacts:
+        surfaces = [read_triangles(path) for path in stls]
+        names = [piece.name for piece in subject.pieces]
+        members = moving_members(names, subject.bonds, subject.contacts, spec, surfaces, spacing)
+    free = mechanism(spec, stls, spacing, members)
     if free is not None:
         raise applied.SpecError(f"{subject.name}: {free}")
 
-    rough = _rough_contact(subject, stls, size_fields, work, options, log)
-    first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough)
+    rough = _rough_contact(subject, stls, size_fields, work, options, log, members)
+    first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough, members=members)
     criteria = _judge(subject, first, None)
     refined = _cases_to_refine(spec, criteria, options)
     kept = tuple(case for case in spec.load_cases if case not in refined)
@@ -916,7 +1183,7 @@ def analyze(
         finer = [sizes.scaled(1 / REFINEMENT) for sizes in size_fields]
         seed = first if options.seed_contact else None
         try:
-            fine = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed, first, refined)
+            fine = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed, first, refined, members)
         except (SolverTimeoutError, SolverMemoryError) as exc:
             log(f"    {exc}: keeping the coarse mesh's results")
             criteria = _coarse_only(result, first, criteria, refined, exc)
@@ -952,8 +1219,11 @@ def analyze(
     result.criteria = criteria
     result.notes += _case_notes(spec, groups)
     result.checks += [check for group in groups for check in _equilibrium(group.cases, group.solved)]
+    result.checks += _bond_mesh_checks(groups)
     reactions = {case: found for group in groups for case, found in _reactions(group.cases, group.solved).items()}
     result.reactions = {case.name: reactions[case.name] for case in spec.load_cases}
+    couples = {case: found for group in groups for case, found in _support_couples(group.cases, group.solved).items()}
+    result.couples = {case.name: couples[case.name] for case in spec.load_cases}
     stl_volume = sum(c.volume_mm3 for c in cleans)
     volumes = [(group.tag, group.solved.mesh.volume()) for group in groups]
     result.checks.append(
@@ -964,7 +1234,10 @@ def analyze(
             + f" vs STL {stl_volume:.0f} mm³",
         )
     )
-    near_far = [{"near": f.near, "far": f.far} for f in size_fields]
+    near_far = [
+        {"near": f.near, "far": f.far} | {f"beside bond {box.label}": round(box.size, 3) for box in f.finer}
+        for f in size_fields
+    ]
     result.mesh = {
         "element_size_mm": near_far[0]
         if subject.single
@@ -993,21 +1266,29 @@ def analyze(
             else ""
         )
     )
-    if not subject.single:
+    if subject.bonds or not (subject.single or subject.contacts):
         missed = _missed_ties(work, groups)
         tied = ", ".join(
-            f"{label.removeprefix('bond ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"
+            f"{label.removeprefix('bond ')} {min(sum(f.area for f in side) for side in sides):.0f} mm² "
+            f"({final.tied_nodes[label]} nodes)"
             for label, sides in final.bonded.items()
         )
         result.notes.append(
             "Members are separate meshes tied on their bonded faces (glued: no slip, no gap; CalculiX *TIE), "
             f"each judged by its own material; bonded area {tied or 'none'}; strength is also judged away "
             "from the outline of each bond (where a glued part ends on the other)"
-            + (
-                f"; {missed} nodes of the bonded faces found no face to tie to (beyond the other's edge)"
-                if missed
-                else ""
-            )
+            + (f"; CalculiX left {missed} of these nodes untied" if missed else "")
+        )
+    if subject.contacts:
+        areas = ", ".join(
+            f"{label.removeprefix('contact ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"
+            for label, sides in final.touching.items()
+        )
+        result.notes.append(
+            f"Members in contact ({areas}) only push on each other, without friction: they slide and lift off, "
+            "except where a fastening holds them. Fastenings have no tightening force and are not checked "
+            "themselves (their forces are in the notes above); strength is also judged away from the outline of "
+            "each contact and fastening"
         )
     result.status = (
         Status.INCONCLUSIVE if not all(c.ok for c in result.checks) else worst([c.status for c in result.criteria])

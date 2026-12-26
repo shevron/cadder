@@ -18,6 +18,8 @@ It needs the `studio` extra, and its page built once with `make studio` in the c
 - **Select** by clicking a part in the view or in the tree. Clicking it again selects its parent;
   clicking empty space, the whole assembly.
 - **Hide** a part with the eye on its row or with <kbd>H</kbd>. **Show all** brings everything back.
+- **Show only** a part or an assembly with <kbd>Cmd</kbd>+click (<kbd>Ctrl</kbd>+click on Windows and Linux)
+  on its eye, or with <kbd>Shift</kbd>+<kbd>H</kbd>. The same again goes back to what was shown before.
 - **Parameters** are sliders: the assembly's joint positions and build options.
 - **Tools** at the bottom: fit the view, a section along X, Y or Z, the selection's handles and
   connections, edges, **Ghost** (fades everything but the selection) and **Isolate** (shows only the
@@ -32,20 +34,26 @@ parameters.
 | Selected | Shown |
 |---|---|
 | A part | Size, handles, material and print data, connections, its FEM verdict |
-| An assembly | Problems, bill of materials, print plates |
-| A sub-assembly | Problems, bill of materials |
+| An assembly | Size, materials, mass, problems, bill of materials, print plates |
+| A sub-assembly | Size, materials, mass, problems, bill of materials |
+
+**Mass** is an estimate: every part solid, at its material's density. An assembly's leaves out the parts of
+unknown density, such as most bought ones, and says how many they are. Its size is along its own axes, at the
+current parameters. Reference geometry counts in neither.
 
 **Show on its own** opens a part without its assembly.
 
 **FEM.** A part with a material shows its recorded verdict, whether it is stale, the latest result's
 criteria and pictures, and **Run the check** ([more](fem.md#running-a-check)).
 
-**Download.** A part as STL (as printed) or STEP; an assembly or sub-assembly as one STEP file or as its
-BOM in CSV.
+**Download.** A part as STEP, a printed one also as STL (as printed); an assembly or sub-assembly as one STEP
+file or as its BOM in CSV. The command for it is
+[`cadder export`](getting-started.md#exporting-files), which also writes an STL of a part that isn't printed.
 
 **Print plates.** **Lay out print plates** packs the assembly's printed parts on beds and offers the STLs.
 The bed, the largest print height and the gap are in Settings (the cog), kept in the browser; the defaults
-are the project's. The command for it is [`cadder plates`](bom-and-cut-plans.md#print-plates).
+are the project's. An assembly without printed parts doesn't have this section. The command for it is
+[`cadder plates`](bom-and-cut-plans.md#print-plates).
 
 ## Changes
 

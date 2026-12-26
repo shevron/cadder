@@ -9,8 +9,10 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder check                 # design checks + key numbers
     cadder stl [NAMES]           # parts → stl/
     cadder step [NAMES]          # parts and assemblies → step/*.step
+    cadder export [NAMES] --format stl,step  # parts and assemblies in the formats named → export/
     cadder render [NAMES]        # parts + assemblies → renders/*.png
     cadder render --inspect      # all views → renders/inspect/<name>_<view>.png
+    cadder render NAME --at X,Y,Z  # close-ups of a spot, cut out and with edges → renders/inspect/
     cadder part --list           # parts with profile, material and FEM state
     cadder part NAME [--json]    # a part's print/FEM properties (--json: for an FEM reviewer)
     cadder fem-status            # FEM state of every part, stale verdicts flagged
@@ -35,6 +37,7 @@ import contextlib
 import functools
 import http.server
 import json
+import math
 import signal
 import sys
 import tempfile
@@ -53,9 +56,10 @@ from cadder.docs.build import FORMATS, build_docs
 from cadder.fem.install import install_calculix
 from cadder.photo.cli import app as photo_app
 from cadder.project import Project, find_spec, load_project
-from cadder.render import export_stls, render_pngs, select, shown
+from cadder.render import CLOSE_UP_SIZE, export_stls, render_close_ups, render_pngs, select, shown
 from cadder.scaffold import run_init
 from cadder.tools import fem_tool_lines
+from cadder.types import Vec3
 
 
 def reports_errors[**P](command: Callable[P, None]) -> Callable[P, None]:
@@ -319,6 +323,39 @@ def _step_command(
     export_steps(project, names, out, print_frame=print_frame, log=typer.echo)
 
 
+def _export_command(
+    ctx: typer.Context,
+    names: Annotated[
+        list[str] | None, typer.Argument(help="Part or assembly names (default: the assemblies and the made parts).")
+    ] = None,
+    fmt: Annotated[
+        str, typer.Option("--format", help="Formats, separated by commas: stl, step, bom (assemblies only).")
+    ] = "",
+    out: OutDir = None,
+) -> None:
+    """Export parts and assemblies in one or more formats, into export/.
+
+    Without names, everything is written in those of the formats that fit it: an STL only for printed parts. A
+    part given by name is written in any format a part has. These are the files of the studio's Download menu.
+    """
+    from cadder.formats import export_files
+
+    project: Project = ctx.obj
+    keys = [key.strip().lower() for key in fmt.split(",") if key.strip()]
+    export_files(project, keys, names, out, log=typer.echo)
+
+
+def _point(text: str) -> Vec3:
+    """The point written as ``X,Y,Z``."""
+    try:
+        x, y, z = (float(value) for value in text.split(","))
+    except ValueError:
+        raise typer.BadParameter(f"--at {text!r}: a point is three numbers, X,Y,Z") from None
+    if not all(math.isfinite(value) for value in (x, y, z)):
+        raise typer.BadParameter(f"--at {text!r}: a point is three numbers, X,Y,Z")
+    return x, y, z
+
+
 def _render_command(
     ctx: typer.Context,
     names: Annotated[list[str] | None, typer.Argument(help="Part or assembly names (default: all).")] = None,
@@ -327,9 +364,30 @@ def _render_command(
         bool,
         typer.Option(help="Render all views (iso, rear iso, front, rear, left, right, top) to renders/inspect/."),
     ] = False,
+    at: Annotated[
+        list[str] | None,
+        typer.Option(
+            metavar="X,Y,Z",
+            help="Close-ups of the spot round this point of one part or assembly (mm, in its model frame), cut out "
+            "and with its edges drawn, in all views to renders/inspect/. Repeat it for more spots.",
+        ),
+    ] = None,
+    size: Annotated[
+        float | None, typer.Option(help=f"Side of the cube that --at shows, in mm (default: {CLOSE_UP_SIZE:g}).")
+    ] = None,
 ) -> None:
     """Render parts and assemblies to PNG, into renders/."""
     project: Project = ctx.obj
+    if at:
+        if not names or len(names) != 1:
+            raise typer.BadParameter("--at takes a point of one part or assembly: name it")
+        if size is not None and not (size > 0 and math.isfinite(size)):
+            raise typer.BadParameter("--size must be above 0")
+        points = [_point(text) for text in at]
+        render_close_ups(project, names[0], points, size or CLOSE_UP_SIZE, out, log=typer.echo)
+        return
+    if size is not None:
+        raise typer.BadParameter("--size goes with --at")
     render_pngs(project, names, out, inspect, log=typer.echo)
 
 
@@ -569,7 +627,7 @@ def _plates_command(
     """Lay out an assembly's printed parts on print beds: one STL per plate and parts.txt.
 
     Each material and print profile gets plates of its own. The files go into plates/<assembly>/. Exits with 1
-    if a part doesn't fit the printer.
+    if a part doesn't fit the printer. Writes nothing for an assembly without printed parts.
     """
     from cadder.layout import pack, parse_bed, printed_parts, write_plates
 
@@ -581,7 +639,11 @@ def _plates_command(
         size = parse_bed(bed) if bed else project.print_bed_mm
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
-    layout = pack(printed_parts(assemblies[assembly].model()), size, gap, height or project.print_height_mm)
+    parts = printed_parts(assemblies[assembly].model())
+    if not parts:
+        typer.echo(f"{assembly} has no printed parts: nothing to lay out")
+        return
+    layout = pack(parts, size, gap, height or project.print_height_mm)
     for path in write_plates(layout, out or project.path("plates") / assembly):
         typer.echo(f"wrote {shown(project, path)}")
     typer.echo(layout.parts_list(), nl=False)
@@ -873,6 +935,7 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("check", _check_command),
     ("stl", _stl_command),
     ("step", _step_command),
+    ("export", _export_command),
     ("render", _render_command),
     ("part", _part_command),
     ("fem", _fem_command),

@@ -1,9 +1,10 @@
-"""Bonded checks: an FEM check of several parts of their own materials, glued together.
+"""Bonded checks: an FEM check of several parts of their own materials, joined together.
 
 A part's own check (:class:`cadder.part.MaterialPart`) holds what it is fastened to as supports.
 Where parts are glued over whole faces (a skin on its stringers), that misses how each stiffens
 the other: a :class:`BondedCheck` places its :class:`Member` parts in one frame and solves them
-in one model, tied together where a :class:`Bond` says they are glued.
+in one model, tied together where a :class:`Bond` says they are glued. Where they only press on
+each other, a :class:`Contact` lets them slide and lift, held by its :class:`Fastening` places.
 """
 
 from collections.abc import Sequence
@@ -13,7 +14,7 @@ import numpy as np
 
 from cadder.assembly.model import IDENTITY, AssemblyModel
 from cadder.handles import compose, invert
-from cadder.part import FemSpec, MaterialPart, plain
+from cadder.part import OMIT_DEFAULT, FemSpec, MaterialPart, PartKind, plain
 from cadder.regions import Region
 from cadder.types import Matrix, Vec3
 
@@ -72,12 +73,71 @@ class Bond:
     second: str
     region: Region
     description: str
+    #: how far (mm) from the edge of the bonded faces strength is judged, on every mesh; ``None``: 1.5
+    #: element sizes, as beside a load. For welds of ductile metal under static load only: half the
+    #: thinnest wall's thickness. The mesh beside the bond is then made fine enough for it
+    judged_from_mm: float | None = field(default=None, metadata={OMIT_DEFAULT: True})
+
+    def __post_init__(self) -> None:
+        """The distance is a length."""
+        if self.judged_from_mm is not None and self.judged_from_mm <= 0:
+            raise ValueError(f"bond {self.first}-{self.second}: judged_from_mm must be > 0")
+
+
+@dataclass(frozen=True)
+class Fastening:
+    """A place in a :class:`Contact` where a screw (or a clip, a bolt) holds the two members
+    together across their faces: the part of the contact inside ``region``. Its tightening force is
+    not modeled, and it is not checked itself."""
+
+    name: str  #: unique in its contact
+    region: Region
+    description: str = ""
+    #: stiffness across the faces (N/mm), against parting them; 0 is rigid
+    pull_n_mm: float = 0.0
+    #: stiffness along the faces (N/mm), such as a screw's slip modulus; 0 lets them slide (a slot)
+    slip_n_mm: float = 0.0
+
+
+@dataclass(frozen=True)
+class Contact:
+    """Two members that touch where both have faces inside ``region`` that face each other, as for
+    a :class:`Bond`, but are not glued: they only push on each other, without friction, so they
+    slide along the faces and lift off each other, except where a fastening holds them."""
+
+    first: str
+    second: str
+    region: Region
+    description: str
+    fastenings: tuple[Fastening, ...] = ()
+    #: how the faces give under pressure (N/mm³: pressure per mm they sink into each other); 0 is rigid
+    stiffness_n_mm3: float = 0.0
+
+    def __post_init__(self) -> None:
+        """Fastening names are unique, and no stiffness is negative."""
+        names = [f.name for f in self.fastenings]
+        if len(set(names)) != len(names):
+            raise ValueError(f"contact {self.first}-{self.second}: fastening names must be unique")
+        if min(self.stiffness_n_mm3, *(k for f in self.fastenings for k in (f.pull_n_mm, f.slip_n_mm)), 0.0) < 0:
+            raise ValueError(f"contact {self.first}-{self.second}: a stiffness must be >= 0")
+
+
+def joint_labels(joints: Sequence[Bond | Contact]) -> list[str]:
+    """What each of the bonds (or of the contacts) of a check is called in its report:
+    ``"<first>-<second>"``, numbered in order (``"<first>-<second> #1"``) where several have the
+    same name."""
+    names = [f"{joint.first}-{joint.second}" for joint in joints]
+    return [
+        name if names.count(name) == 1 else f"{name} #{names[: index + 1].count(name)}"
+        for index, name in enumerate(names)
+    ]
 
 
 @dataclass(frozen=True)
 class BondedCheck:
-    """Parts glued together, checked in one FEM model: loads, supports and limits are given in
-    the check's frame as for a part (``fem``); each member is judged by its own material."""
+    """Parts glued together (``bonds``) or pressing on each other (``contacts``), checked in one FEM
+    model: loads, supports and limits are given in the check's frame as for a part (``fem``); each
+    member is judged by its own material."""
 
     name: str
     description: str
@@ -85,15 +145,27 @@ class BondedCheck:
     bonds: tuple[Bond, ...]
     fem: FemSpec
     source: str = ""  #: where the model's choices come from
+    contacts: tuple[Contact, ...] = ()  #: members that touch but are not glued
 
     def __post_init__(self) -> None:
-        """Member names are unique and every bond joins two of them."""
+        """Member names are unique and every bond and contact joins two of them."""
         names = [m.name for m in self.members]
         if not names or len(set(names)) != len(names):
             raise ValueError(f"bonded check {self.name}: member names must be unique, and there must be one")
         for bond in self.bonds:
             if bond.first == bond.second or not {bond.first, bond.second} <= set(names):
                 raise ValueError(f"bonded check {self.name}: bond {bond.first}-{bond.second} must join two members")
+            if bond.judged_from_mm is not None:
+                for part in (self.member(bond.first).part, self.member(bond.second).part):
+                    if part.kind is PartKind.PRINTED or not part.material.is_isotropic:
+                        raise ValueError(
+                            f"bonded check {self.name}: bond {bond.first}-{bond.second}: judged_from_mm is for welds "
+                            f"of ductile metal, not for {part.name} ({part.material.name})"
+                        )
+        for contact in self.contacts:
+            label = f"contact {contact.first}-{contact.second}"
+            if contact.first == contact.second or not {contact.first, contact.second} <= set(names):
+                raise ValueError(f"bonded check {self.name}: {label} must join two members")
         if any(m.mesh_size_mm is not None and m.mesh_size_mm <= 0 for m in self.members):
             raise ValueError(f"bonded check {self.name}: mesh_size_mm must be > 0")
 
@@ -114,12 +186,19 @@ class BondedCheck:
         lines = [f"{self.name}: {self.description}", "  bonded check (several parts in one FEM model)"]
         for m in self.members:
             lines.append(f"  member {m.name}: part {m.part.name} ({m.part.material.name}), material axis {m.axis}")
-        lines += [f"  bond {b.first}-{b.second}: {b.description}" for b in self.bonds]
+        lines += [
+            f"  bond {label}: {b.description}"
+            + (f" (strength judged from {b.judged_from_mm:g} mm)" if b.judged_from_mm is not None else "")
+            for label, b in zip(joint_labels(self.bonds), self.bonds, strict=True)
+        ]
+        for label, c in zip(joint_labels(self.contacts), self.contacts, strict=True):
+            held = f" (fastened at {', '.join(f.name for f in c.fastenings)})" if c.fastenings else ""
+            lines.append(f"  contact {label}: {c.description}{held}")
         return lines + self.fem.describe()
 
     def to_dict(self) -> dict[str, object]:
         """Everything the check (or its reviewer) needs, as JSON-ready data. Hashed for the
-        verdicts: keep the keys and their order stable."""
+        verdicts: keep the keys and their order stable (``contacts`` only where there are any)."""
         return {
             "name": self.name,
             "description": self.description,
@@ -129,6 +208,7 @@ class BondedCheck:
             "bonds": plain(self.bonds),
             "fem": self.fem.to_dict(),
             "source": self.source,
+            **({"contacts": plain(self.contacts)} if self.contacts else {}),
         }
 
 

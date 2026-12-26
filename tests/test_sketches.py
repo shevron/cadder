@@ -85,7 +85,7 @@ def cpsk_file(tmp_path, geometry: str) -> Path:
 
 def test_cpsk_sketch_is_solved_with_params():
     """The example plate (40 × 25 with a hole of a third of the short side) at another size."""
-    area, low, high = outline_stats(load_sketch(CPSK_EXAMPLE, fn=720, params={"width": "6cm"}))
+    area, low, high = outline_stats(load_sketch(CPSK_EXAMPLE, params={"width": "6cm"}))
     assert low == pytest.approx([0, 0], abs=1e-6)
     assert high == pytest.approx([60, 25], abs=1e-6)
     assert area == pytest.approx(60 * 25 - math.pi * (25 / 6) ** 2, rel=1e-4)
@@ -93,7 +93,7 @@ def test_cpsk_sketch_is_solved_with_params():
 
 def test_cpsk_sketch_keeps_negative_coordinates(tmp_path):
     path = cpsk_file(tmp_path, '<circle cx="-3" cy="-4" r="2"><block/></circle>')
-    _, low, high = outline_stats(load_sketch(path, fn=360))
+    _, low, high = outline_stats(load_sketch(path))
     assert low == pytest.approx([-5, -6], abs=1e-6)
     assert high == pytest.approx([-1, -2], abs=1e-6)
 

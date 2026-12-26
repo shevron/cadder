@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cadder.fem.mesh import Mesh
+from cadder.fem.mesh import Mesh, TriFace
 from cadder.part import force_axis, push_axis
 from cadder.tools import find_ccx
 from cadder.types import Axes, Vec3
@@ -166,6 +166,15 @@ class Supports:
     #: a radial support's cylinder: its nodes are held along their radius only (``constrain`` is
     #: then all three axes, for the reactions)
     radial: Radial | None = None
+    #: the nodes of its region that another support holds instead of it (a radial support's: they
+    #: can't take its axes too)
+    shared: frozenset[int] = frozenset()
+
+    def own_nodes(self, face: TriFace) -> tuple[int, ...]:
+        """The nodes it holds of a boundary ``face`` in its region; empty for a face outside it, or
+        one that other supports hold altogether."""
+        own = tuple(n for n in face.nodes if n not in self.shared)
+        return own if self.nodes.issuperset(own) else ()
 
     @property
     def push_only(self) -> bool:
@@ -286,7 +295,8 @@ class Results:
     displacement: dict[int, Vec3]  #: mesh nodes
     stress: dict[int, Tensor]  #: global axes
     reaction: dict[int, Vec3]
-    #: the reference and rotation nodes of rigid ties (see :class:`RigidTie`)
+    #: the reference and rotation nodes of rigid ties (see :class:`RigidTie`), and the gap nodes of
+    #: contacts (see :class:`Gap`)
     tie_motion: dict[int, Vec3] = field(default_factory=dict)
     cpu_s: float = 0.0  #: CPU seconds the CalculiX run took (0: not a run of its own, e.g. scaled)
 
@@ -348,11 +358,17 @@ class Body:
     material: SolverMaterial
     axis: Vec3
     elements: range  #: indices into the mesh's tetrahedra
+    group: int = 0  #: bodies that nothing but contacts join have another number: they move on their own
+
+
+#: How far a tied node may be from the face it is tied to (mm), if both are flat; a node in contact
+#: likewise
+BOND_TOLERANCE_MM = 0.2
 
 
 @dataclass(frozen=True)
 class BondTie:
-    """Two bodies glued on a face: the ``nodes`` of one (the finer mesh) are tied to the
+    """Two bodies glued on a face: the ``nodes`` of one, which lie on the other, are tied to the
     ``faces`` of the other (element number from 1, face number 1-4 as CalculiX counts them)."""
 
     name: str
@@ -360,10 +376,152 @@ class BondTie:
     faces: tuple[tuple[int, int], ...]
     #: every node of the glued faces, of both members (inside the joint: no support holds them)
     glued: frozenset[int] = frozenset()
+    #: how far the nodes may be from the faces (mm)
+    tolerance: float = BOND_TOLERANCE_MM
 
 
-#: How far a tied node may be from the face it is tied to (mm)
-BOND_TOLERANCE_MM = 0.2
+@dataclass(frozen=True)
+class Gap:
+    """The gap between a ``node`` of one member and the point it faces on another. The displacement
+    of the extra node ``gap_node`` is how far the node has moved off that point along ``axes``: how
+    far the gap opened, then the slip along the faces (only where a fastening resists it)."""
+
+    node: int
+    gap_node: int
+    axes: tuple[Vec3, Vec3, Vec3]  #: unit vectors: off the other member, and two along the faces
+    opposite: tuple[tuple[int, float], ...]  #: the point: nodes of the other member and their weights
+    area: float  #: the area of the face the node carries (mm²)
+
+    @property
+    def lead(self) -> int:
+        """The axis (0, 1, 2) nearest to the way the gap opens: the displacement its equation sets."""
+        return max(range(3), key=lambda i: abs(self.axes[0][i]))
+
+
+@dataclass(frozen=True)
+class Fastened:
+    """The ``nodes`` of a contact that a fastening holds, its stiffness across the faces (``pull``,
+    N/mm; 0 is rigid) and along them (``slip``; 0 is free) shared among them by area."""
+
+    name: str
+    nodes: frozenset[int]
+    pull: float
+    slip: float
+
+
+@dataclass(frozen=True)
+class ContactJoint:
+    """Two members that press on each other without friction. The gaps at the nodes in ``closed``
+    are held at zero (or through springs, with a ``stiffness`` in N/mm³); the others are free."""
+
+    name: str
+    gaps: tuple[Gap, ...]
+    closed: frozenset[int]
+    stiffness: float = 0.0
+    fastened: tuple[Fastened, ...] = ()
+
+    @property
+    def bound(self) -> frozenset[int]:
+        """The nodes a rigid fastening keeps in contact."""
+        return frozenset(n for f in self.fastened if not f.pull for n in f.nodes)
+
+    @property
+    def shut(self) -> frozenset[int]:
+        """The nodes whose gap is held at zero."""
+        return self.bound if self.stiffness else self.bound | self.closed
+
+    @property
+    def slip_nodes(self) -> frozenset[int]:
+        """The nodes where a fastening resists slip."""
+        return frozenset(n for f in self.fastened if f.slip for n in f.nodes)
+
+    def springs(self) -> list[Spring]:
+        """The springs on the gap nodes: an elastic contact's where it is closed, and the
+        fastenings'."""
+        shut, found = self.shut, []
+        for gap in self.gaps:
+            across = self.stiffness * gap.area if gap.node in self.closed else 0.0
+            along = 0.0
+            for f, area in self._fastened_areas:
+                if gap.node in f.nodes:
+                    across += f.pull * gap.area / area
+                    along += f.slip * gap.area / area
+            if across and gap.node not in shut:
+                found.append(Spring(gap.gap_node, 0, across))
+            if along:
+                found += [Spring(gap.gap_node, axis, along) for axis in (1, 2)]
+        return found
+
+    @property
+    def _fastened_areas(self) -> list[tuple[Fastened, float]]:
+        """The fastenings with the area of the faces each holds."""
+        return [(f, sum(g.area for g in self.gaps if g.node in f.nodes)) for f in self.fastened]
+
+
+def _gap_equations(joint: ContactJoint, mesh: Mesh, supports: Sequence[Supports]) -> list[str]:
+    """The ``*EQUATION`` cards that make each gap node's displacement the gap's."""
+    # the degrees of freedom of a radial support's nodes are along its cylindrical axes
+    frames = {n: s.radial.frame(mesh.nodes[n]) for s in supports if s.radial is not None for n in s.nodes}
+    global_axes: tuple[Vec3, Vec3, Vec3] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    sliding, out = joint.slip_nodes, []
+    for gap in joint.gaps:
+        if gap.node in sliding:  # each displacement of the node, set by the point's and the gap's
+            rows = [
+                (axis, [(gap.node, axis, 1.0), *((gap.gap_node, k, -gap.axes[k][axis]) for k in range(3))])
+                for axis in range(3)
+            ]
+            directions = [global_axes[axis] for axis, _ in rows]
+        else:
+            off = gap.axes[0]
+            order = sorted(range(3), key=lambda i: i != gap.lead)  # the first term is the one set
+            rows = [(gap.lead, [*((gap.node, i, off[i]) for i in order), (gap.gap_node, 0, -1.0)])]
+            directions = [off]
+        for (_, terms), direction in zip(rows, directions, strict=True):
+            for n, weight in gap.opposite:
+                axes = frames.get(n, global_axes)
+                terms += [(n, i, -weight * sum(direction[j] * axes[i][j] for j in range(3))) for i in range(3)]
+            cards = [f"{n},{i + 1},{c:.10g}" for n, i, c in terms if abs(c) > 1e-10]
+            out += ["*EQUATION", str(len(cards))]
+            out += [",".join(cards[i : i + 4]) for i in range(0, len(cards), 4)]
+    return out
+
+
+def with_gap_forces(
+    results: Results, supports: Sequence[Supports], joints: Sequence[ContactJoint], loads: Mapping[int, Vec3]
+) -> Results:
+    """``results`` (under the nodal ``loads``, the body load's included) with the force each gap puts
+    on its node, along the gap's axes, as the reaction of its extra node, and with the reactions of
+    supported nodes that a contact also loads made whole. CalculiX reports for a gap held at zero the
+    force on its node with the load applied there, but 0 if the gap also has springs along the faces:
+    that force is then read at the node itself. It leaves the forces of an equation out of the
+    reactions of the nodes in it."""
+    if not joints:
+        return results
+    rigid = _rigid_dofs(supports)
+    reaction = {n: list(r) for n, r in results.reaction.items()}
+    for joint in joints:
+        force = {g.gap_node: [0.0, 0.0, 0.0] for g in joint.gaps}
+        shut, sliding = joint.shut, joint.slip_nodes
+        for gap in joint.gaps:
+            if gap.node in shut:
+                away = gap.axes[0]
+                if gap.node in sliding:
+                    held = sum(f * c for f, c in zip(results.reaction[gap.node], away, strict=True))
+                else:
+                    held = results.reaction[gap.gap_node][0]
+                applied = loads.get(gap.node, (0.0, 0.0, 0.0))
+                force[gap.gap_node][0] = held - sum(f * c for f, c in zip(applied, away, strict=True))
+        for spring in joint.springs():
+            force[spring.node][spring.axis] = -spring.stiffness * results.tie_motion[spring.node][spring.axis]
+        for gap in joint.gaps:
+            own = force[gap.gap_node]
+            total = [sum(own[k] * gap.axes[k][i] for k in range(3)) for i in range(3)]
+            for n, weight in ((gap.node, -1.0), *gap.opposite):
+                for i in range(3):
+                    if (n, i) in rigid:
+                        reaction.setdefault(n, [0.0, 0.0, 0.0])[i] += weight * total[i]
+        reaction |= force
+    return dataclasses.replace(results, reaction={n: (r[0], r[1], r[2]) for n, r in reaction.items()})
 
 
 def write_input(
@@ -376,14 +534,17 @@ def write_input(
     solver: str = DEFAULT_SOLVER,
     ties: Sequence[RigidTie] = (),
     bonds: Sequence[BondTie] = (),
+    joints: Sequence[ContactJoint] = (),
 ) -> None:
     """Write a static analysis deck with the given bodies (each its own material and axis),
-    supports, rigid ties, bonds, nodal forces (on mesh nodes and on the ties' reference and
+    supports, rigid ties, bonds, contacts (``joints``), nodal forces (on mesh nodes and on the ties' reference and
     rotation nodes) and body acceleration."""
     out = ["*NODE, NSET=ALL"]
-    out += [f"{n},{p[0]:.6g},{p[1]:.6g},{p[2]:.6g}" for n, p in mesh.nodes.items()]
+    out += [f"{n},{p[0]:.10g},{p[1]:.10g},{p[2]:.10g}" for n, p in mesh.nodes.items()]
     for tie in ties:
-        out += [f"{n},{tie.point[0]:.6g},{tie.point[1]:.6g},{tie.point[2]:.6g}" for n in _tie_nodes(tie)]
+        out += [f"{n},{tie.point[0]:.10g},{tie.point[1]:.10g},{tie.point[2]:.10g}" for n in _tie_nodes(tie)]
+    for joint in joints:
+        out += [f"{g.gap_node}," + ",".join(f"{c:.10g}" for c in mesh.nodes[g.node]) for g in joint.gaps]
     for index, body in enumerate(bodies):
         out.append(f"*ELEMENT, TYPE=C3D10, ELSET=E{index}")
         out += [f"{i + 1}," + ",".join(map(str, mesh.tets[i])) for i in body.elements]
@@ -393,7 +554,8 @@ def write_input(
     for index, bond in enumerate(bonds):
         out += [f"*SURFACE, NAME=BS{index}, TYPE=NODE", *(str(n) for n in sorted(bond.nodes))]
         out += [f"*SURFACE, NAME=BM{index}", *(f"{element},S{face}" for element, face in bond.faces)]
-        out += [f"*TIE, NAME=BOND{index}, POSITION TOLERANCE={BOND_TOLERANCE_MM:g}", f"BS{index},BM{index}"]
+        # ADJUST=NO: by default CalculiX moves the nodes onto the faces, which can turn an element inside out
+        out += [f"*TIE, NAME=BOND{index}, ADJUST=NO, POSITION TOLERANCE={bond.tolerance:g}", f"BS{index},BM{index}"]
     for index, support in enumerate(supports):
         out.append(f"*NSET, NSET=SUP{index}")
         out += [str(n) for n in sorted(support.nodes)]
@@ -408,9 +570,12 @@ def write_input(
         out.append(f"*NSET, NSET=TIE{index}")
         out += [str(n) for n in sorted(tie.nodes)]
         out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
-    if ties:
+    for joint in joints:
+        out += _gap_equations(joint, mesh, supports)
+    extra = [n for tie in ties for n in _tie_nodes(tie)] + [g.gap_node for joint in joints for g in joint.gaps]
+    if extra:
         # one node a line: CalculiX reads at most 16 entries (and 132 characters) a line
-        out += ["*NSET, NSET=TIEPOINTS", *(str(n) for tie in ties for n in _tie_nodes(tie))]
+        out += ["*NSET, NSET=TIEPOINTS", *(str(n) for n in extra)]
     # elastic supports: grounded springs; a seat with play has their far ends that far off (a force
     # k * offset on the node)
     loads = {n: list(f) for n, f in forces.items()}
@@ -419,7 +584,8 @@ def write_input(
             for n in support.nodes & loads.keys():
                 axes = support.radial.frame(mesh.nodes[n])
                 loads[n] = [sum(loads[n][i] * axis[i] for i in range(3)) for axis in axes]
-    for element, spring in enumerate(springs(mesh, supports), start=len(mesh.tets) + 1):
+    grounded = springs(mesh, supports) + [spring for joint in joints for spring in joint.springs()]
+    for element, spring in enumerate(grounded, start=len(mesh.tets) + 1):
         out += [
             f"*ELEMENT, TYPE=SPRING1, ELSET=SPR{element}",
             f"{element},{spring.node}",
@@ -448,6 +614,12 @@ def write_input(
             out.append(f"SUP{index},{seat + 1},{seat + 1},{shift:.8g}")
     for tie in ties:  # a held body: its reference node held, free to turn about it
         out += [f"{tie.reference_node},{dof},{dof}" for dof, fixed in enumerate(tie.held, start=1) if fixed]
+    for joint in joints:
+        shut = joint.shut
+        sliding = joint.slip_nodes
+        out += [f"{g.gap_node},1,1" for g in joint.gaps if g.node in shut]
+        # unused, but CalculiX crashes on a spring at a node of no element with free directions
+        out += [f"{g.gap_node},2,3" for g in joint.gaps if g.node not in sliding]
     if loads:
         out.append("*CLOAD")
         for node, f in loads.items():
@@ -456,7 +628,7 @@ def write_input(
         acceleration_magnitude = math.sqrt(sum(c * c for c in acceleration))
         direction = ",".join(f"{-c / acceleration_magnitude:.8g}" for c in acceleration)
         out += ["*DLOAD", f"EALL,GRAV,{acceleration_magnitude:.8g},{direction}"]
-    if ties:  # the extra nodes belong to no element, so the .frd leaves them out
+    if extra:  # the extra nodes belong to no element, so the .frd leaves them out
         out += ["*NODE PRINT, NSET=TIEPOINTS", "U,RF"]
     out += ["*NODE FILE", "U,RF", "*EL FILE", "S", "*END STEP"]
     path.write_text("\n".join(out) + "\n")

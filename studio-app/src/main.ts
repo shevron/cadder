@@ -17,10 +17,10 @@ import "./changes";
 import markUrl from "../design/icons/cadder-mark.svg";
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
-import type { PartInfo } from "./api";
+import { api, type AssemblyInfo, type PartInfo, type SceneData } from "./api";
 import { DiffStore } from "./diff";
 import { renderFemDialog } from "./fem";
-import { renderInfo } from "./info";
+import { type AssemblyDetails, renderInfo } from "./info";
 import { label } from "./labels";
 import { ShellLayout } from "./layout";
 import { columnToggles, divider } from "./shell";
@@ -40,6 +40,9 @@ class CadderStudio extends LitElement {
   private moreOpen = false; // the dock's More menu (phone width)
   private fieldErrors: Record<string, string> = {};
   private partInfo: PartInfo | null = null;
+  private assemblyDetails: AssemblyDetails | null = null; // of the selected assembly
+  private assemblyAsked: { scene: SceneData; path: string } | null = null; // what they were last asked for
+  private loadedScene: SceneData | null = null; // the last scene whose meshes are all there
   private progress: [number, number] = [0, 0];
   private isolate = false;
   private section: { axis: Axis; position: number; range: [number, number] } | null = null;
@@ -76,9 +79,15 @@ class CadderStudio extends LitElement {
       this.progress = [loaded, total];
       this.requestUpdate();
     };
+    this.viewer.onLoaded = (scene) => {
+      this.loadedScene = scene;
+      this.loadAssemblyDetails();
+    };
     this.applyOptions();
     this.storeChanged();
-    new ResizeObserver(() => this.layout.measure()).observe(host);
+    const resized = new ResizeObserver(() => this.layout.measure());
+    resized.observe(host);
+    resized.observe(this.querySelector(".tree-content")!); // its items render and expand after the page's update
   }
 
   updated(): void {
@@ -143,7 +152,31 @@ class CadderStudio extends LitElement {
         });
       }
     }
+    this.loadAssemblyDetails();
     this.requestUpdate();
+  }
+
+  /** Ask for the selected assembly's size and mass, once the view has the meshes they come from: the
+   * worker answers one request at a time, and measuring parts it hasn't meshed would hold up the view.
+   * While a parameter changes, the last ones stay until the new ones are there. */
+  private loadAssemblyDetails(): void {
+    const store = this.store;
+    const scene = store.scene;
+    const path = store.selection;
+    if (store.view.type !== "assembly" || !scene || store.selectedNode()?.kind !== "assembly") {
+      this.assemblyDetails = this.assemblyAsked = null;
+      return;
+    }
+    if (this.assemblyDetails && (this.assemblyDetails.name !== scene.name || this.assemblyDetails.path !== path)) this.assemblyDetails = null;
+    if (scene !== this.loadedScene || (this.assemblyAsked?.scene === scene && this.assemblyAsked.path === path)) return;
+    const asked = (this.assemblyAsked = { scene, path });
+    const show = (result: AssemblyInfo | { error: string }) => {
+      if (this.assemblyAsked !== asked) return;
+      this.assemblyDetails = { name: scene.name, path, result };
+      this.requestUpdate();
+    };
+    const values = Object.fromEntries(scene.parameters.map((p) => [p.name, p.value ?? p.default]));
+    api.assemblyInfo(scene.name, values, path).then(show, (error: unknown) => show({ error: error instanceof Error ? error.message : String(error) }));
   }
 
   /** A click in 3D: the deepest node; again (or alt-click) climbs to its parent. */
@@ -200,14 +233,15 @@ class CadderStudio extends LitElement {
     else if (part !== undefined) store.show({ type: "part", id: part });
   }
 
-  /** H on a tree row hides its node in the 3D view, or shows it again. */
+  /** H on a tree row hides its node in the 3D view, or shows it again; Shift+H shows only it, or goes back. */
   private treeKey(event: KeyboardEvent): void {
     if (event.key.toLowerCase() !== "h" || event.ctrlKey || event.metaKey || event.altKey) return;
     const path = (event.target as HTMLElement).dataset?.node;
     const node = path === undefined ? null : this.store.nodeAt(path);
     if (!node) return;
     event.preventDefault();
-    this.store.toggleHidden(node);
+    if (event.shiftKey) this.store.toggleOnly(node);
+    else this.store.toggleHidden(node);
   }
 
   private treeExpanded(event: Event, open: boolean): void {
@@ -215,7 +249,6 @@ class CadderStudio extends LitElement {
     if (path === undefined) return;
     if (open) this.tree.expanded.add(path);
     else this.tree.expanded.delete(path);
-    requestAnimationFrame(() => this.layout.measure()); // the tree's height follows its content
   }
 
   render(): TemplateResult {
@@ -262,7 +295,7 @@ class CadderStudio extends LitElement {
     const treeFolded = layout.state.treeCollapsed && !narrow;
     const infoFolded = layout.state.infoCollapsed && !narrow;
     const toggles = columnToggles(layout);
-    const info = renderInfo(store, this.partInfo);
+    const info = renderInfo(store, this.partInfo, this.assemblyDetails);
     return html`
       <div class="workspace browse" ?hidden=${this.tab === "changes"}>
         <div id="view" class="view" ></div>
@@ -292,7 +325,7 @@ class CadderStudio extends LitElement {
               @wa-expand=${(e: Event) => this.treeExpanded(e, true)}
               @wa-collapse=${(e: Event) => this.treeExpanded(e, false)}
             >
-              ${renderTree(store, this.tree, this.badges())}
+              <div class="tree-content">${renderTree(store, this.tree, this.badges())}</div>
             </div>
           </aside>
           ${divider(layout)}

@@ -1,10 +1,13 @@
 """Meshing an STL: gmsh, gmsh after collapsing needle triangles, fTetWild where both fail."""
 
+import dataclasses
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from demo.project import LIBRARY
 
 import cadder.fem.mesh
 from cadder.cad import cube, cylinder, export
@@ -12,14 +15,20 @@ from cadder.fem.mesh import (
     ATTEMPTS,
     GMSH,
     TETWILD,
+    WALL_ANGLE_DEG,
     Mesh,
     SizeField,
+    check_mesh,
     mesh_stl,
     quadratic_mesh,
     read_msh,
 )
 from cadder.fem.runner import RunOptions, analyze
-from cadder.fem.stl import CleanStl, clean_stl, collapse_needles
+from cadder.fem.stl import CleanStl, clean_stl, collapse_needles, longest_wall_facet, read_triangles
+from cadder.hardware import round_tube_section
+from cadder.hardware.stock import along_x
+from cadder.part import DisplacementLimit, FemSpec, Force, LoadCase, MaterialPart, Support
+from cadder.regions import Box
 from cadder.testing.plugin import needs_solvers
 from test_fem import H, L, W, beam_part, expected_tip
 
@@ -38,7 +47,7 @@ def cove_block() -> Solid:
     wall = cube([WIDTH, 6, 16]).translate([0, WALL_Y, 0])
     corner = cube([WIDTH, COVE_RADIUS + 0.01, COVE_RADIUS + 0.01]).translate([0, WALL_Y - COVE_RADIUS, PLATE - 0.01])
     cove = (
-        cylinder(r=COVE_RADIUS, h=WIDTH + 2, fn=COVE_FACETS)
+        cylinder(r=COVE_RADIUS, h=WIDTH + 2, sides=COVE_FACETS)
         .rotate([0, 90, 0])
         .translate([-1, WALL_Y - COVE_RADIUS, PLATE + COVE_RADIUS])
     )
@@ -138,3 +147,71 @@ def test_a_part_gmsh_meshes_says_so_without_a_note(tmp_path):
     result = analyze(beam_part((0, 0, 1)), tmp_path, RunOptions(size=4.0, graded=False), lambda _: None, stl)
     assert result.mesh["mesher"] == GMSH
     assert not any("meshed by" in note for note in result.notes)
+
+
+#: A round tube (outer diameter, wall) and its length, much longer than its elements.
+TUBE_DIA, TUBE_WALL, TUBE_LENGTH = 48.3, 2.6, 1000.0
+TUBE_LOAD_N = 100.0
+
+
+def tube_part() -> MaterialPart:
+    """A steel tube along x as a cantilever, fixed at x = 0, pushed down at the free end."""
+    radius = TUBE_DIA / 2 + 1
+    wall, end = (
+        Box((x - 0.5, -radius, -radius), (x + 0.5, radius, radius), facing=(side, 0, 0))
+        for x, side in ((0, -1), (TUBE_LENGTH, 1))
+    )
+    return MaterialPart(
+        name="tube",
+        description="test tube",
+        builder=lambda: along_x(round_tube_section(TUBE_DIA, TUBE_WALL), TUBE_LENGTH),
+        material=LIBRARY.material("steel"),
+        material_axis=(0, 0, 1),
+        fem=FemSpec(
+            load_cases=(LoadCase("tip", "", (Force(end, (0, 0, -TUBE_LOAD_N)),), "test"),),
+            supports=(Support("wall", wall, ""),),
+            displacement_limits=(DisplacementLimit("tip", dataclasses.replace(end, facing=None), 5.0, (0, 0, 1)),),
+        ),
+    )
+
+
+@needs_solvers
+def test_a_long_round_tube_is_meshed_to_size_and_bends_as_theory_says(tmp_path):
+    """gmsh left the wall of a long tube in facets as long as the tube, or failed on it."""
+    size, part, stl = 12.5, tube_part(), tmp_path / "tube.stl"
+    export(part.solid(), str(stl))
+    result = analyze(part, tmp_path, RunOptions(size=size, refine="never", graded=False), lambda _: None, stl)
+
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    assert result.mesh["mesher"] == GMSH
+    mesh = read_msh(tmp_path / "tube" / "final.msh", size)
+    assert mesh.oversize_share(2 * size) == 0
+    steel = LIBRARY.material("steel")
+    modulus, shear_modulus = steel.e_transverse_mpa, steel.e_transverse_mpa / (2 + 2 * steel.nu_transverse)
+    inner = TUBE_DIA - 2 * TUBE_WALL
+    inertia, area = math.pi / 64 * (TUBE_DIA**4 - inner**4), math.pi / 4 * (TUBE_DIA**2 - inner**2)
+    bending = TUBE_LOAD_N * TUBE_LENGTH**3 / (3 * modulus * inertia)
+    shear = TUBE_LOAD_N * TUBE_LENGTH / (0.5 * shear_modulus * area)  # a thin ring's shear factor
+    tip = next(c for c in result.criteria if c.name == "tip")
+    assert tip.value == pytest.approx(bending + shear, rel=0.03)
+
+
+def test_a_mesh_that_lost_the_part_or_ignores_the_size_is_rejected():
+    points = np.array([(0.0, 0, 0), (100, 0, 0), (0, 1, 0), (0, 0, 1)])
+    mesh = quadratic_mesh(points, np.array([[0, 1, 2, 3]], dtype=np.int32), 1.0)
+    volume = mesh.volume()
+
+    check_mesh(mesh, volume, SizeField(100, 100))
+    with pytest.raises(RuntimeError, match="volume is -99%"):
+        check_mesh(mesh, 100 * volume, SizeField(100, 100))
+    with pytest.raises(RuntimeError, match="100% of the mesh"):
+        check_mesh(mesh, volume, SizeField(1, 2))
+
+
+def test_the_longest_facet_of_a_curved_wall_is_a_tubes_length_and_nothing_on_a_box(tmp_path):
+    lengths = {}
+    for name, solid in (("tube", tube_part().solid()), ("box", cube([TUBE_LENGTH, 20, 10]))):
+        export(solid, str(tmp_path / f"{name}.stl"))
+        lengths[name] = longest_wall_facet(*read_triangles(tmp_path / f"{name}.stl"), WALL_ANGLE_DEG)
+    assert lengths["tube"] == pytest.approx(TUBE_LENGTH, rel=1e-3)
+    assert lengths["box"] == 0

@@ -2,12 +2,20 @@
 
 import dataclasses
 import math
+from functools import partial
 
 import pytest
 
 from cadder.handles import FLIP, compose
 from cadder.hardware import (
     B608,
+    COARSE_PITCH,
+    DIN_7984,
+    ISO_4017,
+    ISO_4032,
+    ISO_4762,
+    ISO_7089,
+    ISO_7093,
     LM8UU,
     AngleBar,
     Bearing,
@@ -26,9 +34,7 @@ from cadder.hardware import (
     HexBolt,
     HexNut,
     Hinge,
-    LargeWasher,
     LevelingFoot,
-    LowHeadScrew,
     Nema17,
     RectTube,
     RotaryDamper,
@@ -60,18 +66,22 @@ PARTS: dict[str, Hardware] = {
     "endstop_board_pressed": EndstopBoard(pressed=True),
     "c14_inlet": C14Inlet(),
     "xt60_female": Xt60Female(),
-    "shcs": SocketHeadScrew(3, 12),
-    "low_head_screw": LowHeadScrew(5, 25),
+    "shcs": SocketHeadScrew.iso4762(3, 12),
+    "low_head_screw": SocketHeadScrew.din7984(5, 25),
     "countersunk_screw": CountersunkScrew(3, 10, 6),
-    "hex_bolt": HexBolt(8, 30),
-    "large_washer": LargeWasher(8),
+    "hex_bolt": HexBolt.iso4017(8, 30),
+    "large_washer": Washer.iso7093(8),
     "wood_t_nut": WoodTNut(),
     "corner_bracket": CornerBracket(),
     "furniture_foot": FurnitureFoot(30, 15),
-    "hex_nut": HexNut(5),
-    "hex_nut_m10": HexNut(10),
-    "washer": Washer(5),
-    "washer_m10": Washer(10),
+    "hex_nut": HexNut.iso4032(5),
+    "own_shcs": SocketHeadScrew(7, 20, 12, 5, 5),
+    "own_hex_bolt": HexBolt(7, 20, 11, 4.8),
+    "own_hex_nut": HexNut(7, 11, 5.5),
+    "own_washer": Washer(7, 7.4, 14, 1.2),
+    "hex_nut_m10": HexNut.iso4032(10),
+    "washer": Washer.iso7089(5),
+    "washer_m10": Washer.iso7089(10),
     "t_nut": TNut(5),
     "spring": Spring(8, 6, 10),
     "bearing": B608,
@@ -113,7 +123,7 @@ def test_part_is_described_and_its_handles_follow_the_convention(name):
 
 def test_handle_check_finds_a_flipped_handle():
     """The check has teeth: a screw seat whose z axis points into the head is reported."""
-    screw = SocketHeadScrew(3, 12)
+    screw = SocketHeadScrew.iso4762(3, 12)
     seat = screw.handle("seat")
     flipped = dataclasses.replace(screw)
     object.__setattr__(flipped, "handles", {**screw.handles, "seat": seat.moved(compose(seat.matrix, FLIP))})
@@ -121,34 +131,76 @@ def test_handle_check_finds_a_flipped_handle():
 
 
 def test_name_says_what_to_buy():
-    assert SocketHeadScrew(5, 42).name == "ISO 4762 SHCS M5x42"
+    assert SocketHeadScrew.iso4762(5, 42).name == "ISO 4762 SHCS M5x42"
     assert B608.name == "Bearing 608"
     assert Bearing(4, 13, 5).name == "Bearing 4x13x5"
     assert VSlot(520, (1, 2)).name == "V-Slot 2040 L520"
-    assert SocketHeadScrew(5, 42).description == "ISO 4762 socket-head cap screw, M5x42 mm"
+    assert SocketHeadScrew.iso4762(5, 42).description == "ISO 4762 socket-head cap screw, M5x42 mm"
 
 
 def test_low_head_screw():
     """DIN 7984: the ISO 4762 head's diameter on a lower head; an unknown size is refused."""
-    low, iso = LowHeadScrew(5, 25), SocketHeadScrew(5, 25)
+    low, iso = SocketHeadScrew.din7984(5, 25), SocketHeadScrew.iso4762(5, 25)
     assert low.name == "DIN 7984 LHCS M5x25"
     assert (low.head_height, low.key) == (3.5, 3.0)
     (lo, hi), (iso_lo, iso_hi) = bounding_box(low.solid()), bounding_box(iso.solid())
     assert hi[2] == 3.5 and iso_hi[2] == 5 and hi[0] - lo[0] == iso_hi[0] - iso_lo[0]
     assert low != iso
     with pytest.raises(ValueError, match="DIN 7984"):
-        LowHeadScrew(2.5, 10)
+        SocketHeadScrew.din7984(2.5, 10)
+
+
+def test_a_fastener_of_any_dimensions_is_named_by_them():
+    """No standard, no table: the constructor takes every dimension, and the names tell two apart."""
+    nut = HexNut(7, 11, 5.5, grade="A2")
+    assert nut.name == "Hex Nut M7 AF11 H5.5 A2"
+    assert nut.description == "Hex nut, M7, AF11, H5.5, A2 stainless steel"
+    assert nut.bom_entry().ipn == "COTS-FAST-NUT-M7-AF11-H5.5-A2"
+    low, high = bounding_box(nut.solid())
+    assert (high[1] - low[1], high[2] - low[2]) == pytest.approx((11, 5.5))
+    assert HexBolt(7, 20, 11, 4.8).name == "Hex Bolt M7x20 AF11 HH4.8"
+    assert SocketHeadScrew(7, 20, 12, 5, 5).name == "SHCS M7x20 HD12 HH5 K5"
+    assert Washer(7, 7.4, 14, 1.2).name == "Washer M7 ID7.4 OD14 T1.2"
+
+
+def test_a_standard_gives_the_dimensions_and_the_name():
+    nut = HexNut.iso4032(4)
+    assert (nut.size, nut.across_flats, nut.height, nut.standard) == (4, 7, 3.2, "ISO 4032")
+    assert nut.name == "ISO 4032 Hex Nut M4"
+    assert nut != HexNut(4, 7, 3.2)  # the standard is part of what to buy
+    large = Washer.iso7093(8)
+    assert (large.name, large.bom_entry().ipn) == ("ISO 7093 Large Washer M8", "COTS-FAST-WSH-ISO7093-M8")
+    assert HexBolt.iso4017(8, 40, "8.8").bom_entry().ipn == "COTS-FAST-HEX-ISO4017-M8x40-8.8"
+
+
+@pytest.mark.parametrize(
+    ("table", "make"),
+    [
+        (ISO_4032, HexNut.iso4032),
+        (ISO_4762, partial(SocketHeadScrew.iso4762, length=20)),
+        (DIN_7984, partial(SocketHeadScrew.din7984, length=20)),
+        (ISO_4017, partial(HexBolt.iso4017, length=20)),
+        (ISO_7089, Washer.iso7089),
+        (ISO_7093, Washer.iso7093),
+    ],
+)
+def test_every_size_of_a_standard_builds_and_an_unknown_one_is_refused(table, make):
+    for size in table:
+        assert size in COARSE_PITCH
+        assert handle_problems(make(size)) == []
+    with pytest.raises(ValueError, match=r"data for M7; known: "):
+        make(7)
 
 
 def test_equal_specs_are_one_part():
     """Equal hardware is interchangeable: equal, one bill-of-materials line, one mesh."""
-    assert SocketHeadScrew(5, 42) == SocketHeadScrew(5, 42.0)
-    assert len({SocketHeadScrew(5, 42), SocketHeadScrew(5, 42), SocketHeadScrew(5, 40)}) == 2
+    assert SocketHeadScrew.iso4762(5, 42) == SocketHeadScrew.iso4762(5, 42.0)
+    assert len({SocketHeadScrew.iso4762(5, 42), SocketHeadScrew.iso4762(5, 42), SocketHeadScrew.iso4762(5, 40)}) == 2
     assert Nema17() != Nema17(33.5)
 
 
 def test_handles_depend_on_the_spec():
-    assert SocketHeadScrew(3, 12).handle("tip").origin[2] == pytest.approx(-12)
+    assert SocketHeadScrew.iso4762(3, 12).handle("tip").origin[2] == pytest.approx(-12)
     assert EccentricSpacer(90).handle("wheel").origin != EccentricSpacer(0).handle("wheel").origin
     assert Sk10().handle("holes", 1).size == 5
 
@@ -302,13 +354,13 @@ def test_a_leveling_foot_stands_on_its_pad_with_its_stud_up():
 
 def test_name_description_and_handles_follow_the_spec():
     """They are Component fields set from the spec: a copy with another spec gets its own."""
-    screw = SocketHeadScrew(5, 42)
+    screw = SocketHeadScrew.iso4762(5, 42)
     longer = dataclasses.replace(screw, length=50)
     assert longer.name != screw.name and longer.description != screw.description
     assert longer.handle("tip").origin[2] == pytest.approx(-50)
     with pytest.raises(TypeError, match="init=False"):
         dataclasses.replace(screw, name="other")
-    assert hash(screw) == hash(SocketHeadScrew(5, 42))
+    assert hash(screw) == hash(SocketHeadScrew.iso4762(5, 42))
 
 
 @pytest.mark.parametrize("name", PARTS)
@@ -335,5 +387,4 @@ def test_a_bolt_through_a_nut_is_long_enough() -> None:
     """The grip, the nut and one thread past it, rounded up."""
     minimum = through_nut_length(8, grip=36)
     assert minimum == pytest.approx(36 + 6.8 + 1.25)
-    assert HexBolt.at_least(8, minimum) == HexBolt(8, 45)
-    assert SocketHeadScrew.at_least(3, 11, grade="A2") == SocketHeadScrew(3, 12, "A2")
+    assert stock_length(minimum) == 45

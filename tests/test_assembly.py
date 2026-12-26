@@ -10,7 +10,7 @@ from demo.slide import COVER, RAIL, SCREW, SLED, SLED_ASSEMBLY, SLIDE_ASSEMBLY, 
 from cadder.assembly import Assembly, AssemblyBuilder, Fixed, Parameter, Revolute, registration_problems
 from cadder.cad import cube
 from cadder.handles import Handle, face_handle, handle, mate_placement
-from cadder.hardware import metric
+from cadder.hardware import ISO_4032, ISO_4762
 from cadder.hardware.gallery import hardware_gallery
 from cadder.part import Part
 from cadder.testing import bounding_box, connected_groups
@@ -43,7 +43,7 @@ def test_screw_seats_flush_on_the_cover():
     model = SLED_ASSEMBLY.model()
     screw = next(p for p in model.walk() if p.path == "screw_0")
     low, high = bounding_box(screw.part.solid().align(screw.placement))
-    assert high[2] == pytest.approx(12 + metric(3).head_height)  # head on the cover's top (z = 12)
+    assert high[2] == pytest.approx(12 + ISO_4762[3].head_height)  # head on the cover's top (z = 12)
     assert low[2] == pytest.approx(12 - SCREW.length)
 
 
@@ -332,18 +332,18 @@ def _fastened(screw_length: float, *, into: str = "nut", engage: float | None = 
     def define(asm: AssemblyBuilder) -> None:
         plate = asm.ground(FASTEN_PLATE)
         if into == "nut":
-            nut = asm.add(HexNut(3))
+            nut = asm.add(HexNut.iso4032(3))
             nut.connect("top", plate.handle("bottom", 0))
             thread = nut.handle("top")
         else:
             thread = asm.place(FASTEN_BLOCK, at=handle([0, 0, -10])).handles("holes")
-        asm.fasten(SocketHeadScrew(3, screw_length), plate.handle("top", 0), thread=thread, engage=engage)
+        asm.fasten(SocketHeadScrew.iso4762(3, screw_length), plate.handle("top", 0), thread=thread, engage=engage)
 
     return _assembly(define).model().problems()
 
 
 def test_fasten_checks_the_screw_reaches_through_the_nut():
-    nut = metric(3).nut_height
+    nut = ISO_4032[3].height
     assert _fastened(5 + nut) == []
     (problem,) = _fastened(6)
     assert "too short" in problem and f"needs {nut:g}" in problem
@@ -354,7 +354,7 @@ def test_fasten_sees_a_nut_behind_a_sub_assemblys_handle():
     """A nut in a sub-assembly, exposed there: the screw still needs the nut's height."""
 
     def define_nut(asm: AssemblyBuilder) -> None:
-        nut = asm.ground(HexNut(3), name="nut")
+        nut = asm.ground(HexNut.iso4032(3), name="nut")
         asm.expose("thread", nut.handle("top"))
 
     nut_unit = _assembly(define_nut)
@@ -363,10 +363,10 @@ def test_fasten_sees_a_nut_behind_a_sub_assemblys_handle():
         plate = asm.ground(FASTEN_PLATE)
         nut = asm.add(nut_unit)
         nut.connect("thread", plate.handle("bottom", 0))
-        asm.fasten(SocketHeadScrew(3, length), plate.handle("top", 0), thread=nut.handle("thread"))
+        asm.fasten(SocketHeadScrew.iso4762(3, length), plate.handle("top", 0), thread=nut.handle("thread"))
 
     assembly = _assembly(define, Parameter("length", 10, "mm"))
-    nut_height = metric(3).nut_height
+    nut_height = ISO_4032[3].height
     assert assembly.model(length=5 + nut_height).problems() == []
     (problem,) = assembly.model(length=6).problems()
     assert f"needs {nut_height:g}" in problem
@@ -385,9 +385,9 @@ def test_fasten_finds_the_hole_on_the_axis_and_checks_its_depth():
 def test_fasten_reports_a_thread_off_the_axis():
     def define(asm: AssemblyBuilder) -> None:
         plate = asm.ground(FASTEN_PLATE)
-        nut = asm.add(HexNut(3))
+        nut = asm.add(HexNut.iso4032(3))
         nut.connect("top", plate.handle("bottom", 1))
-        asm.fasten(SocketHeadScrew(3, 10), plate.handle("top", 0), thread=nut.handle("top"))
+        asm.fasten(SocketHeadScrew.iso4762(3, 10), plate.handle("top", 0), thread=nut.handle("top"))
 
     (problem,) = _assembly(define).model().problems()
     assert "10.00 mm off the screw's axis" in problem
@@ -396,7 +396,7 @@ def test_fasten_reports_a_thread_off_the_axis():
 def test_fasten_sinks_a_countersunk_head_flush():
     def define(asm: AssemblyBuilder) -> None:
         plate = asm.ground(FASTEN_PLATE)
-        nut = asm.add(HexNut(3))
+        nut = asm.add(HexNut.iso4032(3))
         nut.connect("top", plate.handle("bottom", 0))
         asm.fasten(CountersunkScrew(3, 10, 6), plate.handle("sink"), thread=nut.handle("top"), name="screw")
 
@@ -408,7 +408,7 @@ def test_fasten_sinks_a_countersunk_head_flush():
 def test_fasten_needs_a_screw():
     def define(asm: AssemblyBuilder) -> None:
         plate = asm.ground(FASTEN_PLATE)
-        asm.fasten(HexNut(3), plate.handle("top", 0), thread=plate.handle("bottom", 0))
+        asm.fasten(HexNut.iso4032(3), plate.handle("top", 0), thread=plate.handle("bottom", 0))
 
     with pytest.raises(TypeError, match="needs `seat`"):
         _assembly(define).model()
@@ -420,11 +420,11 @@ def test_press_nuts_seats_a_nut_in_each_trap_and_returns_their_threads():
         threads = asm.press_nuts(plate.handles("bottom"), "nut")
         (single,) = asm.press_nuts((plate.handle("top", 1),), "top_nut")
         assert [ref.instance for ref in (*threads, single)] == ["nut_0", "nut_1", "top_nut"]
-        asm.fasten(SocketHeadScrew(3, 5 + metric(3).nut_height), plate.handle("top", 0), thread=threads[0])
+        asm.fasten(SocketHeadScrew.iso4762(3, 5 + ISO_4032[3].height), plate.handle("top", 0), thread=threads[0])
 
     model = _assembly(define).model()
     assert model.problems() == []
-    assert dict(model.bom())[HexNut(3)] == 3
+    assert dict(model.bom())[HexNut.iso4032(3)] == 3
 
 
 def test_hardware_gallery_builds_with_a_projects_own_parts():

@@ -1,120 +1,177 @@
-"""Metric fasteners: ISO 4762 socket head cap screws, DIN 7984 low-head cap screws, ISO 4017 hex
-bolts, ISO 4032 hex nuts, ISO 7089 and 7093 washers, wood and V-slot T-nuts. Dimensions in mm.
+"""Metric fasteners: socket head and countersunk screws, hex bolts and nuts, washers, wood and
+V-slot T-nuts. Dimensions in mm.
 
-A bolt's length is chosen from those that are sold: ``HexBolt.at_least(8, 37.5)`` is M8x40
-(:func:`stock_length`; :func:`through_nut_length` for a bolt with a nut).
+A constructor takes the fastener's own dimensions, so it can make any: ``HexNut(7, 11, 5.5)``. A
+class method per standard takes them from its table: ``HexNut.iso4032(4)``,
+``SocketHeadScrew.din7984(5, 25)``. The tables (:data:`ISO_4032`...) are by thread size, and a row
+has the constructor's arguments in their order. ``dataclasses.replace`` changes any other field of the
+result, such as its ``bom``.
+
+A bolt's length is chosen from those that are sold: ``HexBolt.iso4017(8, stock_length(37.5))`` is
+M8x40 (:func:`through_nut_length` for a bolt with a nut).
 
 A screw's ``seat`` handle is where it meets the hole's handle (the underside of a cap screw's
 head), its z axis down the shank. A countersunk screw's head is flush with the surface instead:
 its ``head`` handle mates with ``aligned=True``.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Self
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Self
 
 from cadder.cad import cube, cylinder
 from cadder.component import HandleSet
 from cadder.geometry import cos_deg
 from cadder.hardware.model import DOWN, UP, Hardware, axial_handle, end_faces
-from cadder.naming import join, num
+from cadder.naming import join, num, slug
 
 if TYPE_CHECKING:
     from cadder.cad import Solid
 
 
-@dataclass(frozen=True)
-class MetricSize:
-    """Dimensions of the fasteners of one metric thread size."""
-
-    size: float  #: nominal thread diameter
-    head_dia: float  #: SHCS head diameter
-    head_height: float  #: SHCS head height
-    nut_across_flats: float  #: hex nut across flats
-    nut_height: float  #: hex nut height
-    washer_outer_dia: float
-    washer_thickness: float
-    pitch: float  #: the coarse thread's
-
-    @property
-    def nut_across_corners(self) -> float:
-        """Hex nut across corners."""
-        return self.nut_across_flats / cos_deg(30)
+# --- dimensions by standard and thread size -----------------------------------
 
 
-_SIZES = (
-    MetricSize(
-        2.5,
-        head_dia=4.5,
-        head_height=2.5,
-        nut_across_flats=5.0,
-        nut_height=2.0,
-        washer_outer_dia=5.0,
-        washer_thickness=0.5,
-        pitch=0.45,
-    ),
-    MetricSize(
-        3,
-        head_dia=5.5,
-        head_height=3.0,
-        nut_across_flats=5.4,
-        nut_height=2.25,
-        washer_outer_dia=7.0,
-        washer_thickness=0.5,
-        pitch=0.5,
-    ),
-    MetricSize(
-        4,
-        head_dia=7.0,
-        head_height=4.0,
-        nut_across_flats=7.0,
-        nut_height=3.2,
-        washer_outer_dia=9.0,
-        washer_thickness=0.8,
-        pitch=0.7,
-    ),
-    MetricSize(
-        5,
-        head_dia=8.5,
-        head_height=5.0,
-        nut_across_flats=8.0,
-        nut_height=4.7,
-        washer_outer_dia=10.0,
-        washer_thickness=1.0,
-        pitch=0.8,
-    ),
-    MetricSize(
-        8,
-        head_dia=13.0,
-        head_height=8.0,
-        nut_across_flats=13.0,
-        nut_height=6.8,
-        washer_outer_dia=16.0,
-        washer_thickness=1.6,
-        pitch=1.25,
-    ),
-    MetricSize(
-        10,
-        head_dia=16.0,
-        head_height=10.0,
-        nut_across_flats=16.0,
-        nut_height=8.4,
-        washer_outer_dia=20.0,
-        washer_thickness=2.0,
-        pitch=1.5,
-    ),
-)
-METRIC: dict[float, MetricSize] = {size.size: size for size in _SIZES}
+class NutSize(NamedTuple):
+    """A hex nut's dimensions."""
 
-M2_5, M3, M4, M5, M8, M10 = _SIZES
+    across_flats: float
+    height: float
 
 
-def metric(size: float) -> MetricSize:
-    """Fastener dimensions for thread size ``size`` (e.g. ``metric(3)``)."""
+class SocketHeadSize(NamedTuple):
+    """A socket head cap screw's head."""
+
+    head_dia: float
+    head_height: float
+    key: float  #: hex key size (across flats)
+
+
+class HexHeadSize(NamedTuple):
+    """A hex bolt's head."""
+
+    across_flats: float
+    head_height: float
+
+
+class WasherSize(NamedTuple):
+    """A washer's dimensions."""
+
+    inner_dia: float
+    outer_dia: float
+    thickness: float
+
+
+#: hex nuts. M3 is as measured, within the standard's limits (nominal: 5.5 and 2.4): printed nut
+#: slots are tuned to it (:class:`cadder.printing.Tolerances`)
+ISO_4032: dict[float, NutSize] = {
+    2: NutSize(4, 1.6),
+    2.5: NutSize(5, 2),
+    3: NutSize(5.4, 2.25),
+    4: NutSize(7, 3.2),
+    5: NutSize(8, 4.7),
+    6: NutSize(10, 5.2),
+    8: NutSize(13, 6.8),
+    10: NutSize(16, 8.4),
+    12: NutSize(18, 10.8),
+    16: NutSize(24, 14.8),
+    20: NutSize(30, 18),
+}
+
+#: socket head cap screws
+ISO_4762: dict[float, SocketHeadSize] = {
+    2: SocketHeadSize(3.8, 2, 1.5),
+    2.5: SocketHeadSize(4.5, 2.5, 2),
+    3: SocketHeadSize(5.5, 3, 2.5),
+    4: SocketHeadSize(7, 4, 3),
+    5: SocketHeadSize(8.5, 5, 4),
+    6: SocketHeadSize(10, 6, 5),
+    8: SocketHeadSize(13, 8, 6),
+    10: SocketHeadSize(16, 10, 8),
+    12: SocketHeadSize(18, 12, 10),
+    16: SocketHeadSize(24, 16, 14),
+    20: SocketHeadSize(30, 20, 17),
+}
+
+#: low-head cap screws: ISO 4762's head diameter on a lower head, with a smaller hex key
+DIN_7984: dict[float, SocketHeadSize] = {
+    3: SocketHeadSize(5.5, 2, 2),
+    4: SocketHeadSize(7, 2.8, 2.5),
+    5: SocketHeadSize(8.5, 3.5, 3),
+    6: SocketHeadSize(10, 4, 4),
+    8: SocketHeadSize(13, 5, 5),
+    10: SocketHeadSize(16, 6, 7),
+    12: SocketHeadSize(18, 7, 8),
+    16: SocketHeadSize(24, 9, 12),
+    20: SocketHeadSize(30, 11, 14),
+}
+
+#: hex head bolts, fully threaded
+ISO_4017: dict[float, HexHeadSize] = {
+    2: HexHeadSize(4, 1.4),
+    2.5: HexHeadSize(5, 1.7),
+    3: HexHeadSize(5.5, 2),
+    4: HexHeadSize(7, 2.8),
+    5: HexHeadSize(8, 3.5),
+    6: HexHeadSize(10, 4),
+    8: HexHeadSize(13, 5.3),
+    10: HexHeadSize(16, 6.4),
+    12: HexHeadSize(18, 7.5),
+    16: HexHeadSize(24, 10),
+    20: HexHeadSize(30, 12.5),
+}
+
+#: flat washers
+ISO_7089: dict[float, WasherSize] = {
+    2: WasherSize(2.2, 5, 0.3),
+    2.5: WasherSize(2.7, 6, 0.5),
+    3: WasherSize(3.2, 7, 0.5),
+    4: WasherSize(4.3, 9, 0.8),
+    5: WasherSize(5.3, 10, 1),
+    6: WasherSize(6.4, 12, 1.6),
+    8: WasherSize(8.4, 16, 1.6),
+    10: WasherSize(10.5, 20, 2),
+    12: WasherSize(13, 24, 2.5),
+    16: WasherSize(17, 30, 3),
+    20: WasherSize(21, 37, 3),
+}
+
+#: large washers, for wood
+ISO_7093: dict[float, WasherSize] = {
+    3: WasherSize(3.2, 9, 0.8),
+    4: WasherSize(4.3, 12, 1),
+    5: WasherSize(5.3, 15, 1),
+    6: WasherSize(6.4, 18, 1.6),
+    8: WasherSize(8.4, 24, 2),
+    10: WasherSize(10.5, 30, 2.5),
+    12: WasherSize(13, 37, 3),
+    16: WasherSize(17, 50, 3),
+    20: WasherSize(21, 60, 4),
+}
+
+#: the coarse thread's pitch
+COARSE_PITCH: dict[float, float] = {
+    2: 0.4,
+    2.5: 0.45,
+    3: 0.5,
+    4: 0.7,
+    5: 0.8,
+    6: 1,
+    8: 1.25,
+    10: 1.5,
+    12: 1.75,
+    16: 2,
+    20: 2.5,
+}
+
+
+def by_size[Row](table: Mapping[float, Row], size: float, standard: str) -> Row:
+    """The row of ``standard``'s ``table`` for thread size ``size``; a :class:`ValueError` that
+    names the known sizes if there is none."""
     try:
-        return METRIC[size]
+        return table[size]
     except KeyError:
-        raise ValueError(f"No fastener data for M{size}; known: {sorted(METRIC)}") from None
+        raise ValueError(f"No {standard} data for M{size:g}; known: {sorted(table)}") from None
 
 
 #: what a ``grade`` says in a description: strength class of steel, or stainless steel
@@ -156,56 +213,101 @@ def stock_length(minimum: float, maximum: float | None = None) -> float:
 
 def through_nut_length(size: float, grip: float, threads: float = 1) -> float:
     """The least length of a bolt that goes through ``grip`` (all that is clamped, washers included)
-    into a plain hex nut: the nut's height and ``threads`` full threads past it (one is the usual
+    into an ISO 4032 hex nut: the nut's height and ``threads`` full threads past it (one is the usual
     minimum)."""
-    data = metric(size)
-    return grip + data.nut_height + threads * data.pitch
-
-
-class _StockLength:
-    """``at_least`` for a screw whose first two fields are its ``size`` and ``length``."""
-
-    @classmethod
-    def at_least(cls, size: float, minimum: float, maximum: float | None = None, **fields: Any) -> Self:
-        """One of the shortest stock length of at least ``minimum`` (:func:`stock_length`)."""
-        screw: Callable[..., Self] = cls  # the subclass's constructor, not this mixin's
-        return screw(size=size, length=stock_length(minimum, maximum), **fields)
+    nut_height = by_size(ISO_4032, size, "ISO 4032").height
+    return grip + nut_height + threads * by_size(COARSE_PITCH, size, "coarse thread")
 
 
 # --- parts (models for fit checks and visuals only) ---------------------------
 
 
+class FastenerType(NamedTuple):
+    """What a kind of fastener is called in a bill of materials."""
+
+    name: str  #: "SHCS"
+    description: str  #: "socket-head cap screw"
+    code: str  #: the IPN's segment
+
+
 @dataclass(frozen=True)
-class SocketHeadScrew(_StockLength, Hardware):
-    """Socket head cap screw (ISO 4762).
+class StandardFastener(Hardware):
+    """A fastener that may follow a standard. One that does is named by it ("ISO 4032 Hex Nut M4");
+    any other by its dimensions ("Hex Nut M7 AF11 H5.5")."""
+
+    CATEGORY = "fastener"
+    TYPE: ClassVar[FastenerType]
+    #: the standards that have their own name for the type
+    STANDARD_TYPES: ClassVar[Mapping[str, FastenerType]] = {}
+
+    size: float  #: nominal thread diameter
+    standard: str = field(default="", kw_only=True)  #: "ISO 4032": "" for dimensions of its own
+    grade: str = field(default="", kw_only=True)  #: "A2", "12.9"...: "" leaves the material out
+
+    @property
+    def spec(self) -> str:
+        """The thread, and a screw's length: "M5x16"."""
+        return f"M{num(self.size)}"
+
+    def dimensions(self) -> tuple[str, ...]:
+        """The other dimensions, which a standard would give: ("AF7", "H3.2")."""
+        raise NotImplementedError
+
+    def _type(self) -> FastenerType:
+        return self.STANDARD_TYPES.get(self.standard, self.TYPE)
+
+    def _own_dimensions(self) -> tuple[str, ...]:
+        return () if self.standard else self.dimensions()
+
+    def bom_name(self) -> str:
+        return join(self.standard, self._type().name, self.spec, *self._own_dimensions(), self.grade)
+
+    def bom_description(self) -> str:
+        what = join(self.standard, self._type().description)
+        size = f"{self.spec} mm" if "x" in self.spec else self.spec
+        return join(what[0].upper() + what[1:], size, *self._own_dimensions(), grade_text(self.grade), sep=", ")
+
+    def ipn_parts(self) -> tuple[str, ...]:
+        standard = slug(self.standard).replace("-", "")
+        return (self._type().code, standard, self.spec, *self._own_dimensions(), self.grade)
+
+
+@dataclass(frozen=True)
+class SocketHeadScrew(StandardFastener):
+    """Socket head cap screw: any, or by :meth:`iso4762` or :meth:`din7984` (low head).
 
     Origin: center of the underside of the head; shank points down -Z. Handles: ``seat`` (under
     the head), ``tip`` (end of the shank).
     """
 
-    CATEGORY = "fastener"
+    TYPE = FastenerType("SHCS", "socket-head cap screw", "SHCS")
+    STANDARD_TYPES: ClassVar = {"DIN 7984": FastenerType("LHCS", "low-head cap screw", "LHCS")}
 
-    size: float
     length: float
-    grade: str = ""  #: "A2", "12.9"...: "" leaves the material out of the name and the IPN
+    head_dia: float
+    head_height: float
+    key: float  #: hex key size (across flats); not modeled
+
+    @classmethod
+    def iso4762(cls, size: float, length: float, grade: str = "") -> Self:
+        """The standard socket head cap screw."""
+        return cls(size, length, *by_size(ISO_4762, size, "ISO 4762"), standard="ISO 4762", grade=grade)
+
+    @classmethod
+    def din7984(cls, size: float, length: float, grade: str = "") -> Self:
+        """The low-head cap screw."""
+        return cls(size, length, *by_size(DIN_7984, size, "DIN 7984"), standard="DIN 7984", grade=grade)
 
     @property
     def spec(self) -> str:
         """The thread and length: "M5x16"."""
         return f"M{num(self.size)}x{num(self.length)}"
 
-    def bom_name(self) -> str:
-        return join("ISO 4762 SHCS", self.spec, self.grade)
-
-    def bom_description(self) -> str:
-        return join("ISO 4762 socket-head cap screw", f"{self.spec} mm", grade_text(self.grade), sep=", ")
-
-    def ipn_parts(self) -> tuple[str, ...]:
-        return ("SHCS", "ISO4762", self.spec, self.grade)
+    def dimensions(self) -> tuple[str, ...]:
+        return f"HD{num(self.head_dia)}", f"HH{num(self.head_height)}", f"K{num(self.key)}"
 
     def build(self) -> Solid:
-        metric_size = metric(self.size)
-        head = cylinder(d=metric_size.head_dia, h=metric_size.head_height)
+        head = cylinder(d=self.head_dia, h=self.head_height)
         shank = cylinder(d=self.size, h=self.length).translate([0, 0, -self.length])
         return (head | shank).color("DimGray")
 
@@ -216,47 +318,8 @@ class SocketHeadScrew(_StockLength, Hardware):
         }
 
 
-#: DIN 7984 low-head cap screws: head height (the head's diameter is ISO 4762's) and hex key size
-LOW_HEAD: dict[float, tuple[float, float]] = {3: (2.0, 2.0), 4: (2.8, 2.5), 5: (3.5, 3.0)}
-
-
 @dataclass(frozen=True)
-class LowHeadScrew(SocketHeadScrew):
-    """Low-head cap screw (DIN 7984): an ISO 4762 head diameter on a lower head, with a smaller
-    hex key. Origin and handles as :class:`SocketHeadScrew`."""
-
-    def __post_init__(self) -> None:
-        if self.size not in LOW_HEAD:
-            raise ValueError(f"No DIN 7984 data for M{self.size:g}; known: {sorted(LOW_HEAD)}")
-        super().__post_init__()
-
-    @property
-    def head_height(self) -> float:
-        """The head's height."""
-        return LOW_HEAD[self.size][0]
-
-    @property
-    def key(self) -> float:
-        """The hex key size (across flats)."""
-        return LOW_HEAD[self.size][1]
-
-    def bom_name(self) -> str:
-        return join("DIN 7984 LHCS", self.spec, self.grade)
-
-    def bom_description(self) -> str:
-        return join("DIN 7984 low-head cap screw", f"{self.spec} mm", grade_text(self.grade), sep=", ")
-
-    def ipn_parts(self) -> tuple[str, ...]:
-        return ("LHCS", "DIN7984", self.spec, self.grade)
-
-    def build(self) -> Solid:
-        head = cylinder(d=metric(self.size).head_dia, h=self.head_height)
-        shank = cylinder(d=self.size, h=self.length).translate([0, 0, -self.length])
-        return (head | shank).color("DimGray")
-
-
-@dataclass(frozen=True)
-class CountersunkScrew(_StockLength, Hardware):
+class CountersunkScrew(Hardware):
     """Countersunk (90°) screw. Origin: center of the head's top face; shank points down -Z.
 
     Handles: ``head`` (the head's top face; it mates with a countersink's entrance handle with
@@ -303,37 +366,37 @@ class CountersunkScrew(_StockLength, Hardware):
         }
 
 
-#: ISO 4017 hex head heights (the head is as wide across flats as the nut)
-HEX_HEAD_HEIGHT: dict[float, float] = {2.5: 1.7, 3: 2.0, 4: 2.8, 5: 3.5, 8: 5.3, 10: 6.4}
-
-
 @dataclass(frozen=True)
-class HexBolt(_StockLength, Hardware):
-    """Hex head bolt, fully threaded (ISO 4017). Origin: center of the head's underside, the shank
-    down -Z. Handles: ``seat`` (under the head), ``tip`` (end of the shank)."""
+class HexBolt(StandardFastener):
+    """Hex head bolt, fully threaded: any, or by :meth:`iso4017`. Origin: center of the head's
+    underside, the shank down -Z. Handles: ``seat`` (under the head), ``tip`` (end of the shank)."""
 
-    CATEGORY = "fastener"
+    TYPE = FastenerType("Hex Bolt", "hex head bolt", "HEX")
 
-    size: float
     length: float
-    grade: str = ""
+    across_flats: float  #: the head's
+    head_height: float
+
+    @classmethod
+    def iso4017(cls, size: float, length: float, grade: str = "") -> Self:
+        """The standard fully threaded bolt."""
+        return cls(size, length, *by_size(ISO_4017, size, "ISO 4017"), standard="ISO 4017", grade=grade)
 
     @property
     def spec(self) -> str:
         """The thread and length: "M8x40"."""
         return f"M{num(self.size)}x{num(self.length)}"
 
-    def bom_name(self) -> str:
-        return join("ISO 4017 Hex Bolt", self.spec, self.grade)
+    @property
+    def across_corners(self) -> float:
+        """The head's width across corners."""
+        return self.across_flats / cos_deg(30)
 
-    def bom_description(self) -> str:
-        return join("ISO 4017 hex head bolt", f"{self.spec} mm", grade_text(self.grade), sep=", ")
-
-    def ipn_parts(self) -> tuple[str, ...]:
-        return ("HEX", "ISO4017", self.spec, self.grade)
+    def dimensions(self) -> tuple[str, ...]:
+        return f"AF{num(self.across_flats)}", f"HH{num(self.head_height)}"
 
     def build(self) -> Solid:
-        head = cylinder(d=metric(self.size).nut_across_corners, h=HEX_HEAD_HEIGHT[self.size], fn=6)
+        head = cylinder(d=self.across_corners, h=self.head_height, sides=6)
         shank = cylinder(d=self.size, h=self.length).translate([0, 0, -self.length])
         return (head | shank).color("Silver")
 
@@ -345,105 +408,72 @@ class HexBolt(_StockLength, Hardware):
 
 
 @dataclass(frozen=True)
-class HexNut(Hardware):
-    """Hex nut (ISO 4032). Origin: center of the bottom face, axis +Z, a corner on +X.
+class HexNut(StandardFastener):
+    """Hex nut: any, or by :meth:`iso4032`. Origin: center of the bottom face, axis +Z, a corner on
+    +X.
 
     Handles: ``bottom``, ``top`` (the faces; x toward a corner, so the clocking matters).
     """
 
-    CATEGORY = "fastener"
+    TYPE = FastenerType("Hex Nut", "hex nut", "NUT")
 
-    size: float
-    grade: str = ""
+    across_flats: float
+    height: float
 
-    def bom_name(self) -> str:
-        return join("ISO 4032 Hex Nut", f"M{num(self.size)}", self.grade)
+    @classmethod
+    def iso4032(cls, size: float, grade: str = "") -> Self:
+        """The standard nut."""
+        return cls(size, *by_size(ISO_4032, size, "ISO 4032"), standard="ISO 4032", grade=grade)
 
-    def bom_description(self) -> str:
-        return join("ISO 4032 hex nut", f"M{num(self.size)}", grade_text(self.grade), sep=", ")
+    @property
+    def across_corners(self) -> float:
+        """The width across corners."""
+        return self.across_flats / cos_deg(30)
 
-    def ipn_parts(self) -> tuple[str, ...]:
-        return ("NUT", "ISO4032", f"M{num(self.size)}", self.grade)
+    def dimensions(self) -> tuple[str, ...]:
+        return f"AF{num(self.across_flats)}", f"H{num(self.height)}"
 
     def build(self) -> Solid:
-        metric_size = metric(self.size)
-        body = cylinder(d=metric_size.nut_across_corners, h=metric_size.nut_height, fn=6)
-        bore = cylinder(d=self.size, h=metric_size.nut_height + 2).translate([0, 0, -1])
+        body = cylinder(d=self.across_corners, h=self.height, sides=6)
+        bore = cylinder(d=self.size, h=self.height + 2).translate([0, 0, -1])
         return (body - bore).color("Silver")
 
     def standard_handles(self) -> dict[str, HandleSet]:
-        return end_faces(metric(self.size).nut_height, "nut", self.size, symmetric=False)
+        return end_faces(self.height, "nut", self.size, symmetric=False)
 
 
 @dataclass(frozen=True)
-class Washer(Hardware):
-    """Washer (ISO 7089). Origin: center of the bottom face, axis +Z. Handles: ``bottom``,
-    ``top``."""
+class Washer(StandardFastener):
+    """Flat washer: any, or by :meth:`iso7089` or :meth:`iso7093` (large, for wood); ``size`` is the
+    bolt's. Origin: center of the bottom face, axis +Z. Handles: ``bottom``, ``top``."""
 
-    CATEGORY = "fastener"
+    TYPE = FastenerType("Washer", "flat washer", "WSH")
+    STANDARD_TYPES: ClassVar = {"ISO 7093": FastenerType("Large Washer", "large washer", "WSH")}
 
-    size: float
-    grade: str = ""
+    inner_dia: float
+    outer_dia: float
+    thickness: float
 
-    @property
-    def outer_dia(self) -> float:
-        """The washer's outer diameter."""
-        return metric(self.size).washer_outer_dia
+    @classmethod
+    def iso7089(cls, size: float, grade: str = "") -> Self:
+        """The standard flat washer."""
+        return cls(size, *by_size(ISO_7089, size, "ISO 7089"), standard="ISO 7089", grade=grade)
 
-    @property
-    def thickness(self) -> float:
-        """The washer's thickness."""
-        return metric(self.size).washer_thickness
+    @classmethod
+    def iso7093(cls, size: float, grade: str = "") -> Self:
+        """The large washer, for wood."""
+        return cls(size, *by_size(ISO_7093, size, "ISO 7093"), standard="ISO 7093", grade=grade)
 
-    def bom_name(self) -> str:
-        return join("ISO 7089 Washer", f"M{num(self.size)}", self.grade)
-
-    def bom_description(self) -> str:
-        return join("ISO 7089 flat washer", f"M{num(self.size)}", grade_text(self.grade), sep=", ")
-
-    def ipn_parts(self) -> tuple[str, ...]:
-        return ("WSH", "ISO7089", f"M{num(self.size)}", self.grade)
+    def dimensions(self) -> tuple[str, ...]:
+        return f"ID{num(self.inner_dia)}", f"OD{num(self.outer_dia)}", f"T{num(self.thickness)}"
 
     def build(self) -> Solid:
         body = cylinder(d=self.outer_dia, h=self.thickness)
-        bore = cylinder(d=self.size + 0.3, h=self.thickness + 2).translate([0, 0, -1])
+        bore = cylinder(d=self.inner_dia, h=self.thickness + 2).translate([0, 0, -1])
         return (body - bore).color("Silver")
 
     def standard_handles(self) -> dict[str, HandleSet]:
         return end_faces(self.thickness, "washer", self.size)
-
-
-#: ISO 7093 large washers: outer diameter and thickness
-LARGE_WASHER: dict[float, tuple[float, float]] = {3: (9, 0.8), 4: (12, 1.0), 5: (15, 1.2), 8: (24, 2.0), 10: (30, 2.5)}
-
-
-@dataclass(frozen=True)
-class LargeWasher(Washer):
-    """Large washer (ISO 7093), for wood. Origin and handles as :class:`Washer`."""
-
-    def __post_init__(self) -> None:
-        if self.size not in LARGE_WASHER:
-            raise ValueError(f"No ISO 7093 data for M{self.size:g}; known: {sorted(LARGE_WASHER)}")
-        super().__post_init__()
-
-    @property
-    def outer_dia(self) -> float:
-        """The washer's outer diameter."""
-        return LARGE_WASHER[self.size][0]
-
-    @property
-    def thickness(self) -> float:
-        """The washer's thickness."""
-        return LARGE_WASHER[self.size][1]
-
-    def bom_name(self) -> str:
-        return join("ISO 7093 Large Washer", f"M{num(self.size)}", self.grade)
-
-    def bom_description(self) -> str:
-        return join("ISO 7093 large washer", f"M{num(self.size)}", grade_text(self.grade), sep=", ")
-
-    def ipn_parts(self) -> tuple[str, ...]:
-        return ("WSH", "ISO7093", f"M{num(self.size)}", self.grade)
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,7 @@
 # Common development commands for cadder itself. Setup: CONTRIBUTING.md.
 
 .DEFAULT_GOAL := help
-.PHONY: help develop clean check typecheck format lint test test-cpsk-core docs-site cli-reference freecad-addon studio studio-run
+.PHONY: help develop clean check typecheck format lint test test-docs test-cpsk-core test-new-project docs-site cli-reference freecad-addon studio studio-run
 
 PYTHON_VERSION := $(shell cat .python-version)
 UV_RUN := uv run --all-extras
@@ -40,9 +40,16 @@ lint:  ## Run ruff linting and apply its automatic fixes
 test:  ## Run the tests (pytest, on the fixture project; TEST_WORKERS=0: not in parallel)
 	$(UV_RUN) python -m pytest -n $(TEST_WORKERS) --dist worksteal
 
+test-docs:  ## Run only the tests of the documentation, the RFCs and the Claude Code plugin
+	$(UV_RUN) python -m pytest tests/test_documentation.py tests/test_claude_plugin.py
+
 test-cpsk-core:  ## Run cpsk_core's tests on FreeCAD's Python 3.11 (FREECAD_PYTHON=...), the oldest it supports
 	PYTHONPATH=src uv run --no-project --python "$(FREECAD_PYTHON)" --with pytest \
 		python -m pytest tests/test_cpsk_core.py --noconftest -p no:cacheprovider
+
+test-new-project:  ## Check and test a new project (cadder init) on the newest packages it can install, not uv.lock's
+	folder=$$(mktemp -d) && $(UV_RUN) cadder init "$$folder/widget" --cadder-path . && \
+		cd "$$folder/widget" && git init --quiet && uv sync && uv run cadder check && $(MAKE) check test
 
 docs-site:  ## Build the documentation site, warnings as errors (docs -> build/docs-site/index.html)
 	$(UV_RUN) --group site sphinx-build --fail-on-warning --keep-going --quiet --jobs auto \

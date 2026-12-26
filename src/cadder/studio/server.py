@@ -3,13 +3,14 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 
 | Endpoint | Returns |
 |---|---|
-| ``GET /api/project`` | name, parts, assemblies (with parameters), their trees, settings defaults, download formats |
+| ``GET /api/project`` | name, parts, assemblies (with parameters), their trees, settings defaults |
 | ``GET /api/assembly/{name}?values={json}`` | the tree, placements, connections, BOM, problems |
+| ``GET /api/assembly/{name}/info?values=&path=`` | its size, mass and materials (or those of a sub-assembly) |
 | ``GET /api/part/{id}`` | the part's information (handles, size, mass, source) |
 | ``GET /api/part/{id}/fem?geometry=false`` | its FEM state (:func:`cadder.fem.report.fem_state`) |
 | ``GET /api/part/{id}/fem?geometry=true`` | the same with its current geometry compared (an export: seconds; cached) |
 | ``GET /api/part/{id}/mesh`` | its mesh in its model frame (binary, :func:`scene.mesh_bytes`) |
-| ``GET /api/part/{id}/download/{format}`` | its file as ``stl`` or ``step`` (:mod:`cadder.studio.downloads`) |
+| ``GET /api/part/{id}/download/{format}`` | its file as ``stl`` or ``step`` (:mod:`cadder.formats`) |
 | ``GET /api/assembly/{name}/plates?values=&bed=220x220&height=200&gap=5`` | its printed parts laid out on beds |
 | ``GET /api/assembly/{name}/plates.zip?...`` | those plates' STLs and ``parts.txt`` (a download) |
 | ``GET /api/assembly/{name}/download/{format}?values=&path=`` | its ``step`` or ``bom`` (or that of a sub-assembly) |
@@ -26,7 +27,6 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 
 import asyncio
 import contextlib
-import importlib.util
 import json
 import threading
 import webbrowser
@@ -119,6 +119,10 @@ def create_app(
     def assembly(name: str, values: str = Query("{}", description="parameter values as a JSON object")) -> Any:
         return ask("assembly", name, _values(values))
 
+    @app.get("/api/assembly/{name}/info")
+    def assembly_info(name: str, values: str = "{}", path: str = "") -> Any:
+        return ask("assembly_info", name, _values(values), path)
+
     @app.get("/api/assembly/{name}/plates")
     def plates(
         name: str, values: str = "{}", bed: str = "220x220", height: float | None = None, gap: float = 5
@@ -129,8 +133,8 @@ def create_app(
     def plates_zip(
         name: str, values: str = "{}", bed: str = "220x220", height: float | None = None, gap: float = 5
     ) -> Response:
-        data = ask("plates_zip", name, _values(values), _printer(bed, height, gap))
-        return _download(data, f"{name}-plates.zip", "application/zip")
+        found = ask("plates_zip", name, _values(values), _printer(bed, height, gap))
+        return _download(found.data, found.filename, found.media_type)
 
     @app.get("/api/assembly/{name}/download/{key}")
     def assembly_download(name: str, key: str, values: str = "{}", path: str = "") -> Response:
@@ -193,8 +197,6 @@ def create_app(
 
     @app.post("/api/diff")
     def start_diff(a: str = "HEAD", b: str = WORKTREE) -> Any:
-        if importlib.util.find_spec("manifold3d") is None:
-            raise HTTPException(400, "the design diff needs the diff extra (manifold3d)")
         if state.diff is not None:
             state.diff.stop()
         state.diff = DiffJob(spec, a, b, root / "build" / "diff")
