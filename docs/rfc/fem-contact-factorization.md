@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.3 |
+| **Version** | 0.4 |
 | **Created** | 2026-12-22 |
 | **Updated** | 2026-12-26 |
 | **Decisions** | Touches C12 and C14 ([`decisions.md`](../decisions.md)); would add one |
@@ -65,8 +65,8 @@ cadder gets no element formulas, materials, stress calculation or factorization 
 **Contacts between members fit the same scheme.** Each gap is an unknown of its own in the exported matrix
 (cadder's `*EQUATION`s put it there), so closing it holds one unknown at zero, as for a support, and an elastic
 contact or a fastening is a spring on it. cadder writes these equations itself, so it can also move the loads on
-the nodes in them. Whether they are part of this proposal is an [open question](#open-questions); until the search
-supports them, their checks keep today's loop.
+the nodes in them. They are part of this proposal, in [step 4](#steps); until then, their checks keep today's
+loop.
 
 **Load cases that accept permanent bending are not covered.** The RFC on
 [those load cases](fem-permanent-bending.md) is accepted, but not built yet. It solves the ones that yield with
@@ -226,8 +226,8 @@ Still open:
 1. **Spike: is it worth it?** The small models show that the search finds the same contact, not that it is
    faster. Replace only the solver inside today's loop and run the whole search, from its usual start, on a
    fixed set chosen beforehand: a heavy solid bracket, the check with the largest mesh, one with elastic supports
-   whose contact cycles, and two glued parts. If contacts between members are covered, one with those too: no
-   project has one yet, so it has to be made. It answers:
+   whose contact cycles, two glued parts, and one with contacts between members. No project has one of those yet,
+   so it has to be made. It answers:
    - Is the contact the same on these as well, with the same criteria and about as many passes?
    - Which library works on Linux and macOS, and how fast is it there?
    - Can the other loads on glued nodes be moved correctly?
@@ -244,7 +244,7 @@ Still open:
    project compare the contact, the displacements and the criteria of both searches.
 3. **Memory.** The leases, the separate process and single precision.
 4. **The rest,** one at a time and each with its test: elastic supports, play, preload, radial supports, rigid
-   bodies, bonds and, if they are covered, contacts between members.
+   bodies, bonds and contacts between members.
 
 ## Risks
 
@@ -280,9 +280,14 @@ Still open:
 3. Do recorded verdicts become stale? The hashes don't cover the solver
    ([`design/fem.md`](../design/fem.md), Verdicts), so they would not. Is that right for this change?
 4. Should small meshes with few expected passes keep today's loop? The spike gives the numbers.
-5. Are contacts between members part of this proposal? **Recommended: yes, in step 4.** They need no new idea, and
-   in the small models they took up to 22 passes. The alternative is to leave them on today's loop until a real
-   check shows that they are slow.
-6. Should today's loop first count the load on a node in contact? **Recommended: yes, as a change of its own before
+5. Should today's loop first count the load on a node in contact? **Recommended: yes, as a change of its own before
    step 1.** It would judge contact by the real force, and both searches would then use the same rule. The
    alternative is to copy today's rule into the new search.
+
+## Settled questions
+
+Answered by the owner; the text above follows the answers.
+
+| Question | Answer |
+|---|---|
+| Are contacts between members part of this proposal? | **Yes, in step 4** (2026-12-26). They need no new idea, and in the small models they took up to 22 passes |
