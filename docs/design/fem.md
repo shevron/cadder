@@ -171,3 +171,4 @@ conda-forge, without conda (C5). FreeCAD's copies are the last resort.
 
 [Meshing the exact geometry](../rfc/fem-from-brep.md) would remove the STL steps and `*TIE`;
 [a third mesh](../rfc/fem-third-mesh.md) is deferred.
+[Load cases that accept permanent bending](../rfc/fem-permanent-bending.md) are accepted, but not built yet.
