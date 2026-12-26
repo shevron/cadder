@@ -161,6 +161,8 @@ class FineBox:
     low: Vec3
     high: Vec3
     size: float
+    #: the size it would have without the bond's own ``mesh_size_mm``: strips are measured in it
+    usual_size: float
 
 
 @dataclass(frozen=True)
@@ -176,7 +178,7 @@ class SizeField:
 
     def scaled(self, factor: float) -> SizeField:
         """The same field with every size multiplied by ``factor``."""
-        finer = tuple(replace(box, size=box.size * factor) for box in self.finer)
+        finer = tuple(replace(box, size=box.size * factor, usual_size=box.usual_size * factor) for box in self.finer)
         return SizeField(self.near * factor, self.far * factor, self.boxes, self.transition, finer)
 
     @property

@@ -33,7 +33,15 @@ from cadder.fem.ccx import (
     scaled_limit,
     size_limit,
 )
-from cadder.fem.contact import bond_outline, contact_joint, facet_gap, facing, flat_elements, nodes_on
+from cadder.fem.contact import (
+    bond_outline,
+    contact_joint,
+    facet_gap,
+    facing,
+    flat_elements,
+    nodes_on,
+    size_and_wall_beside,
+)
 from cadder.fem.evaluate import (
     Status,
     Strengths,
@@ -275,7 +283,7 @@ def _fixed_edge(
     pair = [names.index(meeting.joint.first), names.index(meeting.joint.second)]
     one, other = (views[index] for index in pair)
     outline = bond_outline(mesh, ((meeting.first, other.faces), (meeting.second, one.faces)), meeting.tolerance)
-    sizes = [box.size for index in pair for box in size_fields[index].finer if box.label == meeting.label]
+    sizes = [box.usual_size for index in pair for box in size_fields[index].finer if box.label == meeting.label]
     measured = max(_face_size_near(view, mesh, outline, distance) for view in (one, other))
     return FixedEdge((meeting.joint.first, meeting.joint.second), distance, outline, max(sizes), measured)
 
@@ -637,6 +645,27 @@ def _flat_element_note(groups: Sequence[Judged]) -> list[str]:
     ]
 
 
+def _coarse_wall_note(subject: Subject, groups: Sequence[Judged]) -> list[str]:
+    """The members whose elements beside a bond are larger than the wall there, the worst first."""
+    names = [piece.name for piece in subject.pieces]
+    found = []
+    for group in groups:
+        where = f" on the {group.tag} mesh" if len(groups) > 1 else ""
+        for bond, (label, sides) in zip(subject.bonds, group.solved.bonded.items(), strict=True):
+            for name, patch in zip((bond.first, bond.second), sides, strict=True):
+                size, wall = size_and_wall_beside(group.solved.views[names.index(name)], patch)
+                if size > wall:
+                    found.append((size / wall, f"{name} at {label}: {size:.2g} mm, wall {wall:.2g} mm{where}"))
+    if not found:
+        return []
+    listed = "; ".join(text for _, text in sorted(found, key=lambda row: -row[0]))
+    return [
+        f"WARNING, coarse mesh: the elements beside these bonds are larger than the wall is thick ({listed}). Stress "
+        "there may be far off, too high or too low, even where the two meshes agree on the stiffness. If one of them "
+        "governs, or is near its limit, repeat with a finer mesh there (the bond's `mesh_size_mm`)"
+    ]
+
+
 def _nearest_patch(
     mesh: Mesh, node: int, edges: dict[str, set[int]], held: Mapping[str, Cylinder]
 ) -> tuple[str, float]:
@@ -707,14 +736,16 @@ def _size_field(
 ) -> SizeField:
     """Element sizes of a piece: fine near the loads, supports and ``fastenings``, coarser elsewhere. ``own_size``
     is a bonded member's own size near loads (``None``: the spec's). Beside those of its ``bonds`` (by
-    label) that say how far from them strength is judged, the elements suit that distance, in a quick run too."""
+    label) that say how far from them strength is judged, the elements suit that distance, in a quick run too;
+    beside those with an element size of their own, they have it where it is finer."""
     spec_size = own_size or spec.mesh_size_mm
     default = SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE
-    near = options.size or (spec_size or default) * (QUICK_COARSENING if options.quick else 1)
+    coarsening = QUICK_COARSENING if options.quick else 1
+    near = options.size or (spec_size or default) * coarsening
     finer = tuple(
-        _box_beside(label, bond.region, bond.judged_from_mm, near)
+        _box_beside(label, bond, near, coarsening)
         for label, bond in (bonds or {}).items()
-        if bond.judged_from_mm is not None
+        if bond.judged_from_mm is not None or bond.mesh_size_mm is not None
     )
     if not options.graded:
         return SizeField(near, near, finer=finer)
@@ -732,15 +763,22 @@ def _size_field(
     return SizeField(near, far, tuple(boxes), transition=3 * near, finer=finer)
 
 
-def _box_beside(label: str, region: Region, distance: float, near: float) -> FineBox:
-    """The box where the mesh suits judging strength from ``distance`` of a bond in ``region``."""
-    low, high = region.bounds()
-    margin = 2 * distance
+def _box_beside(label: str, bond: Bond, near: float, coarsening: float) -> FineBox:
+    """The box where the mesh suits the distance from which strength is judged beside ``bond``, or has the
+    bond's own element size (times ``coarsening``) if that is finer. It reaches past the strip that is left out."""
+    low, high = bond.region.bounds()
+    usual, margin = near, 0.0
+    if bond.judged_from_mm is not None:
+        usual, margin = min(near, SHARE_OF_DISTANCE * bond.judged_from_mm), 2 * bond.judged_from_mm
+    size = usual
+    if bond.mesh_size_mm is not None:
+        size, margin = min(usual, bond.mesh_size_mm * coarsening), max(margin, 2 * near)
     return FineBox(
         label,
         (low[0] - margin, low[1] - margin, low[2] - margin),
         (high[0] + margin, high[1] + margin, high[2] + margin),
-        min(near, SHARE_OF_DISTANCE * distance),
+        size,
+        usual,
     )
 
 
@@ -1309,7 +1347,7 @@ def analyze(
             "from the outline of each bond (where a glued part ends on the other)"
             + (f"; CalculiX left {missed} of these nodes untied" if missed else "")
         )
-        result.notes += _flat_element_note(groups)
+        result.notes += _flat_element_note(groups) + _coarse_wall_note(subject, groups)
     if subject.contacts:
         areas = ", ".join(
             f"{label.removeprefix('contact ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"

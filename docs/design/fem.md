@@ -130,6 +130,15 @@ beside a bond. Its width is 1.5 element sizes, or a fixed distance that the bond
 | The mesh beside the bond follows from the distance, and is measured | With elements as large as the distance, the stress read there is too low |
 | The plain stress there, not extrapolated to the weld | Extrapolation is made for fatigue, and needs a path along the surface that a weld ending on an edge doesn't give |
 
+**The mesh beside a bond can be finer without changing the strip** (`Bond.mesh_size_mm`, C25). Elements are made fine near
+loads and supports only, so beside a bond far from them they can be larger than the wall. One size for the whole member
+costs too much memory. The strip is still measured in the size that the elements would have without the setting: if it
+followed the finer elements, it would shrink toward the sharp corner, and refining would raise the stress by itself.
+
+The report warns where the elements on a bond's edge are larger than the wall there. One element through the wall is the
+least that can follow bending in it; it is a floor, not a sign of a good mesh. It is a warning and not a sanity check
+because most such bonds carry little, and an INCONCLUSIVE there would ask for memory that changes no verdict.
+
 ## Verdicts
 
 PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails

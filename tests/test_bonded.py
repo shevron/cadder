@@ -4,6 +4,7 @@ import dataclasses
 import json
 import math
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import demo
@@ -21,7 +22,7 @@ from cadder.fem import runner as fem_runner
 from cadder.fem.applied import SpecError
 from cadder.fem.ccx import read_frd, write_input
 from cadder.fem.evaluate import von_mises
-from cadder.fem.mesh import Mesh, SizeField, quadratic_mesh, read_msh
+from cadder.fem.mesh import FineBox, Mesh, SizeField, TriFace, quadratic_mesh, read_msh
 from cadder.fem.report import markdown, status_lines
 from cadder.fem.result import FemResult
 from cadder.fem.runner import RunOptions, analyze, run_checks
@@ -250,6 +251,76 @@ def test_a_mesh_too_coarse_for_the_distance_is_inconclusive(tmp_path, monkeypatc
     assert result.status.value == "INCONCLUSIVE"
 
 
+def with_mesh_size(check: BondedCheck, size: float) -> BondedCheck:
+    """``check`` with that element size beside each of its bonds."""
+    return dataclasses.replace(check, bonds=tuple(dataclasses.replace(b, mesh_size_mm=size) for b in check.bonds))
+
+
+@pytest.mark.parametrize("distance", [None, THICKNESS / 2])
+@needs_solvers
+def test_a_finer_mesh_beside_a_bond_leaves_the_judging_distance_alone(tmp_path, monkeypatch, distance):
+    """The elements beside the bond get smaller on both meshes, and the strips left out beside patches and
+    bonds stay as wide as without the setting: also the usual strip that the report compares with."""
+    strips: list[float] = []
+    elements: list[float] = []
+    near_nodes, measure = fem_runner.near_nodes, fem_runner.size_and_wall_beside
+
+    def noted(mesh: Mesh, edges: set[int], radius: float) -> set[int]:
+        strips.append(radius)
+        return near_nodes(mesh, edges, radius)
+
+    def measured(view: Mesh, patch: Sequence[TriFace]) -> tuple[float, float]:
+        elements.append(measure(view, patch)[0])
+        return elements[-1], math.inf
+
+    monkeypatch.setattr(fem_runner, "near_nodes", noted)
+    monkeypatch.setattr(fem_runner, "size_and_wall_beside", measured)
+    found, sizes = [], []
+    for name, check in (("as_before", welded_pad(distance)), ("finer", with_mesh_size(welded_pad(distance), 0.6))):
+        strips.clear()
+        elements.clear()
+        result = pad_result(check, tmp_path / name)
+        assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+        found.append(list(strips))
+        sizes.append(max(elements))
+    assert found[0] and found[0] == pytest.approx(found[1])
+    assert sizes[1] < 0.75 * sizes[0], sizes
+
+
+def test_the_finer_of_a_bonds_two_sizes_is_used_and_strips_keep_theirs():
+    def box(bond: Bond, options: RunOptions | None = None) -> FineBox:
+        return fem_runner._size_field(spec, None, 40, options or RunOptions(), bonds={"b": bond}).finer[0]
+
+    (bond,), spec = welded_pad(1.5).bonds, welded_pad(None).fem  # 1.5 mm: elements of 1 mm
+    for size, expected in ((0.5, 0.5), (1.3, 1.0), (None, 1.0)):
+        made = box(dataclasses.replace(bond, mesh_size_mm=size))
+        assert (made.size, made.usual_size) == pytest.approx((expected, 1.0))
+    alone = dataclasses.replace(bond, judged_from_mm=None, mesh_size_mm=0.5)
+    assert (box(alone).size, box(alone).usual_size) == pytest.approx((0.5, 1.6))
+    assert box(alone).low[0] <= bond.region.bounds()[0][0] - 1.5 * 1.6  # past the strip
+    assert box(alone, RunOptions(quick=True)).size == pytest.approx(0.5 * fem_runner.QUICK_COARSENING)
+    assert box(dataclasses.replace(alone, mesh_size_mm=9)).size == pytest.approx(1.6)  # never coarser
+    fields = fem_runner._size_field(spec, None, 40, RunOptions(), bonds={"b": alone}).scaled(0.5)
+    assert (fields.near, fields.finer[0].size, fields.finer[0].usual_size) == pytest.approx((0.8, 0.25, 0.8))
+    assert not fem_runner._size_field(spec, None, 40, RunOptions(), bonds={"b": strip(0, 10)}).finer
+
+
+@needs_solvers
+def test_a_mesh_coarser_than_the_wall_beside_a_bond_is_warned_about(tmp_path):
+    """The report names the member, its elements and its wall; the verdict and the sanity checks don't change."""
+    check = welded_pad(None)
+    stls = {part.name: tmp_path / f"{part.name}.stl" for part in check.parts()}
+    for part in check.parts():
+        export(part.solid(), str(stls[part.name]))
+    warned = {}
+    for name, coarse in (("coarse", check), ("fine", with_mesh_size(check, 1.2))):
+        result = analyze(coarse, tmp_path, RunOptions(refine="never", size=5), lambda _: None, stls)
+        assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+        warned[name] = [note for note in result.notes if note.startswith("WARNING, coarse mesh")]
+    assert re.search(rf"plate at bond plate-pad: [\d.]+ mm, wall {THICKNESS} mm", warned["coarse"][0]), warned
+    assert not warned["fine"]
+
+
 def test_only_metal_is_judged_from_a_fixed_distance():
     with pytest.raises(ValueError, match="ductile metal"):
         welded_pad(1.0, "petg")
@@ -262,6 +333,12 @@ def test_only_metal_is_judged_from_a_fixed_distance():
 def test_a_bond_without_a_distance_keeps_its_hashed_data():
     assert "judged_from_mm" not in json.dumps(welded_pad(None).to_dict())
     assert "judged_from_mm" in json.dumps(welded_pad(1.0).to_dict())
+    assert "mesh_size_mm" not in welded_pad(None).to_dict()["bonds"][0]
+    sized = with_mesh_size(welded_pad(None), 0.5)
+    assert sized.to_dict()["bonds"][0]["mesh_size_mm"] == 0.5
+    assert any("(elements of 0.5 mm beside it)" in line for line in sized.describe())
+    with pytest.raises(ValueError, match="mesh_size_mm must be > 0"):
+        with_mesh_size(welded_pad(None), 0)
 
 
 def test_bonds_between_the_same_members_are_told_apart():
