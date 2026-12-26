@@ -15,6 +15,7 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 | [`fem-from-brep.md`](fem-from-brep.md) | ACCEPTED | Mesh the exact geometry for FEM checks, not an STL |
 | [`cutplan-studio.md`](cutplan-studio.md) | DRAFT | The cut plan in cadder studio |
 | [`export-formats.md`](export-formats.md) | ACCEPTED | 3MF, DXF and technical drawings, offered by the kind of part |
+| [`fem-bond-edge.md`](fem-bond-edge.md) | DRAFT | Judge strength beside a weld at a distance that doesn't depend on the mesh |
 | [`fem-third-mesh.md`](fem-third-mesh.md) | DEFERRED | Solve a third mesh when two don't converge |
 
 ## Archive
