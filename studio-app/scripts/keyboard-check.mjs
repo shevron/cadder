@@ -21,19 +21,23 @@ for (const [w, h, name] of [
   for (let i = 0; i < 70; i++) {
     await press("Tab");
     const a = await area();
-    if (a === "topbar" && seq.includes("dock")) break;
-    if (seq[seq.length - 1] !== a) seq.push(a);
+    if (a === "topbar" && seq.includes("dock")) {
+      break;
+    }
+    if (seq[seq.length - 1] !== a) {
+      seq.push(a);
+    }
     if (
       a === "none" ||
       (a === "other" && !(await ev("!!document.activeElement && document.activeElement !== document.body")))
-    )
+    ) {
       break;
+    }
   }
   console.log("  sequence:", seq.join(" > "));
   const want = w >= 1280 ? ["topbar", "tree", "details", "dock"] : ["topbar", "tree", "divider", "details", "dock"];
   const filtered = seq.filter((a) => want.includes(a));
   check(`tab order ${name}`, JSON.stringify(filtered) === JSON.stringify(want), seq.join(">"));
-  const trapped = await ev("document.activeElement === document.body");
   check(
     `no focus trap ${name}`,
     seq.includes("dock") && seq.length < 12,
@@ -48,7 +52,9 @@ for (const theme of ["light", "dark"]) {
     "[...document.querySelectorAll('.workspace.browse .dock button, .workspace.browse .dock select')].filter(e=>e.tabIndex===0).length",
   );
   check(`dock one tab stop (${theme})`, stops === 1, `${stops}`);
-  for (let i = 0; i < 30 && (await area()) !== "dock"; i++) await press("Tab");
+  for (let i = 0; i < 30 && (await area()) !== "dock"; i++) {
+    await press("Tab");
+  }
   check(`dock reachable by Tab (${theme})`, (await area()) === "dock");
   const first = await desc();
   await press("ArrowRight");
@@ -62,7 +68,10 @@ for (const theme of ["light", "dark"]) {
   await press("End");
   await press("ArrowLeft"); // Ghost? pick a toggle
   await press("Home");
-  for (let i = 0; i < 4; i++) await press("ArrowRight"); // Handles
+  for (let i = 0; i < 4; i++) {
+    // Handles
+    await press("ArrowRight");
+  }
   const before = await ev("__ae().getAttribute('aria-pressed')");
   await press("Enter");
   const afterEnter = await ev("__ae().getAttribute('aria-pressed')");
@@ -87,10 +96,14 @@ for (const theme of ["light", "dark"]) {
 
 // ---- 3. tree
 await open("#/assembly/slide", 1440, 900);
-for (let i = 0; i < 20 && (await area()) !== "tree"; i++) await press("Tab");
+for (let i = 0; i < 20 && (await area()) !== "tree"; i++) {
+  await press("Tab");
+}
 check("tree reachable by Tab", (await area()) === "tree", await desc());
 // the filter input comes first; move into the tree items
-for (let i = 0; i < 6 && !(await ev("__ae().tagName==='WA-TREE-ITEM'")); i++) await press("Tab");
+for (let i = 0; i < 6 && !(await ev("__ae().tagName==='WA-TREE-ITEM'")); i++) {
+  await press("Tab");
+}
 const t0 = await ev("__ae().textContent.trim().split('\\n')[0].trim().slice(0,20)");
 await press("ArrowDown");
 const t1 = await ev("__ae().textContent.trim().split('\\n')[0].trim().slice(0,20)");
@@ -128,8 +141,9 @@ const showAll =
   "[...document.querySelectorAll('.tree-options wa-button')].find(e=>e.textContent.trim().startsWith('Show all'))";
 const clickOn = async (element, modifiers = 0) => {
   const at = await ev(`(()=>{const r=${element}.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
-  for (const type of ["mousePressed", "mouseReleased"])
+  for (const type of ["mousePressed", "mouseReleased"]) {
     await send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1, modifiers });
+  }
   await sleep(300);
 };
 await open("#/assembly/slide/sled/cover", 1440, 900);
@@ -205,7 +219,9 @@ check(
 );
 await clickOn(showAll);
 await clickOn(eyeOf("sled"));
-for (const path of ["sled/cover", "rail"]) await clickOn(eyeOf(path));
+for (const path of ["sled/cover", "rail"]) {
+  await clickOn(eyeOf(path));
+}
 await clickOn(eyeOf("sled/cover"), 4);
 check(
   "Cmd+click shows everything when the others were hidden by hand",
@@ -230,7 +246,9 @@ check("List hardware is remembered", !(await ev(`!!${row("sled/screw_0")}`)) && 
 
 // ---- 4. divider
 await open("#/assembly/slide/sled/cover", 1024, 720);
-for (let i = 0; i < 30 && (await area()) !== "divider"; i++) await press("Tab");
+for (let i = 0; i < 30 && (await area()) !== "divider"; i++) {
+  await press("Tab");
+}
 check("divider reachable by Tab", (await area()) === "divider");
 const h0 = await ev("document.querySelector('.panel.tree').offsetHeight");
 await press("ArrowDown");
@@ -253,8 +271,9 @@ for (const [type, cc] of [
   ["mouseReleased", 1],
   ["mousePressed", 2],
   ["mouseReleased", 2],
-])
+]) {
   await send("Input.dispatchMouseEvent", { type, x: rect[0], y: rect[1], button: "left", clickCount: cc });
+}
 await sleep(400);
 const ui = await ev("JSON.stringify(JSON.parse(localStorage.getItem('cadder-studio-settings')).ui)");
 check("divider double-click resets to automatic", /"dividerPx":null/.test(ui), ui);
@@ -279,7 +298,7 @@ await press("Home");
 const m3 = await ev(
   "[...document.querySelectorAll('.mode-bar [role=radio]')].map(e=>e.getAttribute('aria-checked')).join()",
 );
-check("view modes: Home and End jump", /true$/.test(m2) && /^true/.test(m3), `${m2} | ${m3}`);
+check("view modes: Home and End jump", m2.endsWith("true") && m3.startsWith("true"), `${m2} | ${m3}`);
 const focusKept = await ev("__ae().getAttribute('role')");
 check("view modes: focus stays on the radio group", focusKept === "radio", focusKept);
 await ev("[...document.querySelectorAll('.ui-segment')].find(b=>b.textContent.trim()==='Browse').click()");
@@ -325,7 +344,9 @@ for (const [w, h, name] of [
   [375, 700, "phone 375"],
 ]) {
   await open("#/assembly/slide/sled/cover", w, h);
-  if (w < 700) await ev("document.querySelector('.column-open button')?.click()");
+  if (w < 700) {
+    await ev("document.querySelector('.column-open button')?.click()");
+  }
   const trigger = "document.querySelector('.panel.info .ui-download wa-button')";
   const onItem = (text) =>
     `document.activeElement.tagName === 'WA-DROPDOWN-ITEM' && document.activeElement.textContent.trim().startsWith('${text}')`;

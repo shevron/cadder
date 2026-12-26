@@ -10,7 +10,9 @@
     "build": "tsc --noEmit && vite build && vite build -c vite.report.config.ts",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "lint": "oxlint",
+    "check": "npm run format:check && npm run lint && npm run typecheck"
   },
   "dependencies": {
     "@awesome.me/webawesome": "^3.15.0",
@@ -19,6 +21,10 @@
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "eslint-plugin-lit": "2.4.0",
+    "eslint-plugin-wc": "3.1.1",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
     "prettier": "3.10.3",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

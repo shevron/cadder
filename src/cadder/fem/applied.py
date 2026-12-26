@@ -1,12 +1,13 @@
 """Turning a part's loads and supports into nodal forces and constrained node sets."""
 
+import dataclasses
 import math
 from collections.abc import Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
 
-from cadder.fem.ccx import G_CM3_TO_T_MM3, Body, Radial, RigidTie, Supports, spring_axes
+from cadder.fem.ccx import G_CM3_TO_T_MM3, Body, Radial, Results, RigidTie, Supports, spring_axes
 from cadder.fem.mesh import Cover, Mesh, TriFace, cover_region, covered_nodes, covered_weights
 from cadder.geometry import lever_couple
 from cadder.part import Acceleration, Force, Load, LoadCase, Moment, RigidBody, RigidLoad, Support
@@ -189,28 +190,32 @@ def held_axes(supports: Sequence[Supports], ties: Sequence[RigidTie] = (), sprin
     return held
 
 
-def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: Sequence[RigidTie] = ()) -> Vec3:
-    """Sum of the nodal forces on free directions (rigid supports carry the rest directly; an
-    elastic support's springs leave their nodes free; a held rigid tie's reference node carries
-    the rest along its held axes; the couples on rigid ties' rotation nodes are not forces)."""
+def with_held_loads(
+    results: Results, supports: Sequence[Supports], ties: Sequence[RigidTie], loads: Mapping[int, Vec3]
+) -> Results:
+    """``results`` (under the nodal ``loads``, the body load's included) with the reactions of the
+    nodes that a support or a rigid tie holds made whole, along the axes it holds them rigidly.
+    CalculiX reports there the force the node takes from the elements, without the load that acts on
+    the node itself, which its support carries too."""
+    reaction = dict(results.reaction)
+    for n, axes in held_axes(supports, ties, springs=False).items():
+        if n in loads:
+            x, y, z = (
+                r - (f if held else 0.0)
+                for r, f, held in zip(reaction.get(n, (0.0, 0.0, 0.0)), loads[n], axes, strict=True)
+            )
+            reaction[n] = (x, y, z)
+    return dataclasses.replace(results, reaction=reaction)
+
+
+def net_force(forces: Mapping[int, Vec3], ties: Sequence[RigidTie] = ()) -> Vec3:
+    """Sum of the nodal forces (the couples on rigid ties' rotation nodes are not forces)."""
     couples = {tie.rotation_node for tie in ties}
     total = [0.0, 0.0, 0.0]
-    for n, f in free_forces(forces, supports, ties).items():
+    for n, f in forces.items():
         if n not in couples:
             total = [total[i] + f[i] for i in range(3)]
     return total[0], total[1], total[2]
-
-
-def free_forces(
-    forces: Mapping[int, Vec3], supports: Sequence[Supports], ties: Sequence[RigidTie] = ()
-) -> dict[int, Vec3]:
-    """The nodal ``forces`` along the directions that nothing holds rigidly (0 along the others)."""
-    fixed = held_axes(supports, ties, springs=False)
-    free: dict[int, Vec3] = {}
-    for n, f in forces.items():
-        x, y, z = (0.0 if held else c for c, held in zip(f, fixed.get(n, (False, False, False)), strict=True))
-        free[n] = (x, y, z)
-    return free
 
 
 def net_moment(

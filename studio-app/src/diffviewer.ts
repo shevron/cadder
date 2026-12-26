@@ -119,7 +119,9 @@ export class DiffViewer {
     const sky = new THREE.HemisphereLight(COLORS.lightSky, COLORS.lightGround, 1.6);
     const sun = new THREE.DirectionalLight(COLORS.lightKey, 1.6);
     sun.position.set(0.4, -0.6, 1);
-    for (const light of [sky, sun]) light.layers.enableAll();
+    for (const light of [sky, sun]) {
+      light.layers.enableAll();
+    }
     this.camera.add(sun);
     this.scene.add(sky, this.camera, this.content);
 
@@ -144,7 +146,9 @@ export class DiffViewer {
     this.items = items;
     this.assembly = assembly;
     this.build();
-    if (fit) this.fit(true);
+    if (fit) {
+      this.fit(true);
+    }
   }
 
   setOptions(options: Partial<DiffViewOptions>): void {
@@ -153,8 +157,11 @@ export class DiffViewer {
     const rebuild = ["mode", "opacity", "focus", "hardware"].some(
       (key) => before[key as keyof DiffViewOptions] !== this.options[key as keyof DiffViewOptions],
     );
-    if (rebuild) this.build();
-    else this.applySection();
+    if (rebuild) {
+      this.build();
+    } else {
+      this.applySection();
+    }
   }
 
   /** The bounding box of everything shown. */
@@ -183,8 +190,11 @@ export class DiffViewer {
   private applyView(): void {
     const [left, right, top] = this.insets;
     const { clientWidth: width, clientHeight: height } = this.host;
-    if (!width || !height || (!left && !right && !top)) this.camera.clearViewOffset();
-    else this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
+    if (!width || !height || (!left && !right && !top)) {
+      this.camera.clearViewOffset();
+    } else {
+      this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
+    }
     this.camera.updateProjectionMatrix();
   }
 
@@ -204,15 +214,21 @@ export class DiffViewer {
       const material = changed.flatMap((item) => (item.Add || item.Rem ? [item.Add, item.Rem] : [item.A, item.B]));
       box = boxOf(this.assembly ? changed.flatMap((item) => [item.A, item.B]) : material);
     }
-    if (box.isEmpty()) box = this.bounds();
-    if (box.isEmpty()) return;
+    if (box.isEmpty()) {
+      box = this.bounds();
+    }
+    if (box.isEmpty()) {
+      return;
+    }
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const halfFov = Math.atan(
       Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()),
     );
     const distance = (Math.max(sphere.radius, 1) / Math.sin(halfFov)) * 1.1;
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
-    if (direction.lengthSq() === 0) direction.set(...VIEWS.iso).normalize();
+    if (direction.lengthSq() === 0) {
+      direction.set(...VIEWS.iso).normalize();
+    }
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
     this.camera.near = distance / 100;
@@ -231,17 +247,23 @@ export class DiffViewer {
   // ---- building the passes
 
   private build(): void {
-    for (const child of [...this.content.children]) this.content.remove(child);
-    for (const material of this.materials) material.dispose();
+    this.content.clear();
+    for (const material of this.materials) {
+      material.dispose();
+    }
     this.materials = [];
-    for (const edges of this.edgeGeometries) edges.dispose();
+    for (const edges of this.edgeGeometries) {
+      edges.dispose();
+    }
     this.edgeGeometries = [];
     const { mode, opacity, focus } = this.options;
     const before = (item: DiffItem) => item.A ?? (item.status === "unchanged" ? item.B : null);
     const after = (item: DiffItem) => item.B ?? (item.status === "unchanged" ? item.A : null);
     this.swipe = mode === "swipe";
     if (mode === "before" || mode === "after") {
-      for (const item of this.items) this.add((mode === "before" ? before : after)(item), 1, COLORS.solid, 1, item.id);
+      for (const item of this.items) {
+        this.add((mode === "before" ? before : after)(item), 1, COLORS.solid, 1, item.id);
+      }
       this.passes = [1];
     } else if (mode === "swipe") {
       for (const item of this.items) {
@@ -252,8 +274,9 @@ export class DiffViewer {
     } else if (mode === "overlay") {
       for (const item of this.items) {
         // only before: removed; only after: added; identical in both: neutral, drawn once
-        if (item.status === "unchanged") this.add(after(item), 1, COLORS.ghost, opacity, item.id);
-        else {
+        if (item.status === "unchanged") {
+          this.add(after(item), 1, COLORS.ghost, opacity, item.id);
+        } else {
           this.add(before(item), 1, COLORS.before, opacity, item.id, false, COLORS.beforeEdge);
           this.add(after(item), 2, COLORS.after, opacity, item.id, false, COLORS.afterEdge);
         }
@@ -262,9 +285,11 @@ export class DiffViewer {
     } else {
       const inFocus = (item: DiffItem) => item.status !== "unchanged" && (focus === null || item.id === focus);
       for (const item of this.items) {
-        if (inFocus(item)) this.addChange(item);
-        else if (!this.assembly || item.printed || this.options.hardware || item.status !== "unchanged")
+        if (inFocus(item)) {
+          this.addChange(item);
+        } else if (!this.assembly || item.printed || this.options.hardware || item.status !== "unchanged") {
           this.add(item.B ?? item.A, 1, COLORS.ghost, this.assembly ? opacity * 0.4 : 0.22, item.id);
+        }
       }
       this.passes = [1, 2];
     }
@@ -274,9 +299,11 @@ export class DiffViewer {
   /** An item's change, drawn on top of the context. */
   private addChange(item: DiffItem): void {
     const id = item.id;
-    if (item.status === "removed") this.add(item.A, 2, COLORS.removed, 1, id);
-    else if (item.status === "added") this.add(item.B, 2, COLORS.added, 1, id);
-    else if (item.status === "moved") {
+    if (item.status === "removed") {
+      this.add(item.A, 2, COLORS.removed, 1, id);
+    } else if (item.status === "added") {
+      this.add(item.B, 2, COLORS.added, 1, id);
+    } else if (item.status === "moved") {
       this.add(item.A, 2, COLORS.removed, 0.3, id);
       this.add(item.B, 2, COLORS.modified, 1, id);
     } else if (this.assembly || !(item.Add || item.Rem)) {
@@ -301,7 +328,9 @@ export class DiffViewer {
     onTop = false,
     edgeColor: string | null = null,
   ): void {
-    if (!tris || tris.length === 0) return;
+    if (!tris || tris.length === 0) {
+      return;
+    }
     const geometry = this.geometry(tris);
     const translucent = opacity < 1;
     const material = new THREE.MeshStandardMaterial({
@@ -388,7 +417,9 @@ export class DiffViewer {
 
   private resize(): void {
     const { clientWidth: width, clientHeight: height } = this.host;
-    if (!width || !height) return;
+    if (!width || !height) {
+      return;
+    }
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.applyView();
@@ -397,33 +428,48 @@ export class DiffViewer {
   private render(): void {
     const width = this.host.clientWidth;
     const height = this.host.clientHeight;
-    if (!width || !height) return;
+    if (!width || !height) {
+      return;
+    }
     const delta = this.clock.getDelta();
-    if (this.helper.animating) this.helper.update(delta);
+    if (this.helper.animating) {
+      this.helper.update(delta);
+    }
     this.controls.update();
     const renderer = this.renderer;
     renderer.setScissorTest(false);
     renderer.clear();
-    this.passes.forEach((pass, index) => {
+    for (const [index, pass] of this.passes.entries()) {
       if (this.swipe) {
         const split = Math.round(this.options.split * width);
         renderer.setScissorTest(true);
-        if (index === 0) renderer.setScissor(0, 0, split, height);
-        else renderer.setScissor(split, 0, width - split, height);
-      } else if (index > 0) renderer.clearDepth();
+        if (index === 0) {
+          renderer.setScissor(0, 0, split, height);
+        } else {
+          renderer.setScissor(split, 0, width - split, height);
+        }
+      } else if (index > 0) {
+        renderer.clearDepth();
+      }
       this.camera.layers.set(pass);
       renderer.render(this.scene, this.camera);
-    });
+    }
     renderer.setScissorTest(false);
     this.camera.layers.set(0);
-    if (this.axis.visible) this.helper.render(renderer);
+    if (this.axis.visible) {
+      this.helper.render(renderer);
+    }
   }
 
   private pointerUp(event: PointerEvent): void {
     const down = this.down;
     this.down = null;
-    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
-    if (this.axis.visible && this.helper.handleClick(event)) return;
+    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) {
+      return;
+    }
+    if (this.axis.visible && this.helper.handleClick(event)) {
+      return;
+    }
     const rect = this.renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -444,8 +490,12 @@ function boxOf(arrays: (Float32Array | null)[]): THREE.Box3 {
   const box = new THREE.Box3();
   const point = new THREE.Vector3();
   for (const array of arrays) {
-    if (!array) continue;
-    for (let i = 0; i < array.length; i += 3) box.expandByPoint(point.set(array[i], array[i + 1], array[i + 2]));
+    if (!array) {
+      continue;
+    }
+    for (let i = 0; i < array.length; i += 3) {
+      box.expandByPoint(point.set(array[i], array[i + 1], array[i + 2]));
+    }
   }
   return box;
 }

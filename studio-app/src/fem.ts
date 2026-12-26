@@ -2,7 +2,7 @@
 // fresh, the latest result's criteria and pictures, and a button that runs the check again.
 
 import { html, nothing, type TemplateResult } from "lit";
-import { femFileUrl, type FemResultData, type FemState } from "./api";
+import { type CriterionData, femFileUrl, type FemResultData, type FemState } from "./api";
 import type { Store } from "./store";
 import { badge, button, message, verdictTone } from "./ui";
 
@@ -11,15 +11,18 @@ const percent = (value: number) => `${Math.round(value * 100)} %`;
 /** The FEM section of a part's panel. */
 export function renderFem(store: Store, partId: string): TemplateResult {
   const state = store.femState(partId);
-  if (!state)
+  if (!state) {
     return html`<h3>FEM</h3>
       <p class="muted"><wa-spinner></wa-spinner> reading the verdict…</p>`;
-  if ("error" in state)
+  }
+  if ("error" in state) {
     return html`<h3>FEM</h3>
       ${message("danger", state.error)}`;
-  if (state.unchecked !== null)
+  }
+  if (state.unchecked !== null) {
     return html`<h3>FEM</h3>
       <p class="muted">No check: ${state.unchecked}.</p>`;
+  }
   const name = state.checked_as;
   return html`
     <h3>FEM</h3>
@@ -32,7 +35,9 @@ export function renderFem(store: Store, partId: string): TemplateResult {
 /** The recorded verdict and whether its inputs changed since. */
 function renderVerdict(state: FemState): TemplateResult {
   const verdict = state.verdict;
-  if (!verdict) return html`<p class="fem-verdict">${badge("Never checked")}</p>`;
+  if (!verdict) {
+    return html`<p class="fem-verdict">${badge("Never checked")}</p>`;
+  }
   return html`
     <p class="fem-verdict">
       ${badge(verdict.verdict, verdictTone(verdict.verdict))}
@@ -94,18 +99,28 @@ function renderNoResult(store: Store, state: FemState): TemplateResult | typeof 
   if (job.state === "finished" && job.part === state.checked_as) {
     return message("danger", "The last check left no result: see its output.");
   }
-  if (!state.verdict) return nothing;
+  if (!state.verdict) {
+    return nothing;
+  }
   return html`<p class="muted">
     No result here to show (results are not committed): run the check for its criteria and pictures.
   </p>`;
 }
 
+/** The criterion that comes closest to its limit, or goes the furthest over it. */
+function governing(criteria: CriterionData[]): CriterionData | null {
+  let top: CriterionData | null = null;
+  for (const criterion of criteria) {
+    if (top === null || criterion.utilization > top.utilization) {
+      top = criterion;
+    }
+  }
+  return top;
+}
+
 /** The latest result: its criteria, failed sanity checks, pictures and report. */
 function renderResult(store: Store, name: string, result: FemResultData): TemplateResult {
-  const top = result.criteria.reduce<FemResultData["criteria"][number] | null>(
-    (best, c) => (best === null || c.utilization > best.utilization ? c : best),
-    null,
-  );
+  const top = governing(result.criteria);
   const failed = result.checks.filter((c) => !c.ok);
   const rank: Record<string, number> = { FAIL: 0, MARGINAL: 1, PASS: 2 }; // the failing ones first
   const criteria = [...result.criteria].sort(
@@ -202,7 +217,7 @@ function renderResult(store: Store, name: string, result: FemResultData): Templa
   `;
 }
 
-function changeOf(result: FemResultData, c: FemResultData["criteria"][number]): string {
+function changeOf(result: FemResultData, c: CriterionData): string {
   const before = result.baseline.utilization?.[`${c.name} (${c.case})`];
   return before === undefined
     ? ""
@@ -227,7 +242,9 @@ export function renderFemDialog(store: Store): TemplateResult {
       .replace(/\.png$/, "")
       .replace(/_/g, " ");
   const step = (by: number) => {
-    if (!shown) return;
+    if (!shown) {
+      return;
+    }
     const at = shown.pictures.indexOf(shown.path);
     store.showFemPicture({
       ...shown,
@@ -240,11 +257,16 @@ export function renderFemDialog(store: Store): TemplateResult {
       label=${shown ? `${shown.name}: ${label(shown.path)}` : "FEM"}
       ?open=${shown !== null}
       @keydown=${(e: KeyboardEvent) => {
-        if (e.key === "ArrowLeft") step(-1);
-        else if (e.key === "ArrowRight") step(1);
+        if (e.key === "ArrowLeft") {
+          step(-1);
+        } else if (e.key === "ArrowRight") {
+          step(1);
+        }
       }}
       @wa-after-hide=${(e: Event) => {
-        if (e.target === e.currentTarget) store.showFemPicture(null);
+        if (e.target === e.currentTarget) {
+          store.showFemPicture(null);
+        }
       }}
     >
       ${

@@ -17,7 +17,7 @@ import "./changes";
 import markUrl from "../design/icons/cadder-mark.svg";
 
 import { html, LitElement, nothing, type TemplateResult } from "lit";
-import { api, type AssemblyInfo, type PartInfo, type SceneData } from "./api";
+import { api, errorText, type AssemblyInfo, type PartInfo, type SceneData } from "./api";
 import { DiffStore } from "./diff";
 import { renderFemDialog } from "./fem";
 import { type AssemblyDetails, renderInfo } from "./info";
@@ -192,20 +192,22 @@ class CadderStudio extends LitElement {
       this.assemblyDetails = this.assemblyAsked = null;
       return;
     }
-    if (this.assemblyDetails && (this.assemblyDetails.name !== scene.name || this.assemblyDetails.path !== path))
+    if (this.assemblyDetails && (this.assemblyDetails.name !== scene.name || this.assemblyDetails.path !== path)) {
       this.assemblyDetails = null;
-    if (scene !== this.loadedScene || (this.assemblyAsked?.scene === scene && this.assemblyAsked.path === path))
+    }
+    if (scene !== this.loadedScene || (this.assemblyAsked?.scene === scene && this.assemblyAsked.path === path)) {
       return;
+    }
     const asked = (this.assemblyAsked = { scene, path });
     const show = (result: AssemblyInfo | { error: string }) => {
-      if (this.assemblyAsked !== asked) return;
+      if (this.assemblyAsked !== asked) {
+        return;
+      }
       this.assemblyDetails = { name: scene.name, path, result };
       this.requestUpdate();
     };
     const values = Object.fromEntries(scene.parameters.map((p) => [p.name, p.value ?? p.default]));
-    api
-      .assemblyInfo(scene.name, values, path)
-      .then(show, (error: unknown) => show({ error: error instanceof Error ? error.message : String(error) }));
+    api.assemblyInfo(scene.name, values, path).then(show, (error: unknown) => show({ error: errorText(error) }));
   }
 
   /** A click in 3D: the deepest node; again (or alt-click) climbs to its parent. */
@@ -238,8 +240,9 @@ class CadderStudio extends LitElement {
   }
 
   private setSection(axis: Axis | null): void {
-    if (axis === null || this.section?.axis === axis) this.section = null;
-    else {
+    if (axis === null || this.section?.axis === axis) {
+      this.section = null;
+    } else {
       const box = this.viewer!.bounds();
       const range: [number, number] = [box.min[axis], box.max[axis]];
       this.section = { axis, range, position: (range[0] + range[1]) / 2 };
@@ -250,34 +253,62 @@ class CadderStudio extends LitElement {
 
   private treeSelected(event: Event): void {
     const item = (event as CustomEvent<{ selection: HTMLElement[] }>).detail.selection[0];
-    if (!item) return;
+    if (!item) {
+      return;
+    }
     const store = this.store;
     const { assembly, subpath, path, part } = item.dataset;
     if (assembly !== undefined && subpath !== undefined) {
       store.show({ type: "assembly", name: assembly }, {}, subpath);
     } else if (assembly !== undefined) {
-      if (store.view.type === "assembly" && store.view.name === assembly) store.select("");
-      else store.show({ type: "assembly", name: assembly });
-    } else if (path !== undefined) store.select(path);
-    else if (part !== undefined) store.show({ type: "part", id: part });
+      if (store.view.type === "assembly" && store.view.name === assembly) {
+        store.select("");
+      } else {
+        store.show({ type: "assembly", name: assembly });
+      }
+    } else if (path !== undefined) {
+      store.select(path);
+    } else if (part !== undefined) {
+      store.show({ type: "part", id: part });
+    }
   }
 
   /** H on a tree row hides its node in the 3D view, or shows it again; Shift+H shows only it, or goes back. */
   private treeKey(event: KeyboardEvent): void {
-    if (event.key.toLowerCase() !== "h" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key.toLowerCase() !== "h" || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
     const path = (event.target as HTMLElement).dataset?.node;
     const node = path === undefined ? null : this.store.nodeAt(path);
-    if (!node) return;
+    if (!node) {
+      return;
+    }
     event.preventDefault();
-    if (event.shiftKey) this.store.toggleOnly(node);
-    else this.store.toggleHidden(node);
+    if (event.shiftKey) {
+      this.store.toggleOnly(node);
+    } else {
+      this.store.toggleHidden(node);
+    }
   }
 
   private treeExpanded(event: Event, open: boolean): void {
     const path = (event.target as HTMLElement).dataset?.path;
-    if (path === undefined) return;
-    if (open) this.tree.expanded.add(path);
-    else this.tree.expanded.delete(path);
+    if (path === undefined) {
+      return;
+    }
+    if (open) {
+      this.tree.expanded.add(path);
+    } else {
+      this.tree.expanded.delete(path);
+    }
+  }
+
+  private showTab(tab: "browse" | "changes"): void {
+    this.tab = tab;
+    if (tab === "changes") {
+      void this.diff.start();
+    }
+    this.requestUpdate();
   }
 
   render(): TemplateResult {
@@ -295,11 +326,7 @@ class CadderStudio extends LitElement {
               { value: "changes", label: "Changes" },
             ] as const,
             this.tab,
-            (tab) => {
-              this.tab = tab;
-              if (tab === "changes") void this.diff.start();
-              this.requestUpdate();
-            },
+            (tab) => this.showTab(tab),
             { nav: true },
           )}
         </nav>
@@ -405,12 +432,16 @@ class CadderStudio extends LitElement {
   /** The Changes tab's diff, marked in the tree: changed parts, assemblies and nodes. */
   private badges(): Badges | undefined {
     const diff = this.diff;
-    if (!diff.data) return undefined;
+    if (!diff.data) {
+      return undefined;
+    }
     const view = this.store.view;
     const nodes: Map<string, string> = view.type === "assembly" ? diff.instanceStatus(view.name) : new Map();
     const inside = new Set<string>();
     for (const path of nodes.keys()) {
-      for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) inside.add(path.slice(0, at));
+      for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) {
+        inside.add(path.slice(0, at));
+      }
     }
     return {
       part: (name) => diff.partStatus(name),
@@ -538,7 +569,9 @@ class CadderStudio extends LitElement {
   /** The model's parameters: a small panel at the bottom left. */
   private renderParameters(): TemplateResult | typeof nothing {
     const scene = this.store.scene;
-    if (!scene || !scene.parameters.length || this.store.view.type !== "assembly") return nothing;
+    if (!scene || !scene.parameters.length || this.store.view.type !== "assembly") {
+      return nothing;
+    }
     const folded = this.layout.state.paramsCollapsed;
     return html`
       <section class="panel params ${folded ? "collapsed" : ""}" aria-label="Parameters">
@@ -576,15 +609,20 @@ class CadderStudio extends LitElement {
     const store = this.store;
     const bed = store.bed();
     const errors = this.fieldErrors;
-    const check = (key: string, text: string, ok: boolean, message: string) => {
-      if (ok || text === "") delete errors[key];
-      else errors[key] = message;
+    const check = (key: string, text: string, ok: boolean, problem: string) => {
+      if (ok || text === "") {
+        delete errors[key];
+      } else {
+        errors[key] = problem;
+      }
       this.requestUpdate();
     };
     const setBed = (index: 0 | 1, value: string) => {
       const next: [number, number] = [...bed];
       next[index] = Number(value);
-      if (next.every((v) => v > 0)) store.updateSettings({ bedMm: next });
+      if (next.every((v) => v > 0)) {
+        store.updateSettings({ bedMm: next });
+      }
     };
     const group = (title: string, reset: () => void, resetText: string, atDefault: boolean) =>
       html` <div class="group-head">
@@ -602,18 +640,24 @@ class CadderStudio extends LitElement {
         distance=${this.popoverDistance()}
         ?open=${this.settingsOpen}
         @wa-show=${(e: Event) => {
-          if (e.target !== e.currentTarget) return;
+          if (e.target !== e.currentTarget) {
+            return;
+          }
           this.settingsOpen = true;
           this.requestUpdate();
         }}
         @wa-after-show=${() => this.querySelector<HTMLElement>("#settings-popover [aria-checked='true'], #settings-popover input")?.focus()}
         @wa-hide=${(e: Event) => {
-          if (e.target !== e.currentTarget) return;
+          if (e.target !== e.currentTarget) {
+            return;
+          }
           this.settingsOpen = false;
           this.requestUpdate();
         }}
         @wa-after-hide=${(e: Event) => {
-          if (e.target !== e.currentTarget) return;
+          if (e.target !== e.currentTarget) {
+            return;
+          }
           this.fieldErrors = {}; // an invalid value is gone: the fields show the stored values again
           this.requestUpdate();
           this.querySelector<HTMLElement>("#settings-cog")?.focus();
@@ -649,8 +693,9 @@ class CadderStudio extends LitElement {
               value: store.height() === null ? "" : String(store.height()),
               error: errors.height,
               onChange: (text) => {
-                if (text === "" || Number(text) > 0)
+                if (text === "" || Number(text) > 0) {
                   store.updateSettings({ heightMm: text === "" ? null : Number(text) });
+                }
               },
               onBlur: (v) => check("height", v, Number(v) > 0, "Enter a height above 0, or leave it empty."),
             })}
@@ -669,7 +714,9 @@ class CadderStudio extends LitElement {
               value: String(store.settings.gapMm),
               error: errors.gap,
               onChange: (text) => {
-                if (Number(text) >= 0) store.updateSettings({ gapMm: Number(text) });
+                if (Number(text) >= 0) {
+                  store.updateSettings({ gapMm: Number(text) });
+                }
               },
               onBlur: (v) => check("gap", v, Number(v) >= 0, "Enter a gap of 0 or more."),
             })}
@@ -685,10 +732,11 @@ class CadderStudio extends LitElement {
 function renderError(error: string): TemplateResult {
   const lines = error.trimEnd().split("\n");
   const at = lines.findIndex((line) => line.startsWith("Traceback"));
-  if (at < 0)
+  if (at < 0) {
     return html`<div class="error">
       ${message("danger", html`<strong>Error</strong>`, html`<pre>${error}</pre>`)}
     </div>`;
+  }
   const what = lines.slice(0, at).join("\n").replace(/:$/, "");
   return html`<div class="error">
     ${message(

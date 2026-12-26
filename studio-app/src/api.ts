@@ -236,10 +236,15 @@ export class ApiError extends Error {
   }
 }
 
+/** What went wrong, in words: a caught value's message. */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function request(url: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(url, init);
   if (!response.ok) {
-    let detail = response.statusText;
+    let detail: unknown = response.statusText;
     try {
       detail = (await response.json()).detail ?? detail;
     } catch {
@@ -250,7 +255,8 @@ async function request(url: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-async function json<T>(url: string, init?: RequestInit): Promise<T> {
+/** The JSON answer of the server at `url`; an ApiError if it fails. */
+export async function json<T>(url: string, init?: RequestInit): Promise<T> {
   return (await request(url, init)).json() as Promise<T>;
 }
 
@@ -298,7 +304,9 @@ export function platesUrl(query: PlatesQuery, file: "plates" | "plates.zip"): st
     bed: query.bed.join("x"),
     gap: String(query.gap),
   });
-  if (query.height !== null) search.set("height", String(query.height));
+  if (query.height !== null) {
+    search.set("height", String(query.height));
+  }
   return `api/assembly/${encodeURIComponent(query.name)}/${file}?${search}`;
 }
 
@@ -319,7 +327,9 @@ export interface MeshData {
 /** Decode the server's binary mesh (scene.mesh_bytes). */
 export function decodeMesh(buffer: ArrayBuffer): MeshData {
   const magic = new TextDecoder().decode(new Uint8Array(buffer, 0, 4));
-  if (magic !== "CDM1") throw new Error(`not a cadder mesh (${magic})`);
+  if (magic !== "CDM1") {
+    throw new Error(`not a cadder mesh (${magic})`);
+  }
   const [vertices, triangles, colors] = new Uint32Array(buffer, 4, 3);
   let offset = 16;
   const positions = new Float32Array(buffer, offset, vertices * 3);
