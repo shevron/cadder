@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| **State** | **DRAFT** |
-| **Version** | 0.3 |
+| **State** | **ACCEPTED** |
+| **Version** | 1.0 |
 | **Created** | 2026-12-24 |
 | **Updated** | 2026-12-26 |
 | **Decisions** | Builds on C10 (materials) and would change the estimate of C14 (memory pool) ([`decisions.md`](../decisions.md)) |
 
 **Contents:** [Problem](#problem) · [Proposal](#proposal) · [Specification API](#specification-api) ·
 [Solving](#solving) · [Verdict](#verdict) · [Validation](#validation) · [Cost](#cost) ·
-[Not covered](#not-covered) · [Order of work](#order-of-work) · [Open questions](#open-questions)
+[Not covered](#not-covered) · [Order of work](#order-of-work) · [Settled questions](#settled-questions)
 
 ## Problem
 
@@ -72,8 +72,10 @@ RigidTiltLimit("stays_put", "box", 5.0, axis, load_cases=("crash",), permanent=T
 - **`permanent`** on the displacement and rigid limits: judged after unloading. Without it a limit is judged
   under load.
 - **A yielding case is judged only by limits that name it.** Limits with empty `load_cases` and
-  `default_displacement_limit_mm` are stiffness limits for normal use. It needs at least one permanent limit:
-  what "still works" means is the part's to say.
+  `default_displacement_limit_mm` are stiffness limits for normal use.
+- **A permanent limit is optional.** What "still works" means is the part's to say. Without one, the report and the
+  summary say that the shape the part keeps was not judged. Near collapse the strain limit guards little
+  ([below](#the-strain-limit)), so a case should have one wherever the shape matters.
 - **`load_basis` is required:** why a static load stands for the real one ([below](#a-crash-is-not-a-static-load)).
 - **`then` is required, but may be empty.** It names load cases of the same spec. When it is empty, the report
   says that nothing shows the bent part still holds.
@@ -125,8 +127,8 @@ cadder doesn't compute it. The report repeats the basis next to the verdict.
   support 5 % peak strain at the surface of a bent wall.
 - **In bending the limit guards little by itself.** With a flat curve, going from 0.65 % to 5 % plastic strain
   raises the moment by 0.7 %: between the two the part is close to collapse, and a little more load bends it a lot.
-  There the permanent limits and reaching the full load decide, and the assumed hardening matters more than the
-  strain limit.
+  There the permanent limits, if the case has any, and reaching the full load decide, and the assumed hardening
+  matters more than the strain limit.
 - **Formed bends have used up part of their ductility.** Bending a sheet to an inner radius equal to its thickness
   strains the outer fiber by about 33 % (t/2 over the mid-surface radius 1.5 t). Cold work raises the yield
   strength and lowers the elongation left. Welds and their heat-affected zones differ from the sheet as well. A case
@@ -195,9 +197,10 @@ Elastic cases keep today's search. The draft on
 but not yielding cases: it reuses the matrix that CalculiX built once, and with plasticity the matrix changes in
 each iteration.
 
-Still to be settled by tests: the spring stiffness of a rigid support, a
+**Not tested yet,** and settled by a spike before this part is built: the spring stiffness of a rigid support, a
 part held by push-only supports alone once unloaded (a very weak tension branch keeps the system
-solvable), play, radial springs, preload followed by unloading, and body accelerations across steps.
+solvable), play, radial springs, and preload followed by unloading. Until it is built, a yielding case of a part with
+push-only supports or preload is a spec error.
 
 ## Verdict
 
@@ -221,8 +224,9 @@ It is **INCONCLUSIVE** when a sanity check fails:
   CalculiX stopped. That can be collapse or a numerical failure, which the solver doesn't tell apart.
 - **Balance of forces** in each loaded step.
 - **Two meshes disagree.** Always two, without the 0.6 to 1.6 band: a coarse mesh can miss yielding
-  altogether. Proposed: the permanent displacement changes by more than 10 % of its limit, or the plastic
-  strain by more than 20 % of its limit.
+  altogether. They disagree when a permanent displacement changes by more than 10 % of its limit, or the plastic
+  strain by more than 20 % of its limit. In a case without a permanent limit, the part's largest permanent
+  displacement may change by 10 % of its largest displacement under load.
 - **A spot whose factored *linear* stress exceeds yield has fewer than two elements across the wall.** The linear
   stress decides, not the plastic result: a coarse mesh may show no yielding to check. A C3D10's
   integration points lie 0.138 of its height below the surface, so in bending one element through the wall sees no
@@ -306,7 +310,8 @@ section and a circular arc. It also covers a curve of several points:
 its bent shape, as elastic theory gives, with no more plastic strain.
 
 Further tests: the propped cantilever against its hand value; a yielding case below yield equals the linear
-result; a spec without a curve or a factor is refused; a one-element wall is INCONCLUSIVE.
+result; a spec without a curve or a factor is refused; a body acceleration that is
+applied, removed and applied again gives the right reactions in each step; a one-element wall is INCONCLUSIVE.
 
 ## Cost
 
@@ -346,30 +351,28 @@ strain, `NLGEOM` with automatic increments, 3 and 4 elements through the thickne
 ## Order of work
 
 1. Material curve, specification, the plastic run (load, unload, the cases of `then`) with rigid supports and rigid
-   bodies, criteria, report, the validation tests.
-2. Push-only supports as springs, then preload.
+   bodies, criteria, report, the validation tests. Push-only supports and preload are refused.
+2. A spike on what is [not tested yet](#push-only-supports) of push-only supports. Then those supports as springs, and
+   preload.
 
-Part 1 alone doesn't cover a part resting on a base; if part 2 slips, the RFC is split.
+Part 1 alone doesn't cover a part resting on a base. If the spike fails or part 2 slips, the RFC is split.
 
-## Open questions
+## Settled questions
 
-For the owner; the recommendation is what the text above assumes.
-
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | Does a yielding case's safety factor multiply the loads, with no default? | Yes; EN 1993-1-5 C.7 and C.9 also put the factor on the loads |
-| 2 | A default plastic strain limit? EN 1993-1-5 C.8 recommends 5 % principal membrane strain, another measure than a peak equivalent strain | None; each part states its own, with its source, and lower ones for bends and welds |
-| 3 | May a material without a curve be taken as perfectly plastic? | No: the curve is stated, however flat |
-| 4 | Full load not reached: INCONCLUSIVE or FAIL? | INCONCLUSIVE, with the share reached |
-| 5 | Are the mesh agreement tolerances (10 % and 20 % of the limits) acceptable? | Yes, revisit after real parts |
-| 6 | Is bending shown by a `yields` field, or a new verdict such as `PASS_BENT`? | The field |
-| 7 | Must a yielding case have a permanent limit? | Yes |
-| 8 | Is the cost acceptable, or should the second mesh refine only where the part yielded? | Accept at first; refine locally if real parts are too slow |
-
-**Settled by the owner** (2026-12-26), as the text above has it:
+Answered by the owner on 2026-12-26; the text above follows the answers.
 
 | Question | Answer |
 |---|---|
+| What does a yielding case's safety factor act on? | The loads, as in EN 1993-1-5 C.7 and C.9. No default |
+| A default plastic strain limit? | None; each case states its own, with its source, and lower ones for bends and welds |
+| May a material without a curve be taken as perfectly plastic? | No: the curve is stated, however flat |
+| Full load not reached: INCONCLUSIVE or FAIL? | INCONCLUSIVE, with the share reached |
+| How closely must the two meshes agree? | 10 % of the permanent limit and 20 % of the strain limit; revisit after real parts |
+| Is bending shown by a `yields` field, or by a new verdict? | The field |
+| Must a yielding case have a permanent limit? | No. Without one, the report says that the final shape wasn't judged |
+| Is the cost acceptable? | Yes, for now. Refine only where the part yielded if real parts are too slow |
 | Must a yielding case name the load cases that the bent part still carries (`then`)? | It must say; an empty list is allowed, and the report points it out |
 | Which factor do the cases of `then` get? | The yielding case's, not their own, which is meant for stress |
 | Is stating the pulse in words (`load_basis`) enough? | Yes. cadder computes no dynamic factor: that needs the part's period, which it doesn't calculate |
+| How is plastic strain near a support judged? | As a hinge, with nothing excluded, if the yielding reaches through the wall |
+| Are the untested push-only supports part of this RFC? | Yes, as part 2, after a spike |
