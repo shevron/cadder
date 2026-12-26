@@ -6,7 +6,7 @@ import math
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
@@ -154,17 +154,37 @@ ATTEMPTS = (
 
 
 @dataclass(frozen=True)
+class FineBox:
+    """A box with an element size of its own (beside the bond ``label``)."""
+
+    label: str
+    low: Vec3
+    high: Vec3
+    size: float
+
+
+@dataclass(frozen=True)
 class SizeField:
-    """Element size: ``near`` inside the boxes (and a transition around them), ``far`` elsewhere."""
+    """Element size: ``near`` inside the boxes (and a transition around them), ``far`` elsewhere, and
+    in each of the ``finer`` boxes its own size."""
 
     near: float
     far: float
     boxes: tuple[tuple[Vec3, Vec3], ...] = ()
     transition: float = 0.0
+    finer: tuple[FineBox, ...] = ()
 
     def scaled(self, factor: float) -> SizeField:
         """The same field with every size multiplied by ``factor``."""
-        return SizeField(self.near * factor, self.far * factor, self.boxes, self.transition)
+        finer = tuple(replace(box, size=box.size * factor) for box in self.finer)
+        return SizeField(self.near * factor, self.far * factor, self.boxes, self.transition, finer)
+
+    @property
+    def sized_boxes(self) -> list[tuple[Vec3, Vec3, float, float]]:
+        """All the boxes: their corners, element size and the width of the transition around them."""
+        return [(low, high, self.near, self.transition) for low, high in self.boxes] + [
+            (box.low, box.high, box.size, 3 * box.size) for box in self.finer
+        ]
 
 
 def write_patches(stl: Path, dest: Path) -> None:
@@ -204,20 +224,21 @@ def write_geo(source: Path, field: SizeField, geo: Path, algorithm: int = 1, pat
         "Mesh.MeshSizeFromPoints = 0;",
         "Mesh.MeshSizeFromCurvature = 0;",
         f"Mesh.MeshSizeMax = {field.far};",
-        f"Mesh.MeshSizeMin = {field.near / 2};",
+        f"Mesh.MeshSizeMin = {min([field.near, *(box.size for box in field.finer)]) / 2};",
     ]
-    if field.boxes:
-        for i, (low, high) in enumerate(field.boxes, start=1):
+    boxes = field.sized_boxes
+    if boxes:
+        for i, (low, high, size, transition) in enumerate(boxes, start=1):
             lines += [
                 f"Field[{i}] = Box;",
-                f"Field[{i}].VIn = {field.near};",
+                f"Field[{i}].VIn = {size};",
                 f"Field[{i}].VOut = {field.far};",
                 f"Field[{i}].XMin = {low[0]}; Field[{i}].XMax = {high[0]};",
                 f"Field[{i}].YMin = {low[1]}; Field[{i}].YMax = {high[1]};",
                 f"Field[{i}].ZMin = {low[2]}; Field[{i}].ZMax = {high[2]};",
-                f"Field[{i}].Thickness = {field.transition};",
+                f"Field[{i}].Thickness = {transition};",
             ]
-        last = len(field.boxes) + 1
+        last = len(boxes) + 1
         ids = ", ".join(str(i) for i in range(1, last))
         lines += [f"Field[{last}] = Min;", f"Field[{last}].FieldsList = {{{ids}}};"]
         lines.append(f"Background Field = {last};")
@@ -318,8 +339,10 @@ def _mesh_tetwild(stl: Path, field: SizeField, workdir: Path, name: str) -> Mesh
                 "out": str(out.resolve()),
                 "near": field.near * TETWILD_SIZE_FACTOR,
                 "far": field.far * TETWILD_SIZE_FACTOR,
-                "boxes": [[list(low), list(high)] for low, high in field.boxes],
-                "transition": field.transition * TETWILD_SIZE_FACTOR,
+                "boxes": [
+                    [list(low), list(high), size * TETWILD_SIZE_FACTOR, transition * TETWILD_SIZE_FACTOR]
+                    for low, high, size, transition in field.sized_boxes
+                ],
             }
         )
     )

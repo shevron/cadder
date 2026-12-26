@@ -47,24 +47,22 @@ def background_grid(
     high: NDArray[np.float64],
     near: float,
     far: float,
-    boxes: list[tuple[list[float], list[float]]],
-    transition: float,
+    boxes: list[tuple[list[float], list[float], float, float]],
 ) -> tuple[NDArray[np.float64], NDArray[np.int32], NDArray[np.float64]]:
     """The size field as fTetWild takes it: a grid of tetrahedra (hexahedra split in six) over
-    ``low``-``high`` with the edge length at each point: ``near`` in the boxes, rising linearly to
-    ``far`` over ``transition`` around them (as gmsh's Box field does)."""
+    ``low``-``high`` with the edge length at each point: its own in each of the ``boxes``
+    (corners, size, transition), rising linearly to ``far`` over the transition around it (as gmsh's
+    Box field does); the grid is no finer than ``near``."""
     spacing = max(near, float((high - low).max()) / (GRID_POINTS - 1))
     counts = np.maximum(2, np.ceil((high - low) / spacing).astype(int) + 1)
     axes = [np.linspace(low[i], high[i], counts[i]) for i in range(3)]
     points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
-    distance = np.full(len(points), np.inf)
-    for box_low, box_high in boxes:
+    values = np.full(len(points), far)
+    for box_low, box_high, size, transition in boxes:
         outside = np.maximum(np.maximum(np.array(box_low) - points, points - np.array(box_high)), 0)
-        distance = np.minimum(distance, np.linalg.norm(outside, axis=1))
-    if transition > 0:
-        values = near + (far - near) * np.clip(distance / transition, 0, 1)
-    else:
-        values = np.where(distance <= 0, near, far)
+        distance = np.linalg.norm(outside, axis=1)
+        share = np.clip(distance / transition, 0, 1) if transition > 0 else distance > 0
+        values = np.minimum(values, size + (far - size) * share)
     index = np.arange(len(points)).reshape(tuple(counts))
     corners = [
         index[i : counts[0] - 1 + i, j : counts[1] - 1 + j, k : counts[2] - 1 + k].ravel()
@@ -82,9 +80,7 @@ def tetrahedralize(request: dict[str, Any]) -> tuple[NDArray[np.float64], NDArra
     boxes = request["boxes"]
     grid: tuple[NDArray[np.float64], NDArray[np.int32], NDArray[np.float64]]
     if boxes:
-        grid = background_grid(
-            points.min(axis=0) - far, points.max(axis=0) + far, near, far, boxes, float(request["transition"])
-        )
+        grid = background_grid(points.min(axis=0) - far, points.max(axis=0) + far, near, far, boxes)
     else:
         grid = np.empty((0, 3)), np.empty((0, 4), dtype=np.int32), np.empty(0)
     nodes, tets = _wrapper().tetrahedralize_mesh(

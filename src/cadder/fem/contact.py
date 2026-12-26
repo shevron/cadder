@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from cadder.assembly.bonded import Contact
 from cadder.fem import applied
 from cadder.fem.ccx import BOND_TOLERANCE_MM, BondTie, ContactJoint, Fastened, Gap, RigidTie, Supports, local_axes
-from cadder.fem.mesh import Mesh, TriFace, shape_functions
+from cadder.fem.mesh import Mesh, TriFace, patch_edge_nodes, shape_functions
 from cadder.regions import Region
 from cadder.types import Vec3
 
@@ -111,9 +111,9 @@ def facet_gap(mesh: Mesh, faces: Sequence[TriFace]) -> float:
 
 
 def nodes_on(
-    mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], region: Region, tolerance: float
+    mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], region: Region | None, tolerance: float
 ) -> frozenset[int]:
-    """The nodes of ``faces`` inside ``region`` that lie on one of the ``opposite`` faces, within
+    """The nodes of ``faces`` inside ``region`` (``None``: anywhere) that lie on one of the ``opposite`` faces, within
     ``tolerance`` (mm): not those beyond its edge."""
     normal: dict[int, NDArray[np.float64]] = {}
     for face in faces:
@@ -125,7 +125,31 @@ def nodes_on(
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-300)
     corners = np.array([[mesh.nodes[n] for n in f.nodes[:3]] for f in opposite]).reshape(-1, 3, 3)
     on, _ = project(points, normals, corners, np.array([f.normal for f in opposite]).reshape(-1, 3), tolerance)
-    return frozenset(nodes[i] for i in np.flatnonzero((on >= 0) & region.contains_points(points)))
+    inside = on >= 0
+    if region is not None:
+        inside &= region.contains_points(points)
+    return frozenset(nodes[i] for i in np.flatnonzero(inside))
+
+
+def bond_outline(
+    mesh: Mesh, sides: Sequence[tuple[Sequence[TriFace], Sequence[TriFace]]], tolerance: float
+) -> frozenset[int]:
+    """The nodes on the edge of the faces that two members share. ``sides`` are each member's bonded
+    faces with the whole surface of the other one. The bonded faces of a mesh reach up to an element
+    past that edge where it crosses them; such nodes are on no face of the other member and don't count."""
+    found: frozenset[int] = frozenset()
+    for faces, opposite in sides:
+        edge = patch_edge_nodes(faces)
+        points = np.array([mesh.nodes[n] for n in edge]).reshape(-1, 3)
+        corners = np.array([[mesh.nodes[n] for n in f.nodes[:3]] for f in opposite]).reshape(-1, 3, 3)
+        if not len(points) or not len(corners):
+            continue
+        near = (corners.max(axis=1) >= points.min(axis=0) - tolerance) & (
+            corners.min(axis=1) <= points.max(axis=0) + tolerance
+        )
+        close = [opposite[i] for i in np.flatnonzero(near.all(axis=1)).tolist()]
+        found |= edge & nodes_on(mesh, faces, close, None, tolerance)
+    return found
 
 
 def _mid_edges(faces: Sequence[TriFace]) -> tuple[list[int], NDArray[np.float64], NDArray[np.float64]]:

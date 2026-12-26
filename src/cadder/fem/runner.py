@@ -9,6 +9,7 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -32,10 +33,11 @@ from cadder.fem.ccx import (
     scaled_limit,
     size_limit,
 )
-from cadder.fem.contact import contact_joint, facet_gap, facing, nodes_on
+from cadder.fem.contact import bond_outline, contact_joint, facet_gap, facing, nodes_on
 from cadder.fem.evaluate import (
     Status,
     Strengths,
+    StressResult,
     displacement_value,
     near_nodes,
     status_for,
@@ -49,6 +51,7 @@ from cadder.fem.mesh import (
     GMSH,
     GMSH_COLLAPSED,
     TETWILD,
+    FineBox,
     Mesh,
     SizeField,
     TriFace,
@@ -63,7 +66,7 @@ from cadder.fem.mobility import Members, mechanism, moving_members
 from cadder.fem.quick import quick_refusal
 from cadder.fem.report import geometry_hash, markdown, update_verdicts
 from cadder.fem.result import Check, Criterion, FemResult, criterion_key
-from cadder.fem.solve import Forces, Solved, solve_cases
+from cadder.fem.solve import FixedEdge, Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl, read_triangles
 from cadder.fem.summary import block, elapsed_text
 from cadder.fem.viz import node_utilization, render, write_case_data
@@ -76,6 +79,10 @@ from cadder.types import Axes, Matrix, Vec3
 MAX_FACET_GAP_MM = 1.0
 #: The fewest nodes that stand for a bond, and the least share of those where the members lie over each other.
 MIN_TIED_NODES, MIN_TIED_SHARE = 3, 0.5
+#: Beside a bond that says how far from it strength is judged: the element size asked for, and the
+#: largest the mesh may have, as shares of that distance. With half a wall's thickness as the distance,
+#: the latter is 0.4 of the thickness.
+SHARE_OF_DISTANCE, MAX_SHARE_OF_DISTANCE = 1 / 1.5, 0.8
 #: How much finer the second mesh of the convergence check is.
 REFINEMENT = 1.6
 #: Allowed change of the external work (compliance) between the two meshes.
@@ -244,9 +251,41 @@ def _refuse_loose_bond(
     over = nodes_on(mesh, *((first, second) if tie_first else (second, first)), bond.region, widest)
     if len(tied) < max(MIN_TIED_NODES, MIN_TIED_SHARE * len(over)):
         raise applied.CoarseMeshError(
-            f"bond {meeting.label}: only {len(tied)} of the {len(over)} nodes where the members lie over each other are "
-            "close enough to be tied: use a finer mesh, or close the gap between the members' faces"
+            f"bond {meeting.label}: only {len(tied)} of the {len(over)} nodes where the members lie over each other "
+            "are close enough to be tied: use a finer mesh, or close the gap between the members' faces"
         )
+
+
+def _fixed_edge(
+    subject: Subject, mesh: Mesh, views: Sequence[Mesh], size_fields: Sequence[SizeField], meeting: Meeting[Bond]
+) -> FixedEdge:
+    """The edge of a bond that says how far from it strength is judged."""
+    names = [piece.name for piece in subject.pieces]
+    distance = meeting.joint.judged_from_mm
+    assert distance is not None
+    pair = [names.index(meeting.joint.first), names.index(meeting.joint.second)]
+    one, other = (views[index] for index in pair)
+    outline = bond_outline(mesh, ((meeting.first, other.faces), (meeting.second, one.faces)), meeting.tolerance)
+    sizes = [box.size for index in pair for box in size_fields[index].finer if box.label == meeting.label]
+    measured = max(_face_size_near(view, mesh, outline, distance) for view in (one, other))
+    return FixedEdge((meeting.joint.first, meeting.joint.second), distance, outline, max(sizes), measured)
+
+
+def _face_size_near(view: Mesh, mesh: Mesh, outline: frozenset[int], distance: float) -> float:
+    """The mean edge length of the surface faces of ``view`` within ``distance`` of the ``outline``'s
+    nodes (0 if there are none)."""
+    if not outline:
+        return 0.0
+    points = np.array([mesh.nodes[n] for n in outline])
+    corners = view.face_corners
+    centers = corners.mean(axis=1)
+    low, high = points.min(axis=0) - distance, points.max(axis=0) + distance
+    index = np.flatnonzero(((centers >= low) & (centers <= high)).all(axis=1))
+    close = [i for i in index if np.linalg.norm(points - centers[i], axis=1).min() <= distance]
+    if not close:
+        return 0.0
+    chosen = corners[close]
+    return float(np.linalg.norm(chosen - np.roll(chosen, 1, axis=1), axis=2).mean())
 
 
 def _contact_joints(
@@ -346,6 +385,11 @@ def _mesh_and_solve(
         solved.bonded = {f"bond {m.label}": (m.first, m.second) for m in bonded}
         solved.touching = {f"contact {m.label}": (m.first, m.second) for m in touching}
         solved.tied_nodes = {f"bond {m.label}": len(tie.nodes) for m, tie in zip(bonded, bond_ties, strict=True)}
+        solved.fixed_edges = {
+            f"bond {m.label}": _fixed_edge(subject, mesh, views, size_fields, m)
+            for m in bonded
+            if m.joint.judged_from_mm is not None
+        }
         return solved
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
@@ -481,11 +525,16 @@ def _held_cylinders(spec: FemSpec) -> dict[str, Cylinder]:
     return held
 
 
-def _unjudged(spec: FemSpec, mesh: Mesh, edges: dict[str, set[int]], size: float) -> set[int]:
-    """Nodes within 1.5 element sizes ``size`` of a patch's outline (``edges``) or of a cylinder
-    that holds the part rigidly (inside it too): stress peaks there are artifacts."""
-    radius = 1.5 * size
-    found = near_nodes(mesh, set().union(*edges.values()), radius)
+def _unjudged(
+    spec: FemSpec, mesh: Mesh, edges: dict[str, set[int]], size: float, distances: Mapping[str, float] | None = None
+) -> set[int]:
+    """Nodes within 1.5 element sizes ``size`` of a patch's outline (``edges``; within its own distance
+    if ``distances`` has one) or of a cylinder that holds the part rigidly (inside it too): stress peaks
+    there are artifacts."""
+    radius, distances = 1.5 * size, distances or {}
+    found = near_nodes(mesh, set().union(*(e for label, e in edges.items() if label not in distances)), radius)
+    for label, distance in distances.items():
+        found |= near_nodes(mesh, edges[label], distance)
     held = _held_cylinders(spec)
     if held:
         ids = np.fromiter(mesh.nodes, dtype=np.int64, count=len(mesh.nodes))
@@ -499,7 +548,62 @@ def _excluded_nodes(spec: FemSpec, solved: Solved, case: str, size: float) -> se
     """Nodes near the edges of loaded, supported (push-only ones: of their contact) and bonded
     patches, and near cylinders that hold the part rigidly, within 1.5 element sizes ``size``:
     stress peaks there are artifacts."""
-    return _unjudged(spec, solved.mesh, _patch_edges(spec, solved, case), size)
+    edges, distances = _judged_edges(solved, _patch_edges(spec, solved, case))
+    return _unjudged(spec, solved.mesh, edges, size, distances)
+
+
+def _judged_edges(solved: Solved, edges: dict[str, set[int]]) -> tuple[dict[str, set[int]], dict[str, float]]:
+    """The patches' outlines (``edges``) with the exact ones of the bonds that say how far from them
+    strength is judged, and those distances."""
+    fixed = solved.fixed_edges
+    return edges | {label: set(edge.outline) for label, edge in fixed.items()}, {
+        label: edge.distance for label, edge in fixed.items()
+    }
+
+
+def _usual_strip_note(
+    spec: FemSpec,
+    solved: Solved,
+    member: str,
+    size: float,
+    edges: dict[str, set[int]],
+    judge: Callable[[set[int]], StressResult],
+    safety_factor: float,
+) -> str:
+    """For a member with a bond that says how far from it strength is judged: that distance, and the
+    utilization with the usual 1.5 element sizes left out instead."""
+    own = {label: edge for label, edge in solved.fixed_edges.items() if member in edge.members}
+    if not own:
+        return ""
+    strips = {label: 1.5 * edge.size for label, edge in solved.fixed_edges.items()}
+    usual = judge(_unjudged(spec, solved.mesh, edges, size, strips))
+    x, y, z = (round(c, 1) for c in solved.mesh.nodes[usual.robust_node])
+    at: dict[float, list[str]] = {}
+    for label, edge in own.items():
+        at.setdefault(edge.distance, []).append(label)
+    beside = " and ".join(
+        f"{distance:g} mm beside {labels[0] if len(labels) == 1 else f'{len(labels)} bonds'}"
+        for distance, labels in at.items()
+    )
+    widths = ", ".join(dict.fromkeys(f"{strips[label]:.2g} mm" for label in own))
+    return (
+        f"; judged from {beside}: with the usual 1.5 element sizes ({widths}) left out it would be "
+        f"{usual.robust * safety_factor:.0%}, at {(x, y, z)}"
+    )
+
+
+def _bond_mesh_checks(groups: Sequence[Judged]) -> list[Check]:
+    """The elements beside each bond with a distance of its own must be small enough for it."""
+    return [
+        Check(
+            f"mesh beside {label}" + (f"/{group.tag}" if len(groups) > 1 else ""),
+            edge.measured <= MAX_SHARE_OF_DISTANCE * edge.distance,
+            f"elements of {edge.measured:.2g} mm, at most {MAX_SHARE_OF_DISTANCE * edge.distance:.2g} mm for strength "
+            f"judged from {edge.distance:g} mm",
+        )
+        for group in groups
+        for label, edge in group.solved.fixed_edges.items()
+    ]
 
 
 def _nearest_patch(
@@ -563,15 +667,26 @@ class RunOptions:
 
 
 def _size_field(
-    spec: FemSpec, own_size: float | None, extent: float, options: RunOptions, fastenings: Sequence[Region] = ()
+    spec: FemSpec,
+    own_size: float | None,
+    extent: float,
+    options: RunOptions,
+    fastenings: Sequence[Region] = (),
+    bonds: Mapping[str, Bond] | None = None,
 ) -> SizeField:
     """Element sizes of a piece: fine near the loads, supports and ``fastenings``, coarser elsewhere. ``own_size``
-    is a bonded member's own size near loads (``None``: the spec's)."""
+    is a bonded member's own size near loads (``None``: the spec's). Beside those of its ``bonds`` (by
+    label) that say how far from them strength is judged, the elements suit that distance, in a quick run too."""
     spec_size = own_size or spec.mesh_size_mm
     default = SMALL_PART_SIZE if extent <= SMALL_PART_LIMIT else LARGE_PART_SIZE
     near = options.size or (spec_size or default) * (QUICK_COARSENING if options.quick else 1)
+    finer = tuple(
+        _box_beside(label, bond.region, bond.judged_from_mm, near)
+        for label, bond in (bonds or {}).items()
+        if bond.judged_from_mm is not None
+    )
     if not options.graded:
-        return SizeField(near, near)
+        return SizeField(near, near, finer=finer)
     far = GRADING * near if spec_size else min(GRADING * near, MAX_FAR_SIZE)
     margin = 2 * near
     boxes = []
@@ -583,7 +698,19 @@ def _size_field(
                 (high[0] + margin, high[1] + margin, high[2] + margin),
             )
         )
-    return SizeField(near, far, tuple(boxes), transition=3 * near)
+    return SizeField(near, far, tuple(boxes), transition=3 * near, finer=finer)
+
+
+def _box_beside(label: str, region: Region, distance: float, near: float) -> FineBox:
+    """The box where the mesh suits judging strength from ``distance`` of a bond in ``region``."""
+    low, high = region.bounds()
+    margin = 2 * distance
+    return FineBox(
+        label,
+        (low[0] - margin, low[1] - margin, low[2] - margin),
+        (high[0] + margin, high[1] + margin, high[2] + margin),
+        min(near, SHARE_OF_DISTANCE * distance),
+    )
 
 
 def _strength_name(subject: Subject, piece: Piece, case: str) -> str:
@@ -605,14 +732,16 @@ def _judge(
     mesh = solved.mesh
     rows = []
     for case in spec.load_cases if cases is None else cases:
-        edges = _patch_edges(spec, solved, case.name)
+        usual_edges = _patch_edges(spec, solved, case.name)
+        edges, distances = _judged_edges(solved, usual_edges)
         safety_factor = case.safety_factor or spec.safety_factor
         run = solved.results[case.name]
         for index, piece in enumerate(subject.pieces):
             view = solved.views[index]
-            excluded = _unjudged(spec, mesh, edges, view.size)
+            excluded = _unjudged(spec, mesh, edges, view.size, distances)
             allow = _strengths(piece.part, case.sustained)
-            stresses = stress_result(view, _piece_stress(solved, index, case.name), piece.axis, allow, excluded)
+            judge = partial(stress_result, view, _piece_stress(solved, index, case.name), piece.axis, allow)
+            stresses = judge(excluded)
             util = stresses.robust * safety_factor
             status = status_for(util)
             note, mesh_change = "", None
@@ -634,6 +763,7 @@ def _judge(
                 note += f"; peak stress changed {drift:+.0%} from the first mesh"
                 if abs(drift) > 0.25:
                     note += " (sharp-corner singularity likely: judge with care)"
+            note += _usual_strip_note(spec, solved, piece.name, view.size, usual_edges, judge, safety_factor)
             where = tuple(round(c, 1) for c in mesh.nodes[stresses.robust_node])
             components = _stress_detail(
                 run.stress[stresses.robust_node], piece.axis, allow, stresses.robust_section_mean
@@ -1020,6 +1150,11 @@ def analyze(
             max(c.bbox[1][i] - c.bbox[0][i] for i in range(3)),
             options,
             [f.region for c in subject.contacts if piece.name in (c.first, c.second) for f in c.fastenings],
+            {
+                label: bond
+                for label, bond in zip(joint_labels(subject.bonds), subject.bonds, strict=True)
+                if piece.name in (bond.first, bond.second)
+            },
         )
         for piece, c in zip(subject.pieces, cleans, strict=True)
     ]
@@ -1084,6 +1219,7 @@ def analyze(
     result.criteria = criteria
     result.notes += _case_notes(spec, groups)
     result.checks += [check for group in groups for check in _equilibrium(group.cases, group.solved)]
+    result.checks += _bond_mesh_checks(groups)
     reactions = {case: found for group in groups for case, found in _reactions(group.cases, group.solved).items()}
     result.reactions = {case.name: reactions[case.name] for case in spec.load_cases}
     couples = {case: found for group in groups for case, found in _support_couples(group.cases, group.solved).items()}
@@ -1098,7 +1234,10 @@ def analyze(
             + f" vs STL {stl_volume:.0f} mm³",
         )
     )
-    near_far = [{"near": f.near, "far": f.far} for f in size_fields]
+    near_far = [
+        {"near": f.near, "far": f.far} | {f"beside bond {box.label}": round(box.size, 3) for box in f.finer}
+        for f in size_fields
+    ]
     result.mesh = {
         "element_size_mm": near_far[0]
         if subject.single

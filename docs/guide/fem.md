@@ -444,12 +444,41 @@ BondedCheck(
   material), away from the edges of loaded and supported patches and from each bond's outline
   (where a glued part ends on the other: a re-entrant corner, whose peak grows as the mesh gets
   finer). Displacement limits look at the nodes of every member in their region.
+- **Beside a weld:** see [below](#strength-beside-a-weld).
 - **Running:** `cadder fem NAME` and `cadder part NAME --json` take a check's name; results go to
   `fem/results/NAME/` (`member_<member>.stl` placed, `part_<part>.stl` as exported, one mesh per
   member), the verdict to `fem/verdicts.toml` under the check's name. Its spec hash covers the
   check with its members' part data, its geometry hash the parts' STLs; `cadder fem-status`
   lists it after the parts. A structural part with no spec of its own that a bonded check covers
   is listed as checked there.
+
+### Strength beside a weld
+
+Where one member ends on another, the model has a sharp corner that the real weld doesn't have, and the stress there
+grows without limit as the mesh gets finer. The usual strip of 1.5 element sizes shrinks with the mesh, so the verdict
+can depend on the element size. For a weld, give the bond a distance instead:
+
+```python
+Bond("tube", "plate", Box(...), "plate welded to the tube", judged_from_mm=0.5 * WALL)
+```
+
+- **The distance:** half the thickness of the thinnest wall at the weld. A larger one needs its reason in the check's
+  `source`. This is a **convention of cadder, not a rule of a standard**: the nearest guidance is for fatigue, where the
+  notch of a weld is taken to act up to 0.4 of the wall's thickness (IIW-1823-07, 2.2.3.3).
+- **Only for ductile metal under static load,** which yields a little at the corner and passes the load on. A print, or a
+  material with a grain, is an error; cadder can't tell a brittle isotropic material, a glue or a load that repeats, so
+  don't use it for those.
+- **The mesh follows:** elements beside that bond, and only there, are made at most 2/3 of the distance (a third of the
+  wall), in a quick run too, whatever `mesh_size_mm` is. The rest of the member keeps its size, so to make the mesh fine
+  beside one bond only, set this.
+- **The sanity check** `mesh beside bond ...` measures the elements that were made. If their mean edge is over 0.8 of the
+  distance (0.4 of the wall), the check is INCONCLUSIVE.
+- **The report** also gives the utilization with the usual strip left out instead, and where. Much higher, on a
+  fine mesh, it shows how much stress the distance leaves out. It can be a little lower: the usual strip starts at the
+  edge of the mesh's faces, which may lie up to an element past the weld's. A raw peak over the limit still makes a PASS a MARGINAL.
+- **The weld itself is not checked.** Check its throat by hand.
+- **Other sharp corners are not covered,** such as a tube's inner corners modeled without their radius: their stress grows
+  with the mesh too, and can govern instead. Model the radius.
 
 ### Members that slide and lift: contacts
 

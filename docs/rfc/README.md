@@ -15,7 +15,6 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 | [`fem-from-brep.md`](fem-from-brep.md) | ACCEPTED | Mesh the exact geometry for FEM checks, not an STL |
 | [`cutplan-studio.md`](cutplan-studio.md) | DRAFT | The cut plan in cadder studio |
 | [`export-formats.md`](export-formats.md) | ACCEPTED | 3MF, DXF and technical drawings, offered by the kind of part |
-| [`fem-bond-edge.md`](fem-bond-edge.md) | DRAFT | Judge strength beside a weld at a distance that doesn't depend on the mesh |
 | [`fem-third-mesh.md`](fem-third-mesh.md) | DEFERRED | Solve a third mesh when two don't converge |
 
 ## Archive
@@ -24,6 +23,7 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 |---|---|---|
 | [`bom.md`](archive/bom.md) | IMPLEMENTED | [`design/bom.md`](../design/bom.md) |
 | [`cutplan.md`](archive/cutplan.md) | IMPLEMENTED | [`design/cutplan.md`](../design/cutplan.md) |
+| [`fem-bond-edge.md`](archive/fem-bond-edge.md) | IMPLEMENTED | [`design/fem.md`](../design/fem.md) |
 | [`fem-sliding-contact.md`](archive/fem-sliding-contact.md) | IMPLEMENTED | [`design/fem.md`](../design/fem.md) |
 | [`freecad-plugin-plan.md`](archive/freecad-plugin-plan.md) | IMPLEMENTED | [`design/cpsk.md`](../design/cpsk.md) |
 | [`geometry-backend.md`](archive/geometry-backend.md) | IMPLEMENTED | [`design/geometry.md`](../design/geometry.md) |

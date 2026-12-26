@@ -115,6 +115,17 @@ def solve_memory_gb(unknowns: int) -> float:
     return float(gb * (unknowns / at) ** exponent)
 
 
+@dataclass(frozen=True)
+class FixedEdge:
+    """The edge of a bond beside which strength is judged from a fixed distance, on one mesh."""
+
+    members: tuple[str, str]
+    distance: float  #: mm (:attr:`cadder.assembly.bonded.Bond.judged_from_mm`)
+    outline: frozenset[int]
+    size: float  #: the element size asked for beside it
+    measured: float  #: the mean edge of the elements' faces beside it, of the member where it is larger
+
+
 @dataclass
 class Solved:
     """Results of every load case on one mesh."""
@@ -136,6 +147,8 @@ class Solved:
     bonded: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
     #: how many nodes tie each bond, by the same label
     tied_nodes: dict[str, int] = dataclasses.field(default_factory=dict)
+    #: the bonds beside which strength is judged from a fixed distance, by the same label
+    fixed_edges: dict[str, FixedEdge] = dataclasses.field(default_factory=dict)
     #: the supports as applied, before any contact was found: each one's whole region
     regions: list[Supports] = dataclasses.field(default_factory=list)
     #: the contact as the screws' preloads alone left it (``None``: no preload)
