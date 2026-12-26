@@ -2,112 +2,205 @@
 cuts and offcuts as :class:`~cadder.cutplan.model.Sheet`."""
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 from cadder.cutlist import CutRow
 from cadder.cutplan.bars import UNIT, units
-from cadder.cutplan.inventory import Leftover, used_once
-from cadder.cutplan.model import Bar, GroupPlan, Offcut, PlanOptions, Sheet, SheetCut, SheetPlacement
-from cadder.cutplan.sheets import Box, Packed, cut_tree, pack_sheets
+from cadder.cutplan.model import Bar, Offcut, PlanOptions, Sheet, SheetCut, SheetPlacement
+from cadder.cutplan.on_hand import Boards, OnHand, by_priority
+from cadder.cutplan.sheets import Box, Packed, cut_tree, fill_sheets, pack_sheets
 from cadder.cutplan.spec import SheetSize, SheetSpec
+
+_Piece = tuple[int, int, int, bool]  #: label, extent along x, along y, may turn
+_Region = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """A way to cut one stock: each sheet's size and what is on it, and the pieces on no sheet."""
+
+    sheets: list[tuple[SheetSize, Packed]]
+    uncut: list[int]
+    no_single_size: bool = False  #: every piece left fits some sheet on sale, but no size holds them all
 
 
 def plan_sheets(
-    stock: str,
-    material: str,
     spec: SheetSpec,
+    for_sale: Sequence[SheetSize],
     by_label: Mapping[int, CutRow],
     options: PlanOptions,
-    leftovers: Sequence[Leftover] = (),
-) -> GroupPlan | str:
-    """The sheets of one stock, or what is wrong with it.
+    on_hand: Sequence[OnHand] = (),
+) -> Boards:
+    """The sheets of one stock: the ones ``on_hand`` are filled first, by priority, and what is left is
+    cut from sheets ``for_sale``."""
+    return _SheetPlanner(spec, for_sale, by_label, options, on_hand).plan()
+
+
+class _SheetPlanner:
+    """Plans the sheets of one stock.
 
     A piece's x side is the one along the grain (:attr:`~cadder.part.CutPiece.lengthwise`): with
     ``grain`` it stays along the sheet's length, without it the piece may turn."""
-    kerf, trim = units(spec.kerf_mm), units(spec.trim_mm)
-    pieces: list[tuple[int, int, int, bool]] = []  # label, extent along x, along y, may turn
-    for label, row in by_label.items():
-        length, width = units(row.piece.length_mm), units(row.piece.width_mm or 0)
-        along, across = (length, width) if row.piece.lengthwise or not spec.grain else (width, length)
-        pieces += [(label, along, across, not spec.grain and along != across)] * row.count
 
-    def fits(size: SheetSize, piece: tuple[int, int, int, bool]) -> bool:
-        usable_length, usable_width = units(size.length_mm) - 2 * trim, units(size.width_mm) - 2 * trim
-        _, along, across, may_turn = piece
-        return (along <= usable_length and across <= usable_width) or (
-            may_turn and across <= usable_length and along <= usable_width
-        )
+    def __init__(
+        self,
+        spec: SheetSpec,
+        for_sale: Sequence[SheetSize],
+        by_label: Mapping[int, CutRow],
+        options: PlanOptions,
+        on_hand: Sequence[OnHand],
+    ) -> None:
+        self.spec, self.for_sale, self.by_label, self.options = spec, for_sale, by_label, options
+        self.kerf, self.trim = units(spec.kerf_mm), units(spec.trim_mm)
+        self.tiers = by_priority(on_hand)
+        self.ready = [item for tier in self.tiers for item in tier]
+        self.pieces: list[_Piece] = []
+        for label, row in by_label.items():
+            length, width = units(row.piece.length_mm), units(row.piece.width_mm or 0)
+            along, across = (length, width) if row.piece.lengthwise or not spec.grain else (width, length)
+            self.pieces += [(label, along, across, not spec.grain and along != across)] * row.count
+        self.items = [(along + self.kerf, across + self.kerf, turns) for _, along, across, turns in self.pieces]
 
-    largest = max(spec.sizes, key=lambda size: size.length_mm * size.width_mm)
-    too_big = sorted({piece[0] for piece in pieces if not fits(largest, piece)})
-    if too_big:
-        names = ", ".join(f"{by_label[label].part} ({by_label[label].piece.size} mm)" for label in too_big)
-        usable = f"{largest.length_mm - 2 * spec.trim_mm:g} × {largest.width_mm - 2 * spec.trim_mm:g}"
-        return f"{names} larger than the largest sheet ({usable} mm usable)"
-    candidates = [size for size in spec.sizes if all(fits(size, piece) for piece in pieces)]
-    if not candidates:
-        return "no single sheet size holds every piece"
-
-    def region_of(size: SheetSize) -> tuple[int, int]:
-        return units(size.length_mm) - 2 * trim + kerf, units(size.width_mm) - 2 * trim + kerf
-
-    items = [(along + kerf, across + kerf, may_turn) for _, along, across, may_turn in pieces]
-    on_hand: list[tuple[SheetSize, Leftover | None]] = [
-        (size, None) for size in spec.sizes for _ in range(size.on_hand)
-    ]
-    on_hand += [(SheetSize(item.length_mm, item.width_mm or 0), item) for item in leftovers for _ in range(item.count)]
-    on_hand.sort(key=lambda pair: _area(pair[0]))
-    ready = [region_of(size) for size, _ in on_hand]
-
-    def cheapest(size: SheetSize, sheet: Packed) -> tuple[SheetSize, Packed]:
-        """The sheet on a cheaper size of stock, if its pieces fit one."""
-        members = [box.index for box in sheet.boxes]
-        for smaller in sorted(spec.sizes, key=lambda other: (_sheet_price(spec, other), _area(other))):
-            if _sheet_price(spec, smaller) >= _sheet_price(spec, size) or not all(
-                fits(smaller, pieces[i]) for i in members
-            ):
-                continue
-            again = pack_sheets(
-                [items[i] for i in members],
-                region_of(smaller),
-                max(1, options.effort // 4),
-                options.seed,
-                (),
-                options.strips,
-            )
-            if len(again) == 1:
-                boxes = [replace(box, index=members[box.index]) for box in again[0].boxes]
-                return smaller, Packed(boxes, region_of(smaller), None)
-        return size, sheet
-
-    best: list[Sheet] | None = None
-    best_key: tuple[float, int, int, int] | None = None
-    best_used: tuple[Leftover, ...] = ()
-    for size in sorted(candidates, key=_area):
-        packed = pack_sheets(items, region_of(size), options.effort, options.seed, ready, options.strips)
-        boards = [
-            (on_hand[sheet.ready][0], sheet) if sheet.ready is not None else cheapest(size, sheet) for sheet in packed
-        ]
+    def plan(self) -> Boards:
+        """The best of the ways to fill the sheets on hand, each with the cheapest sheets for the rest."""
+        best = min(self._layouts(), key=self._key)
         sheets = [
             _build_sheet(
-                board_size, sheet.boxes, pieces, by_label, spec, kerf, trim, sheet.ready is not None, options.strips
+                size,
+                sheet.boxes,
+                self.pieces,
+                self.by_label,
+                self.spec,
+                self.kerf,
+                self.trim,
+                sheet.ready is not None,
+                self.options.strips,
             )
-            for board_size, sheet in boards
+            for size, sheet in best.sheets
         ]
-        bought = [board_size for board_size, sheet in boards if sheet.ready is None]
-        key = (
-            sum(_sheet_price(spec, board_size) for board_size in bought),
-            len(bought),
-            len(sheets),
-            sum(len(sheet.cuts) for sheet in sheets),
+        used = tuple(self.ready[sheet.ready] for _, sheet in best.sheets if sheet.ready is not None)
+        return Boards(_collapse_sheets(sheets), used, self._problem(best))
+
+    def _layouts(self) -> Iterator[_Layout]:
+        """Each way to fill the sheets on hand, with the rest on sheets to buy; and all of it packed at
+        once, as filling the sheets on hand first can leave pieces that need one more sheet."""
+        everything = range(len(self.items))
+        unsold = [index for index in everything if not any(self._fits(size, index) for size in self.for_sale)]
+        if not self.ready:
+            yield self._bought([], everything)
+            return
+        regions = [[self._region(_size(item)) for item in tier] for tier in self.tiers]
+        effort, seed, strips = self.options.effort, self.options.seed, self.options.strips
+        for filling in fill_sheets(self.items, regions, effort, seed, strips, unsold):
+            yield self._bought([self._tidied(sheet) for sheet in filling.sheets], filling.rest)
+        for size in self.for_sale:
+            if all(self._fits(size, index) for index in everything):
+                ready = [region for tier in regions for region in tier]
+                packed = pack_sheets(self.items, self._region(size), effort, seed, ready, strips)
+                yield _Layout([self._sized(size, sheet) for sheet in packed], [])
+
+    def _bought(self, filled: Sequence[Packed], rest: Sequence[int]) -> _Layout:
+        """The sheets on hand as ``filled``, and the cheapest sheets found for the ``rest``."""
+        sheets = [(_size(self.ready[sheet.ready or 0]), sheet) for sheet in filled]
+        members = [index for index in rest if any(self._fits(size, index) for size in self.for_sale)]
+        uncut = [index for index in rest if index not in set(members)]
+        if not members:
+            return _Layout(sheets, uncut)
+        found = []
+        for size in sorted(self.for_sale, key=_area):
+            if all(self._fits(size, index) for index in members):
+                packed = self._pack(members, size, self.options.effort)
+                found.append(_Layout([*sheets, *(self._sized(size, sheet) for sheet in packed)], uncut))
+        return min(found, key=self._key) if found else _Layout(sheets, list(rest), no_single_size=True)
+
+    def _key(self, layout: _Layout) -> tuple[object, ...]:
+        """Smaller is better: what is not cut, the cost, then as much as possible cut from the sheets on
+        hand by priority, the sheets, the cuts, and the smaller sheets on hand."""
+        cut = [0] * len(self.ready)
+        for _, sheet in layout.sheets:
+            if sheet.ready is not None:
+                cut[sheet.ready] = sum(self._piece_area(box.index) for box in sheet.boxes)
+        amounts = iter(cut)
+        return (
+            sum(self._piece_area(index) for index in layout.uncut),
+            sum(_sheet_price(self.spec, size) for size, sheet in layout.sheets if sheet.ready is None),
+            tuple(-sum(next(amounts) for _ in tier) for tier in self.tiers),
+            len(layout.sheets),
+            sum(self._cuts(sheet) for _, sheet in layout.sheets),
+            sum(_area(size) for size, sheet in layout.sheets if sheet.ready is not None),
         )
-        if best_key is None or key < best_key:
-            best, best_key = sheets, key
-            taken = [on_hand[sheet.ready][1] for _, sheet in boards if sheet.ready is not None]
-            best_used = used_once([item for item in taken if item is not None])
-    assert best is not None
-    return GroupPlan(stock, material, spec, _collapse_sheets(best), best_used)
+
+    def _problem(self, layout: _Layout) -> str:
+        """Why pieces are not cut that were to be cut from a sheet to buy."""
+        if not layout.uncut or not self.for_sale:
+            return ""
+        if layout.no_single_size:
+            return "no single sheet size holds every piece"
+        largest = max(self.for_sale, key=_area)
+        rows = [self.by_label[label] for label in sorted({self.pieces[index][0] for index in layout.uncut})]
+        names = ", ".join(f"{row.part} ({row.piece.size} mm)" for row in rows)
+        trim = 2 * self.spec.trim_mm
+        return (
+            f"{names} larger than the largest sheet "
+            f"({largest.length_mm - trim:g} × {largest.width_mm - trim:g} mm usable)"
+        )
+
+    def _pack(self, members: Sequence[int], size: SheetSize, effort: int) -> list[Packed]:
+        """New sheets of ``size`` with the pieces ``members``."""
+        items = [self.items[index] for index in members]
+        packed = pack_sheets(items, self._region(size), effort, self.options.seed, (), self.options.strips)
+        return [_renumbered(sheet, members) for sheet in packed]
+
+    def _sized(self, size: SheetSize, sheet: Packed) -> tuple[SheetSize, Packed]:
+        """The sheet with its size: its own if it is on hand, or a cheaper one if its pieces fit one."""
+        if sheet.ready is not None:
+            return _size(self.ready[sheet.ready]), sheet
+        members = [box.index for box in sheet.boxes]
+        for smaller in sorted(self.for_sale, key=lambda other: (_sheet_price(self.spec, other), _area(other))):
+            if _sheet_price(self.spec, smaller) < _sheet_price(self.spec, size) and all(
+                self._fits(smaller, index) for index in members
+            ):
+                again = self._pack(members, smaller, max(1, self.options.effort // 4))
+                if len(again) == 1:
+                    return smaller, again[0]
+        return size, sheet
+
+    def _tidied(self, sheet: Packed) -> Packed:
+        """A sheet on hand with the same pieces laid out for fewer cuts, if there is such a layout."""
+        members = [box.index for box in sheet.boxes]
+        items, effort = [self.items[index] for index in members], max(1, self.options.effort // 4)
+        again = pack_sheets(items, sheet.region, effort, self.options.seed, (), self.options.strips)
+        if len(again) > 1 or self._cuts(again[0]) >= self._cuts(sheet):
+            return sheet
+        return replace(_renumbered(again[0], members), ready=sheet.ready)
+
+    def _cuts(self, sheet: Packed) -> int:
+        return len(cut_tree((0, 0, *sheet.region), sheet.boxes, self.options.strips)[0])
+
+    def _region(self, size: SheetSize) -> _Region:
+        """What can be used of a sheet, and a kerf (:mod:`cadder.cutplan.sheets`)."""
+        return (
+            units(size.length_mm) - 2 * self.trim + self.kerf,
+            units(size.width_mm) - 2 * self.trim + self.kerf,
+        )
+
+    def _fits(self, size: SheetSize, index: int) -> bool:
+        (length, width), (along, across, may_turn) = self._region(size), self.items[index]
+        return (along <= length and across <= width) or (may_turn and across <= length and along <= width)
+
+    def _piece_area(self, index: int) -> int:
+        _, along, across, _ = self.pieces[index]
+        return along * across
+
+
+def _size(item: OnHand) -> SheetSize:
+    return SheetSize(item.stock.length_mm, item.stock.width_mm or 0)
+
+
+def _renumbered(sheet: Packed, members: Sequence[int]) -> Packed:
+    """A sheet packed from some of the pieces, with their numbers among all of them."""
+    return replace(sheet, boxes=[replace(box, index=members[box.index]) for box in sheet.boxes])
 
 
 def _area(size: SheetSize) -> float:

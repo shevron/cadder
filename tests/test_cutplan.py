@@ -100,7 +100,9 @@ def test_a_stock_without_a_spec_is_a_problem_with_a_snippet_to_paste():
 
 def test_a_piece_longer_than_every_bar_is_a_problem_naming_it():
     found = plan(_rows(("long", 3100, 1), ("ok", 500, 1)), _catalog(BarLength(3000)))
-    assert "long (3100 mm)" in found.problems[0] and found.groups == ()
+    assert "long (3100 mm)" in found.problems[0]
+    assert [(line.part, line.count) for line in found.uncut] == [("long", 1)]
+    assert [piece.part for piece in found.groups[0].boards[0][0].placements] == ["ok"]  # the rest is planned
 
 
 def test_stock_of_the_wrong_kind_is_a_problem():

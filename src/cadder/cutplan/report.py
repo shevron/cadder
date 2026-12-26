@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from cadder.cutplan.inventory import Leftover, inventory_toml
-from cadder.cutplan.model import Bar, CutPlan, GroupPlan, Sheet
+from cadder.cutplan.model import Bar, CutPlan, GroupPlan, PartLine, Sheet
 from cadder.miters import Miter, describe
 from cadder.outlines import Outline
 
@@ -80,6 +80,12 @@ def leftover_text(item: Leftover) -> str:
     return f"{item.count} × {size} mm  {item.stock}"
 
 
+def uncut_text(line: PartLine) -> str:
+    """``"2 × shelf (600 × 300 mm), number 3"``."""
+    size = mm(line.length_mm) + ("" if line.width_mm is None else f" × {mm(line.width_mm)}")
+    return f"{line.count} × {line.part} ({size} mm), number {line.label}"
+
+
 def plan_text(plan: CutPlan) -> str:
     """The plan as text: what to buy, then each group's boards, what is wrong, what was left out."""
     lines = [f"Cut plan{f' for {plan.name}' if plan.name else ''}"]
@@ -104,6 +110,8 @@ def plan_text(plan: CutPlan) -> str:
         lines += ["", f"{group.title}: {group.board_count} {unit}{stock}, kerf {kerf_text(group)}"]
         lines.append(f"  {shares(group)}")
         lines += [_board_line(board, count) for board, count in group.boards]
+    if plan.uncut:
+        lines += ["", "Not cut:", *(f"  {uncut_text(line)}" for line in plan.uncut)]
     if plan.problems:
         lines += ["", "Problems:", *(f"  {problem}" for problem in plan.problems)]
     if plan.notes:
@@ -194,6 +202,7 @@ def plan_dict(plan: CutPlan, part_id: Callable[[str], str] = lambda name: name) 
         ],
         "leftovers_used": [_leftover_dict(item) for item in plan.leftovers_used()],
         "leftovers_kept": [_leftover_dict(item) for item in plan.leftovers_kept()],
+        "uncut": [{"label": line.label, "part": part_id(line.part), "count": line.count} for line in plan.uncut],
         "groups": [_group_dict(group, part_id) for group in plan.groups],
     }
 
@@ -215,7 +224,13 @@ def _group_dict(group: GroupPlan, part_id: Callable[[str], str]) -> dict[str, ob
 
 
 def _leftover_dict(item: Leftover) -> dict[str, object]:
-    return {"stock": item.stock, "length_mm": item.length_mm, "width_mm": item.width_mm, "count": item.count}
+    return {
+        "stock": item.stock,
+        "length_mm": item.length_mm,
+        "width_mm": item.width_mm,
+        "count": item.count,
+        "priority": item.priority,
+    }
 
 
 def _outline_dict(outline: Outline | None) -> dict[str, object] | None:

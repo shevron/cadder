@@ -24,6 +24,7 @@ from cadder.cutplan import (
     plan_text,
 )
 from cadder.cutplan.bars import fill_on_hand
+from cadder.cutplan.inventory import Leftover
 from cadder.cutplan.model import Sheet
 from cadder.cutplan.sheets import CutNode, cut_tree, pack_sheets
 from cadder.part import CutPiece
@@ -45,13 +46,20 @@ def _sheets(*pieces: tuple[str, float, float, int]) -> list[CutRow]:
 
 def test_pieces_go_into_the_tightest_bar_on_hand_and_the_rest_is_left():
     # 900 only fits the 1000 bar; 500 then goes to the 600 bar (tightest); 400 and 300 fit neither
-    assert fill_on_hand([500, 400, 300, 900], [1000, 600]) == ([[3], [0]], [1, 2])
-    assert fill_on_hand([2000], [1000]) == ([[]], [0])
+    assert fill_on_hand([500, 400, 300, 900], [[1000, 600]], 1000)[0] == ([[3], [0]], [1, 2])
+    assert fill_on_hand([2000], [[1000]], 1000) == [([[]], [0])]
+
+
+def test_a_bar_on_hand_is_also_filled_exactly_and_by_priority():
+    # 700 in the first bar leaves 300 unused; 600 + 400 fill it
+    assert ([[1, 2], []], [0]) in fill_on_hand([700, 600, 400], [[1000], [500]], 3000)
+    # 1200 is longer than any bar on sale, so it must have the only bar that holds it
+    assert all(0 in bins[0] for bins, _ in fill_on_hand([1200, 700, 600], [[1300]], 1000))
 
 
 def test_bars_on_hand_are_cut_first_and_only_the_rest_is_bought():
-    spec = BarSpec((BarLength(3000, 12, on_hand=1),), kerf_mm=3)
-    found = plan(_bars(("a", 1200, 4)), {BARS: spec})
+    spec = BarSpec((BarLength(3000, 12),), kerf_mm=3)
+    found = plan(_bars(("a", 1200, 4)), {BARS: spec}, inventory=[Leftover(BARS, 3000)])
     group = found.groups[0]
     assert group.board_count == 2 and group.from_stock_count == 1
     assert [(line.length_mm, line.count) for line in found.stock_used()] == [(3000, 1)]
@@ -62,8 +70,8 @@ def test_bars_on_hand_are_cut_first_and_only_the_rest_is_bought():
 
 
 def test_nothing_is_bought_when_the_bars_on_hand_are_enough():
-    spec = BarSpec((BarLength(3000, 12, on_hand=1),))
-    found = plan(_bars(("a", 1200, 2)), {BARS: spec})
+    spec = BarSpec((BarLength(3000, 12),))
+    found = plan(_bars(("a", 1200, 2)), {BARS: spec}, inventory=[Leftover(BARS, 3000)])
     assert found.purchase() == [] and found.total_cost == 0
     text = plan_text(found)
     assert "From stock on hand:" in text and "(1 from stock)" in text and "[stock]" in text
@@ -71,8 +79,8 @@ def test_nothing_is_bought_when_the_bars_on_hand_are_enough():
 
 
 def test_a_bar_on_hand_that_is_too_short_for_every_piece_is_left_alone():
-    spec = BarSpec((BarLength(500, 5, on_hand=2), BarLength(3000, 12)))
-    found = plan(_bars(("a", 800, 2)), {BARS: spec})
+    spec = BarSpec((BarLength(500, 5), BarLength(3000, 12)))
+    found = plan(_bars(("a", 800, 2)), {BARS: spec}, inventory=[Leftover(BARS, 500, None, 2)])
     assert found.stock_used() == [] and [(line.length_mm, line.count) for line in found.purchase()] == [(3000, 1)]
 
 
@@ -80,8 +88,8 @@ def test_a_bar_on_hand_that_is_too_short_for_every_piece_is_left_alone():
 
 
 def test_a_sheet_on_hand_is_used_before_one_is_bought():
-    spec = SheetSpec((SheetSize(2440, 1220, price=60, on_hand=1),))
-    found = plan(_sheets(("big", 2400, 1200, 3)), {PLY: spec})
+    spec = SheetSpec((SheetSize(2440, 1220, price=60),))
+    found = plan(_sheets(("big", 2400, 1200, 3)), {PLY: spec}, inventory=[Leftover(PLY, 2440, 1220)])
     assert found.groups[0].board_count == 3 and found.groups[0].from_stock_count == 1
     assert [line.count for line in found.purchase()] == [2] and found.total_cost == 120
     assert [line.count for line in found.stock_used()] == [1]
@@ -91,8 +99,8 @@ def test_a_sheet_on_hand_is_used_before_one_is_bought():
 
 
 def test_pieces_that_fit_a_small_sheet_on_hand_go_there():
-    spec = SheetSpec((SheetSize(2440, 1220, price=60), SheetSize(1220, 610, price=20, on_hand=1)))
-    found = plan(_sheets(("small", 500, 400, 2)), {PLY: spec})
+    spec = SheetSpec((SheetSize(2440, 1220, price=60), SheetSize(1220, 610, price=20)))
+    found = plan(_sheets(("small", 500, 400, 2)), {PLY: spec}, inventory=[Leftover(PLY, 1220, 610)])
     assert found.purchase() == [] and found.stock_used()[0].length_mm == 1220
 
 

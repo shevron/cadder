@@ -38,7 +38,7 @@ parts, loads, layout) → the project. cadder never imports a project.
 | `cadder plates ASSEMBLY` | Printed parts laid out on print beds |
 | `cadder bom [ASSEMBLY]` | Every listed part with its count |
 | `cadder cutlist ASSEMBLY` | Parts cut from stock and sheet, grouped by stock |
-| `cadder cutplan ASSEMBLY` | How many bars and sheets to buy and how to cut them (`--json` for data; stock sizes in `Project.stock`). Only some parts: `--part IPN=2`, or `--done IPN=3` for those cut already. `--request -` reads all of it as JSON from stdin (cadder's `docs/guide/bom-and-cut-plans.md`) |
+| `cadder cutplan ASSEMBLY` | How many bars and sheets to buy and how to cut them (`--json` for data; stock sizes in `Project.stock`). Only some parts: `--part IPN=2`, or `--done IPN=3` for those cut already. Stock to use up first: `--stock "STOCK=900x800"`, `--no-buy` for only what is on hand. `--request -` reads all of it as JSON from stdin (cadder's `docs/guide/bom-and-cut-plans.md`) |
 | `cadder studio` | The project in the browser |
 | `cadder drilling [NAMES]` | Drilling templates of the project's boards |
 

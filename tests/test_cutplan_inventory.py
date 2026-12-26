@@ -144,20 +144,15 @@ def test_a_plan_feeds_the_next_one():
     assert plan(_sheets(("q", 900, 500, 1)), SHEET_SPEC).purchase() != []
 
 
-def test_stock_on_hand_in_the_spec_is_noted_because_a_plan_cannot_update_the_code():
-    spec = {BARS: BarSpec((BarLength(3000, 12, on_hand=1),))}
-    found = plan(_bars(("a", 400, 1)), spec)
-    assert any("`on_hand` in Project.stock" in note for note in found.notes)
-    assert not plan(_bars(("a", 400, 1)), BAR_SPEC, inventory=[Leftover(BARS, 1000)]).notes
-
-
 def test_text_data_and_pages_name_the_offcuts_to_keep_and_the_leftovers_used():
     inventory = [Leftover(BARS, 1000, None, 1)]
     found = plan(_bars(("a", 400, 1)), BAR_SPEC, name="job", inventory=inventory)
     text = plan_text(found)
     assert "Offcuts worth keeping:" in text and "1 × 597 mm  Flat bar" in text and "From stock on hand:" in text
     data = json.loads(json.dumps(plan_dict(found)))
-    assert data["leftovers_used"] == [{"stock": BARS, "length_mm": 1000, "width_mm": None, "count": 1}]
+    assert data["leftovers_used"] == [
+        {"stock": BARS, "length_mm": 1000, "width_mm": None, "count": 1, "priority": None}
+    ]
     assert data["leftovers_kept"][0]["length_mm"] == 597
     assert any("Offcuts worth keeping" in page.to_svg() for page in plan_pages(found))
 

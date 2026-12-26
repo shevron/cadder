@@ -91,7 +91,7 @@ without one comes after the stock with one, and is chosen from freely. Stock to 
 given. For a sheet the first number is **along the grain**; `*2` at the end means two.
 
 - **Each priority is filled as far as possible** before the next one is used, unless that means buying more.
-- **Stock on hand needs no spec,** and may hold pieces that no size on sale can.
+- **Stock on hand needs no spec** (the plan then notes the kerf it assumes), and may hold pieces that no size on sale can.
 - **`--no-buy`** plans only what fits the stock on hand. The other pieces are listed as `uncut`, which is an answer
   and not a problem.
 

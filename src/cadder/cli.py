@@ -752,6 +752,18 @@ def _cutplan_command(
         bool | None,
         typer.Option(help="Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width."),
     ] = None,
+    stock: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--stock",
+            metavar="STOCK=SIZE[*COUNT]",
+            help="Stock on hand for this plan, cut first and in the order given: 'Plywood 18 mm=900x800' "
+            "(along the grain first), or a bar's length (repeat for more).",
+        ),
+    ] = None,
+    buy: Annotated[
+        bool | None, typer.Option(help="Buy what the stock on hand doesn't hold, or list those pieces as not cut.")
+    ] = None,
     inventory_file: Annotated[
         Path | None, typer.Option("--inventory", help="Leftover stock to cut first (default: Project.inventory).")
     ] = None,
@@ -769,8 +781,9 @@ def _cutplan_command(
     the plan gives). Writes <assembly>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/.
     --part and --done plan some of the parts, into <assembly>-partial.*.
     The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file,
-    which the plan cuts first. With an inventory, <assembly>.inventory.toml is the inventory after the
-    plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
+    which the plan cuts first, by priority; --stock adds more for one plan. With an inventory,
+    <assembly>.inventory.toml is the inventory after the plan (--update-inventory writes it over the
+    inventory file). Exits with 1 if some part could not be planned.
     """
     from cadder.cutplan import (
         PAPERS,
@@ -797,7 +810,9 @@ def _cutplan_command(
             request_file,
             parts,
             done,
+            stock,
             strips,
+            buy=buy,
             assembly=assembly,
             name=name,
             kerf_mm=kerf,
@@ -834,16 +849,24 @@ def _cutplan_command(
 
 
 def _cut_request(
-    source: str | None, parts: list[str] | None, done: list[str] | None, strips: bool | None, **options: Any
+    source: str | None,
+    parts: list[str] | None,
+    done: list[str] | None,
+    stock: list[str] | None,
+    strips: bool | None,
+    **options: Any,
 ) -> CutRequest:
     """The request of ``cadder cutplan``: the JSON of ``source`` (a file, or ``-``: stdin), if there is
     one, with the options that are given (not ``None``) in place of its own."""
     from cadder.cutplan import CutRequest, CuttingRules, Layout, PartCount, RequestError
+    from cadder.cutplan.request import parse_stock
 
     given = {name: value for name, value in options.items() if value is not None}
     if parts or done:  # a choice of parts replaces the file's
         given["parts"] = tuple(PartCount.parse(text) for text in parts or ())
         given["done"] = tuple(PartCount.parse(text) for text in done or ())
+    if stock:  # in the order given, the last of priority 0: before the stock of an inventory that starts at 1
+        given["stock"] = tuple(parse_stock(text, index - len(stock)) for index, text in enumerate(stock, 1))
     if strips is not None:
         given["cutting"] = CuttingRules(Layout.RIP_FIRST if strips else Layout.FREE)
     if source is None:

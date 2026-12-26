@@ -79,7 +79,7 @@ STOCK = {
 | Setting | Means |
 |---|---|
 | `kerf_mm`, `trim_mm` | What the saw takes away, and what is squared off a new bar's ends or sheet's edges |
-| `price`, `on_hand` | The cheapest stock is bought; stock on hand is used first |
+| `price` | The cheapest stock is bought |
 | `min_offcut_mm` | A larger leftover is kept, not waste |
 | `grain` (sheet) | Pieces keep the direction of their grain |
 | `interlock` (bar) | Mitered neighbors share a cut. Only for a section that looks the same after half a turn |
@@ -126,6 +126,7 @@ cadder cutplan --request request.json --json
 {
   "assembly": "cabinet",
   "parts": [{"part": "CUST-SHT-SHELF", "count": 2}, {"part": "side_panel"}],
+  "stock": [{"stock": "Plywood 18 mm", "length_mm": 900, "width_mm": 800, "priority": 1}],
   "kerf_mm": 3.2,
   "cutting": {"layout": "rip-first"}
 }
@@ -136,18 +137,22 @@ cadder cutplan --request request.json --json
 | `assembly` | The argument; the only one that is required |
 | `parts`, `done` | `--part`, `--done`: lists of `part` and, if wanted, `count`. Give one of the two |
 | `name` | `--name` |
+| `stock` | `--stock`: a list of `stock`, `length_mm`, `width_mm` (for a sheet) and, if wanted, `count` and `priority` |
+| `buy` | `--no-buy` is `false` |
+| `use_inventory` | `false`: leave the project's inventory out |
 | `cutting.layout` | `"free"`, or `"rip-first"` for `--strips` |
 | `kerf_mm`, `seed`, `effort` | `--kerf`, `--seed`, `--effort` |
 | `default_bar_mm`, `default_sheet_mm` | `--default-bar`, `--default-sheet` (a list of two sizes) |
 
-Options given with `--request` override its fields; `--part` or `--done` replaces its whole choice of parts. A field or a
+Options given with `--request` override its fields; `--part` or `--done` replaces its whole choice of parts, and
+`--stock` all of its stock. A field or a
 part that is not known is an error. The plan's JSON holds the `request` it was made from, to repeat or change it.
 
 In Python, `cadder.cutplan.plan_request(project, CutRequest(...))` does the same.
 
-### Leftovers
+### Stock on hand
 
-Leftovers change with each job, so they are in a file, `Project(inventory="...")` or `--inventory FILE`:
+What is in the workshop changes with each job, so it is in a file, `Project(inventory="...")` or `--inventory FILE`:
 
 ```toml
 [[bar]]
@@ -160,9 +165,23 @@ stock = "Plywood 18 mm"
 length_mm = 1924      # along the grain
 width_mm = 700
 count = 2
+priority = 1          # cut first
 ```
 
-A plan uses them before it buys. It also writes `cutplan/<assembly>.inventory.toml`, the inventory as it
+For one plan only, give stock with `--stock`, in the order to use it. A sheet's size is given along the grain first, and
+`*2` means two. It is used before the inventory, if that has no priority below 1, and is not taken from it:
+
+```bash
+cadder cutplan cabinet --stock "Plywood 18 mm=900x800" --stock "Plywood 18 mm=2440x600*2"
+```
+
+- **The lowest `priority` is cut first,** then the next. Stock without one comes last and is chosen from freely.
+- **Each priority is filled as far as possible,** unless that means buying more or leaving more uncut.
+- **Stock on hand needs no spec** in `Project.stock`: the plan then notes the kerf it assumes. It may be larger than
+  any size you can buy.
+- **`--no-buy`** cuts what fits the stock on hand and lists the other pieces as not cut.
+
+A plan with an inventory also writes `cutplan/<assembly>.inventory.toml`, the inventory as it
 would be afterwards; `--update-inventory` writes that over the inventory file.
 
 How plans are made is in their [design](../design/cutplan.md).

@@ -264,7 +264,7 @@ cadder cutplan [OPTIONS] [assembly]
 
 Plan how to cut an assembly's parts from stock: what to buy and how to cut it.
 
-Bars cut to length and rectangles cut from sheet (by cuts through the whole sheet, in an order the plan gives). Writes \<assembly\>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/. --part and --done plan some of the parts, into \<assembly\>-partial.\*. The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file, which the plan cuts first. With an inventory, \<assembly\>.inventory.toml is the inventory after the plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
+Bars cut to length and rectangles cut from sheet (by cuts through the whole sheet, in an order the plan gives). Writes \<assembly\>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/. --part and --done plan some of the parts, into \<assembly\>-partial.\*. The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file, which the plan cuts first, by priority; --stock adds more for one plan. With an inventory, \<assembly\>.inventory.toml is the inventory after the plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
 
 Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 
@@ -283,6 +283,8 @@ Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 | `--default-bar <float>` | Length (mm) of bars for stock that Project.stock does not list. |  |
 | `--default-sheet <str>` | Size (LENGTHxWIDTH, mm) of sheets for stock that Project.stock does not list. |  |
 | `--strips`, `--no-strips` | Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width. |  |
+| `--stock STOCK=SIZE[*COUNT]` | Stock on hand for this plan, cut first and in the order given: 'Plywood 18 mm=900x800' (along the grain first), or a bar's length (repeat for more). |  |
+| `--buy`, `--no-buy` | Buy what the stock on hand doesn't hold, or list those pieces as not cut. |  |
 | `--inventory <path>` | Leftover stock to cut first (default: Project.inventory). |  |
 | `--update-inventory`, `--no-update-inventory` | Write the inventory as it is after this plan (less what it uses, plus the offcuts it keeps). |  |
 | `--json` | Print the plan as JSON and write nothing. |  |

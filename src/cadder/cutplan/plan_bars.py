@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from cadder.cutlist import CutRow
 from cadder.cutplan.bars import UNIT, fill_on_hand, pack, units
 from cadder.cutplan.interlock import pack as interlock_pack
-from cadder.cutplan.inventory import Leftover, used_once
-from cadder.cutplan.model import Bar, Cut, GroupPlan, Placement, PlanOptions, Sheet
+from cadder.cutplan.model import Bar, Cut, Placement, PlanOptions, Sheet
+from cadder.cutplan.on_hand import Boards, OnHand, by_priority
 from cadder.cutplan.spec import BarLength, BarSpec
 from cadder.miters import Miter, joint_saving, kerf_at, orientations
 
@@ -53,69 +53,115 @@ def _layout(entries: Sequence[_Entry], kerf: int, interlock: bool) -> tuple[list
 
 
 def plan_bars(
-    stock: str,
-    material: str,
     spec: BarSpec,
+    for_sale: Sequence[BarLength],
     by_label: Mapping[int, CutRow],
     options: PlanOptions,
-    leftovers: Sequence[Leftover] = (),
-) -> GroupPlan | str:
-    """The bars of one stock, or what is wrong with it. Bars on hand are filled first (they cost
-    nothing); what does not fit them is packed into bars to buy."""
+    on_hand: Sequence[OnHand] = (),
+) -> Boards:
+    """The bars of one stock: the ones ``on_hand`` are filled first, by priority, and what is left is
+    packed into bars ``for_sale``. Of the ways to fill the bars on hand, the one that leaves the least
+    uncut, then the least to buy, then the most cut from the first priority wins."""
     pieces_of = [row.piece for row in by_label.values()]
     angles = [m.angle_deg for piece in pieces_of for m in (piece.start_miter, piece.end_miter)]
     kerf, trim = math.ceil(kerf_at(spec.kerf_mm, angles) * UNIT), units(spec.trim_mm)
     pieces = [(label, units(row.piece.length_mm)) for label, row in by_label.items() for _ in range(row.count)]
-    longest_usable = max(units(size.length_mm) - 2 * trim for size in spec.lengths)
-    too_long = sorted({label for label, length in pieces if length > longest_usable})
-    if too_long:
-        names = ", ".join(f"{by_label[label].part} ({by_label[label].piece.length_mm:g} mm)" for label in too_long)
-        return f"{names} longer than the longest bar ({longest_usable / UNIT:g} mm usable)"
-    on_hand: list[tuple[BarLength, Leftover | None]] = [
-        (size, None) for size in spec.lengths for _ in range(size.on_hand)
-    ]
-    on_hand += [(BarLength(item.length_mm), item) for item in leftovers for _ in range(item.count)]
-    on_hand.sort(key=lambda pair: pair[0].length_mm)
-    filled, left_over = fill_on_hand(
-        [length + kerf for _, length in pieces], [units(size.length_mm) - 2 * trim + kerf for size, _ in on_hand]
+    longest = max((units(size.length_mm) - 2 * trim for size in for_sale), default=0)
+    tiers = by_priority(on_hand)
+    ready = [item for tier in tiers for item in tier]
+    ways = fill_on_hand(
+        [length + kerf for _, length in pieces],
+        [[units(item.stock.length_mm) - 2 * trim + kerf for item in tier] for tier in tiers],
+        longest + kerf if for_sale else 0,
     )
+    interlock = spec.interlock and any(piece.start_miter.mitered or piece.end_miter.mitered for piece in pieces_of)
+    best: tuple[_FilledBars, list[int], list[tuple[BarLength, list[_Entry]]]] | None = None
+    best_key: tuple[object, ...] | None = None
+    for filled, left_over in ways:
+        uncut = [index for index in left_over if pieces[index][1] > longest or not for_sale]
+        rest = [pieces[index] for index in left_over if index not in set(uncut)]
+        bought = _buy(spec, for_sale, rest, by_label, options, kerf, trim, interlock)
+        cut = [sum(pieces[index][1] for index in indices) for indices in filled]
+        used = [item.stock.length_mm for item, indices in zip(ready, filled, strict=True) if indices]
+        key = (
+            sum(pieces[index][1] for index in uncut),
+            _bar_cost_key(spec, bought)[0],
+            tuple(-total for total in _by_tier(cut, tiers)),
+            len(used) + len(bought),
+            sum(used),
+        )
+        if best_key is None or key < best_key:
+            best, best_key = (filled, uncut, bought), key
+    assert best is not None
+    filled, uncut, bought = best
     built = [
-        _build_bar(size, _plain_entries([pieces[i] for i in indices], by_label), spec, kerf, trim, from_stock=True)
-        for (size, _), indices in zip(on_hand, filled, strict=True)
+        _build_bar(
+            BarLength(item.stock.length_mm),
+            _plain_entries([pieces[index] for index in indices], by_label),
+            spec,
+            kerf,
+            trim,
+            from_stock=True,
+        )
+        for item, indices in zip(ready, filled, strict=True)
         if indices
     ]
-    used = used_once(
-        [item for (_, item), indices in zip(on_hand, filled, strict=True) if indices and item is not None]
-    )
-    rest = [pieces[i] for i in left_over]
-    interlock = spec.interlock and any(piece.start_miter.mitered or piece.end_miter.mitered for piece in pieces_of)
+    built += [_build_bar(size, entries, spec, kerf, trim, interlock=interlock) for size, entries in bought]
+    problem = ""
+    if uncut and for_sale:
+        rows = [by_label[label] for label in sorted({pieces[index][0] for index in uncut})]
+        names = ", ".join(f"{row.part} ({row.piece.length_mm:g} mm)" for row in rows)
+        problem = f"{names} longer than the longest bar ({longest / UNIT:g} mm usable)"
+    used_up = tuple(item for item, indices in zip(ready, filled, strict=True) if indices)
+    return Boards(_collapse_bars(built), used_up, problem)
+
+
+_FilledBars = list[list[int]]
+
+
+def _by_tier(amounts: Sequence[int], tiers: Sequence[Sequence[OnHand]]) -> list[int]:
+    """The ``amounts`` of all bars on hand, added up for each tier."""
+    left = iter(amounts)
+    return [sum(next(left) for _ in tier) for tier in tiers]
+
+
+def _buy(
+    spec: BarSpec,
+    for_sale: Sequence[BarLength],
+    pieces: Sequence[tuple[int, int]],
+    by_label: Mapping[int, CutRow],
+    options: PlanOptions,
+    kerf: int,
+    trim: int,
+    interlock: bool,
+) -> list[tuple[BarLength, list[_Entry]]]:
+    """The cheapest bars found that hold the ``pieces`` (label and length), and what is cut from each."""
     best: list[tuple[BarLength, list[_Entry]]] = []
     best_key: tuple[float, int, float] | None = None
-    for candidate in sorted(spec.lengths, key=lambda size: size.length_mm):
+    for candidate in sorted(for_sale, key=lambda size: size.length_mm):
         capacity = units(candidate.length_mm) - 2 * trim
-        if not rest or capacity < max(length for _, length in rest):
+        if not pieces or capacity < max(length for _, length in pieces):
             continue
         if interlock:
             chains = interlock_pack(
                 [
                     (length, by_label[label].piece.start_miter, by_label[label].piece.end_miter)
-                    for label, length in rest
+                    for label, length in pieces
                 ],
                 capacity,
                 kerf,
                 options.effort,
                 options.seed,
             )
-            groups = [_oriented(chain, rest, by_label) for chain in chains]
+            groups = [_oriented(chain, pieces, by_label) for chain in chains]
         else:
-            bins = pack([length + kerf for _, length in rest], capacity + kerf, options.effort, options.seed)
-            groups = [_plain_entries([rest[i] for i in indices], by_label) for indices in bins]
+            bins = pack([length + kerf for _, length in pieces], capacity + kerf, options.effort, options.seed)
+            groups = [_plain_entries([pieces[index] for index in indices], by_label) for indices in bins]
         bars = [(_smallest_holding(spec, entries, kerf, trim, interlock), entries) for entries in groups]
         key = _bar_cost_key(spec, bars)
         if best_key is None or key < best_key:
             best, best_key = bars, key
-    built += [_build_bar(size, entries, spec, kerf, trim, interlock=interlock) for size, entries in best]
-    return GroupPlan(stock, material, spec, _collapse_bars(built), used)
+    return best
 
 
 def _oriented(

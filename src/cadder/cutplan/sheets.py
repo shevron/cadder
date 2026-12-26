@@ -15,8 +15,8 @@ before the crosscuts.
 
 import random
 from collections import deque
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
 
 Rect = tuple[int, int, int, int]  #: x, y, width (along x), height (along y)
 Item = tuple[int, int, bool]  #: the extents along x and y it is cut in, and whether it may be turned 90°
@@ -105,6 +105,84 @@ def pack_sheets(
                 best, best_key = found, key
     assert best is not None
     return best
+
+
+@dataclass(frozen=True)
+class Filling:
+    """Sheets already there with what is cut from them (``Packed.ready`` numbers them through all
+    tiers), and the items that are left."""
+
+    sheets: tuple[Packed, ...]
+    rest: tuple[int, ...]
+
+
+def fill_sheets(
+    items: Sequence[Item],
+    tiers: Sequence[Sequence[tuple[int, int]]],
+    effort: int = 100,
+    seed: int = 0,
+    strips: bool = False,
+    first: Sequence[int] = (),
+    keep: int = 4,
+) -> list[Filling]:
+    """Ways to fill sheets that are already there: ``tiers`` of regions, each filled as far as the search
+    finds before the next is used. It returns up to ``keep`` ways that leave different items, the
+    fullest first, as what is left decides how many sheets must be bought. The items ``first`` are
+    placed before the others (they fit no other sheet). ``effort``: as in :func:`pack_sheets`."""
+    generator = random.Random(seed)
+    ways: list[tuple[tuple[int, ...], Filling]] = [((), Filling((), tuple(range(len(items)))))]
+    start = 0
+    for tier in tiers:
+        found: dict[tuple[Item, ...], tuple[tuple[int, ...], Filling]] = {}
+        for score, way in ways:
+            for sheets in _fill_runs(items, tier, way.rest, first, effort, generator, strips):
+                placed = {box.index for sheet in sheets for box in sheet.boxes}
+                numbered = tuple(replace(sheet, ready=start + (sheet.ready or 0)) for sheet in sheets)
+                filling = Filling((*way.sheets, *numbered), tuple(index for index in way.rest if index not in placed))
+                space = sum(sheet.region[0] * sheet.region[1] for sheet in sheets)
+                area = sum(_area(items[index]) for index in placed)
+                key = (*score, -area, len(sheets), space)
+                left = tuple(sorted(items[index] for index in filling.rest))
+                if left not in found or key < found[left][0]:
+                    found[left] = key, filling
+        ways = sorted(found.values(), key=lambda way: way[0])[:keep]
+        start += len(tier)
+    return [filling for _, filling in ways]
+
+
+def _fill_runs(
+    items: Sequence[Item],
+    tier: Sequence[tuple[int, int]],
+    indices: Sequence[int],
+    first: Sequence[int],
+    effort: int,
+    generator: random.Random,
+    strips: bool,
+) -> Iterator[list[Packed]]:
+    """The items ``indices`` placed on the sheets of ``tier`` as far as they fit, in many orders: which
+    ones are chosen matters more here than where they go, so the random orders are fully shuffled."""
+    fitting = [index for index in indices if any(_fits(*items[index], *region) for region in tier)]
+    if not fitting:
+        yield []
+        return
+    urgent = set(first)
+    decreasing = [
+        sorted(fitting, key=lambda index: (index not in urgent, -measure(items[index]), index))
+        for measure in _MEASURES
+    ]
+    for order in decreasing:
+        if strips:
+            yield _run_strips(items, None, tier, order)
+        else:
+            yield from (_run(items, None, tier, order, place, split) for place in _PLACES for split in _SPLITS)
+    for _ in range(effort):
+        shuffled = list(fitting)
+        generator.shuffle(shuffled)
+        shuffled.sort(key=lambda index: index not in urgent)
+        if strips:
+            yield _run_strips(items, None, tier, shuffled)
+        else:
+            yield _run(items, None, tier, shuffled, generator.choice(_PLACES), generator.choice(_SPLITS))
 
 
 def _fits(item_width: int, item_height: int, may_turn: bool, width: int, height: int) -> bool:
@@ -210,14 +288,15 @@ class _Open:
 
 def _run(
     items: Sequence[Item],
-    region: tuple[int, int],
+    region: tuple[int, int] | None,
     ready: Sequence[tuple[int, int]],
     order: Sequence[int],
     place: Score,
     rule: str,
 ) -> list[Packed]:
     """One pass: the items in ``order``, each in the best free rectangle of any open sheet (the
-    ``ready`` sheets are open from the start; a new sheet if none holds it)."""
+    ``ready`` sheets are open from the start; a new sheet if none holds it, or if there is no
+    ``region`` for one, the item is left out)."""
     sheets = [_Open([(0, 0, *where)], [], where, number) for number, where in enumerate(ready)]
     for index in order:
         item_width, item_height, may_turn = items[index]
@@ -226,6 +305,8 @@ def _run(
             turns.append((item_height, item_width, True))
         found = _best_spot(sheets, turns, place)
         if found is None:
+            if region is None:
+                continue
             sheets.append(_Open([(0, 0, *region)], [], region, None))
             found = _best_spot(sheets[-1:], turns, place, offset=len(sheets) - 1)
         assert found is not None  # the item fits an empty sheet
@@ -267,11 +348,12 @@ class _Strips:
 
 
 def _run_strips(
-    items: Sequence[Item], region: tuple[int, int], ready: Sequence[tuple[int, int]], order: Sequence[int]
+    items: Sequence[Item], region: tuple[int, int] | None, ready: Sequence[tuple[int, int]], order: Sequence[int]
 ) -> list[Packed]:
     """One pass in strips: each item goes in the strip it fits best (the least space left across
     and along), or starts a strip the height of its own side; a piece shorter than its strip is
-    trimmed to width after it is cut to length (the third stage)."""
+    trimmed to width after it is cut to length (the third stage). Without a ``region`` for new
+    sheets, the items that fit no ``ready`` one are left out."""
     sheets = [_Strips(where, number, [], []) for number, where in enumerate(ready)]
     for index in order:
         item_width, item_height, may_turn = items[index]
@@ -280,6 +362,8 @@ def _run_strips(
             turns.append((item_height, item_width, True))
         found = _best_strip(sheets, turns)
         if found is None:
+            if region is None:
+                continue
             sheets.append(_Strips(region, None, [], []))
             found = _best_strip(sheets[-1:], turns, offset=len(sheets) - 1)
         assert found is not None  # the item fits an empty sheet

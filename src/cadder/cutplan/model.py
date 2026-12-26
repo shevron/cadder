@@ -8,7 +8,7 @@ layout). Both kinds give the same accounting in their own unit (mm of length, or
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from cadder.cutplan.inventory import Leftover, merge, subtract
 from cadder.cutplan.request import CutRequest
@@ -29,6 +29,7 @@ class PlanOptions:
     #: cut sheets in strips only: rip the sheet across its whole length, crosscut each strip, trim to
     #: width (a table saw with a crosscut sled), instead of any order of cuts through the whole sheet
     strips: bool = False
+    buy: bool = True  #: buy what the stock on hand doesn't hold (False: those pieces are not cut)
 
 
 @dataclass(frozen=True)
@@ -91,7 +92,7 @@ class Bar:
     cuts: tuple[Cut, ...]
     offcut_mm: float  #: what is left after the last cut
     reusable: bool  #: the offcut is long enough to keep
-    from_stock: bool = False  #: a bar already in the workshop (``BarLength.on_hand``), not bought
+    from_stock: bool = False  #: a bar already in the workshop, not bought
 
     @property
     def pieces_mm(self) -> float:
@@ -222,7 +223,7 @@ class Sheet:
     placements: tuple[SheetPlacement, ...]
     cuts: tuple[SheetCut, ...]
     offcuts: tuple[Offcut, ...]
-    from_stock: bool = False  #: a sheet already in the workshop (``SheetSize.on_hand``), not bought
+    from_stock: bool = False  #: a sheet already in the workshop, not bought
 
     @property
     def bought_amount(self) -> float:
@@ -333,6 +334,19 @@ class CutPlan:
     notes: tuple[str, ...] = ()
     options: PlanOptions = PlanOptions()
     request: CutRequest | None = None  #: what was asked, if the plan was made from a request
+
+    @property
+    def uncut(self) -> tuple[PartLine, ...]:
+        """The pieces asked for that are on no board, by part: ``problems`` say why, unless the plan was
+        asked not to buy."""
+        cut = Counter(
+            placement.label
+            for group in self.groups
+            for board, count in group.boards
+            for placement in board.placements
+            for _ in range(count)
+        )
+        return tuple(replace(line, count=left) for line in self.parts if (left := line.count - cut[line.label]))
 
     def purchase(self) -> list[PurchaseLine]:
         """The stock to buy, by stock and size (not what is cut from stock on hand)."""
