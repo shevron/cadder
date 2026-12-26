@@ -3,6 +3,7 @@
 
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { platesUrl, type PlacedData, type PlatesData } from "./api";
+import { required } from "./guards";
 import type { Store } from "./store";
 import { button, download, message } from "./ui";
 
@@ -12,7 +13,7 @@ function mm(value: number): string {
 
 /** The "Print plates" section of an assembly's information. */
 export function renderPlates(store: Store): TemplateResult {
-  const query = store.platesQuery()!;
+  const query = required(store.platesQuery(), "the assembly to lay out");
   const plates = store.currentPlates();
   const height = query.height !== null ? html`, up to ${mm(query.height)} mm high` : nothing;
   const setup = html`<p class="muted">

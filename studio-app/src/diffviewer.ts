@@ -38,21 +38,38 @@ export interface DiffViewOptions {
 
 /** The diff's colors, read from the design tokens (--diff-*, --model-*, --viewport): they follow
  * the theme (themeChanged). Overlay: only-before is removed, only-after is added; the modified color is for changed items. */
-function readColors() {
+interface Colors {
+  viewport: string;
+  ghost: string; // unchanged parts, ghosted
+  solid: string; // swipe, before, after: geometry only, no part colors
+  lightSky: string;
+  lightGround: string;
+  lightKey: string;
+  before: string; // overlay: what exists only before
+  after: string; // and only after
+  modified: string;
+  added: string;
+  removed: string;
+  beforeEdge: string; // overlay: the edge lines of each state, in the chip colors
+  afterEdge: string;
+}
+
+function readColors(): Colors {
+  // 3D meshes: the model-diff tokens (the --diff-* ones are for chips and text)
   return {
     viewport: token("--viewport"),
-    ghost: token("--diff-context"), // unchanged parts, ghosted
-    solid: token("--diff-solid"), // swipe, before, after: geometry only, no part colors
+    ghost: token("--diff-context"),
+    solid: token("--diff-solid"),
     lightSky: token("--scene-light-sky"),
     lightGround: token("--scene-light-ground"),
     lightKey: token("--scene-light-key"),
-    before: token("--diff-removed"), // overlay: what exists only before
-    after: token("--model-diff-added"), // and only after
-    modified: token("--model-diff-modified"), // 3D meshes: the model-diff tokens (the --diff-* ones are for chips and text)
+    before: token("--diff-removed"),
+    after: token("--model-diff-added"),
+    modified: token("--model-diff-modified"),
     added: token("--model-diff-added"),
-    beforeEdge: token("--diff-removed"), // overlay: the edge lines of each state, in the chip colors
-    afterEdge: token("--diff-added"),
     removed: token("--diff-removed"),
+    beforeEdge: token("--diff-removed"),
+    afterEdge: token("--diff-added"),
   };
 }
 
@@ -172,8 +189,8 @@ export class DiffViewer {
   setOptions(options: Partial<DiffViewOptions>): void {
     const before = this.options;
     this.options = { ...before, ...options };
-    const rebuild = ["mode", "opacity", "focus", "hardware"].some(
-      (key) => before[key as keyof DiffViewOptions] !== this.options[key as keyof DiffViewOptions],
+    const rebuild = (["mode", "opacity", "focus", "hardware"] as const).some(
+      (key) => before[key] !== this.options[key],
     );
     if (rebuild) {
       this.build();
@@ -432,8 +449,7 @@ export class DiffViewer {
     const section = this.options.section;
     if (section) {
       const sign = section.flip ? -1 : 1;
-      const normal = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[section.axis];
-      this.clip.normal.set(-sign * normal[0], -sign * normal[1], -sign * normal[2]);
+      this.clip.normal.set(0, 0, 0)[section.axis] = -sign;
       this.clip.constant = sign * section.position;
     }
     const planes = section ? [this.clip] : [];
@@ -514,7 +530,8 @@ export class DiffViewer {
     const hits = raycaster
       .intersectObjects(this.content.children, false)
       .filter((hit) => !section || this.clip.distanceToPoint(hit.point) >= 0);
-    this.onPick(hits.length ? (hits[0].object.userData.item as number) : null);
+    const item: unknown = hits[0]?.object.userData.item;
+    this.onPick(typeof item === "number" ? item : null);
   }
 }
 
@@ -526,7 +543,7 @@ function boxOf(arrays: (Float32Array | null)[]): THREE.Box3 {
       continue;
     }
     for (let i = 0; i < array.length; i += 3) {
-      box.expandByPoint(point.set(array[i], array[i + 1], array[i + 2]));
+      box.expandByPoint(point.fromArray(array, i));
     }
   }
   return box;

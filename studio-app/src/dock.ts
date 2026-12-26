@@ -2,6 +2,7 @@
 // phone width, the More menu (the spec is studio-app/design/components.md; the look is in ui.css).
 
 import { html, nothing, type TemplateResult } from "lit";
+import { listenerOf, targetOf, valueOf } from "./dom";
 import { icon, type IconName, slider } from "./ui";
 
 // --- Dock ------------------------------------------------------------------------------------
@@ -74,6 +75,9 @@ export function normalizeDock(toolbar: HTMLElement): void {
   if (!rover || !items.includes(rover)) {
     rover = items[0];
   }
+  if (!rover) {
+    return; // an empty dock
+  }
   rovers.set(toolbar, rover);
   for (const item of items) {
     item.tabIndex = item === rover ? 0 : -1;
@@ -81,8 +85,8 @@ export function normalizeDock(toolbar: HTMLElement): void {
 }
 
 function dockFocus(event: FocusEvent): void {
-  const toolbar = event.currentTarget as HTMLElement;
-  const target = (event.target as HTMLElement).closest<HTMLElement>("button, select");
+  const toolbar = listenerOf(event);
+  const target = targetOf(event)?.closest<HTMLElement>("button, select");
   if (target && dockItems(toolbar).includes(target)) {
     rovers.set(toolbar, target);
     normalizeDock(toolbar);
@@ -91,29 +95,19 @@ function dockFocus(event: FocusEvent): void {
 
 /** Arrow keys, Home and End move between the dock's buttons. */
 function dockKeys(event: KeyboardEvent): void {
-  if ((event.target as HTMLElement).closest(".dock-menu")) {
+  if (targetOf(event)?.closest(".dock-menu")) {
     // the More menu has its own keys
     return;
   }
-  const keys: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
-  const buttons = dockItems(event.currentTarget as HTMLElement);
-  const at = buttons.indexOf(document.activeElement as HTMLElement);
-  if (at < 0) {
-    return;
-  }
-  let next = -1;
-  if (event.key in keys) {
-    next = (at + keys[event.key] + buttons.length) % buttons.length;
-  } else if (event.key === "Home") {
-    next = 0;
-  } else if (event.key === "End") {
-    next = buttons.length - 1;
-  }
-  if (next < 0) {
+  const buttons = dockItems(listenerOf(event));
+  const at = buttons.findIndex((item) => item === document.activeElement);
+  const move: Record<string, number> = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: buttons.length - 1 };
+  const next = move[event.key];
+  if (at < 0 || next === undefined) {
     return;
   }
   event.preventDefault();
-  buttons[next].focus();
+  buttons.at(next % buttons.length)?.focus(); // at(-1) is the last
 }
 
 // --- The section plane ------------------------------------------------------------------------
@@ -180,20 +174,20 @@ export interface DockSelectOptions {
   onChange: (value: string) => void;
 }
 
+/** Pass on what was chosen in a select, and show its prompt again. */
+function takeChoice(e: Event, onChange: (value: string) => void): void {
+  if (e.target instanceof HTMLSelectElement) {
+    onChange(e.target.value);
+    e.target.value = "";
+  }
+}
+
 /** A select in the dock's look: the icon, the prompt and a chevron; icon-only, a square button
  * with the native select laid over it at zero opacity (the platform picker still opens). */
 export function dockSelect(o: DockSelectOptions): TemplateResult {
   return html`<span class="dock-select">
     ${icon(o.icon, "md")}
-    <select
-      aria-label=${o.label}
-      title=${o.label}
-      @change=${(e: Event) => {
-        const el = e.target as HTMLSelectElement;
-        o.onChange(el.value);
-        el.value = "";
-      }}
-    >
+    <select aria-label=${o.label} title=${o.label} @change=${(e: Event) => takeChoice(e, o.onChange)}>
       <option value="" disabled selected>${o.placeholder}</option>
       ${o.options.map((x) => html`<option value=${x.value}>${x.text}</option>`)}
     </select>
@@ -239,9 +233,7 @@ function menuSelect(
     >${text}<select
       aria-label=${text}
       @change=${(e: Event) => {
-        const el = e.target as HTMLSelectElement;
-        choice.onChange(el.value);
-        el.value = "";
+        takeChoice(e, choice.onChange);
         setOpen(false);
       }}
     >
@@ -260,7 +252,7 @@ function menuSlider(text: string, range: NonNullable<MenuItem["slider"]>): Templ
       max=${range.max}
       step=${range.step}
       .value=${range.value}
-      @input=${(e: Event) => range.onInput(Number((e.target as HTMLInputElement).value))}
+      @input=${(e: Event) => range.onInput(Number(valueOf(e)))}
     ></wa-slider
   ></label>`;
 }
@@ -291,7 +283,7 @@ function closeMenu(root: HTMLElement, setOpen: (open: boolean) => void): void {
 
 /** Arrow keys, Home and End move between the open menu's rows; Escape closes it. */
 function menuKey(e: KeyboardEvent, setOpen: (open: boolean) => void): void {
-  const root = e.currentTarget as HTMLElement;
+  const root = listenerOf(e);
   if (e.key === "Escape") {
     closeMenu(root, setOpen);
     return;
@@ -310,11 +302,12 @@ function menuKey(e: KeyboardEvent, setOpen: (open: boolean) => void): void {
     End: rows.length - 1,
   };
   const forSlider = document.activeElement?.tagName === "WA-SLIDER" && (e.key === "Home" || e.key === "End");
-  if (!(e.key in move) || forSlider) {
+  const next = move[e.key];
+  if (next === undefined || forSlider) {
     return;
   }
   e.preventDefault();
-  rows[(move[e.key] + rows.length) % rows.length]?.focus();
+  rows.at(next % rows.length)?.focus();
 }
 
 /** Up and Down on the More button open the menu, on its last or its first row. */
@@ -324,7 +317,7 @@ function moreButtonKey(e: KeyboardEvent, setOpen: (open: boolean) => void): void
   }
   e.preventDefault();
   e.stopPropagation();
-  const moreButton = e.currentTarget as HTMLElement;
+  const moreButton = listenerOf(e);
   setOpen(true);
   const end = e.key === "ArrowUp" ? -1 : 0;
   requestAnimationFrame(() => requestAnimationFrame(() => enterMenu(moreButton, end))); // once it is drawn
@@ -348,7 +341,7 @@ export function dockMore(
   return html`<span
     class="dock-more"
     @focusout=${(e: FocusEvent) => {
-      if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) {
+      if (!(e.relatedTarget instanceof Node && listenerOf(e).contains(e.relatedTarget))) {
         setOpen(false);
       }
     }}

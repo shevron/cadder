@@ -34,7 +34,15 @@
     "import/no-cycle": "error",
     "import/no-default-export": "error",
     "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
+    "typescript/explicit-function-return-type": ["error", { "allowExpressions": true }],
     "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-type-assertion": "error",
     "typescript/no-floating-promises": "error",
     "typescript/no-misused-promises": "error",
     "typescript/switch-exhaustiveness-check": "error",
@@ -58,11 +66,20 @@
     // of the categories above, not for this code
     "import/no-unassigned-import": "off", // how styles and custom elements are loaded
     "unicorn/no-array-sort": "off", // copies are sorted in place: toSorted() is newer than our target (ES2022)
-
-    // later: they need more than a small change
-    "typescript/no-unsafe-type-assertion": "off",
   },
   "overrides": [
+    {
+      // plain JavaScript, and what needs Node's types, which aren't installed: there is nothing to check
+      "files": ["*.mjs", "vite*.config.ts"],
+      "rules": {
+        "typescript/explicit-function-return-type": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+      },
+    },
     { "files": ["vite*.config.ts", "lint/*.mjs"], "rules": { "import/no-default-export": "off" } }, // Vite and Oxlint read the default export
   ],
 }

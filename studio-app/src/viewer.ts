@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { ViewHelper } from "three/addons/helpers/ViewHelper.js";
-import { api, type HandleData, type MeshData, type NodeData, type SceneData } from "./api";
+import { api, type HandleData, type MeshData, type PartNode, type SceneData } from "./api";
 import type { Axis } from "./dock";
 import { connectionMarker, handleMarker, matrix4, removeLabels, touches } from "./markers";
 import {
@@ -17,7 +17,7 @@ import {
   refreshPalette,
   tintedMaterial,
 } from "./materials";
-import { findNode, walk } from "./scene";
+import { findNode, partNodes } from "./scene";
 import { onThemeChange } from "./theme";
 
 export interface ViewOptions {
@@ -164,7 +164,7 @@ export class Viewer {
     let loaded = 0;
     this.onProgress(0, parts.length);
     const pending = parts.map((node) =>
-      this.addPart(node, palette.kinds[data.parts[node.part!]?.kind ?? "purchased"]).then(() =>
+      this.addPart(node, palette.kinds[data.parts[node.part]?.kind ?? "purchased"]).then(() =>
         this.onProgress(++loaded, parts.length),
       ),
     );
@@ -178,14 +178,14 @@ export class Viewer {
   }
 
   /** Add a part's mesh, its shape once it is fetched; `fallback` colors what has no color of its own. */
-  private async addPart(node: NodeData, fallback: string): Promise<void> {
+  private async addPart(node: PartNode, fallback: string): Promise<void> {
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.materials.normal);
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(matrix4(node.placement));
     mesh.userData.path = node.path;
     this.model.add(mesh);
     this.meshes.set(node.path, mesh);
-    mesh.geometry = await this.geometry(node.part!, node.color ?? null, fallback);
+    mesh.geometry = await this.geometry(node.part, node.color ?? null, fallback);
     this.applyEdges(mesh);
   }
 
@@ -357,7 +357,7 @@ export class Viewer {
       lines.raycast = () => {};
       mesh.add(lines);
     }
-    if (this.isSelected(mesh.userData.path)) {
+    if (this.isSelected(pathOf(mesh))) {
       let hull = this.outlineGeometries.get(mesh.geometry);
       if (!hull) {
         hull = outlineGeometry(mesh.geometry);
@@ -404,8 +404,7 @@ export class Viewer {
     const section = this.options.section;
     const planes = section ? [this.clip] : [];
     if (section) {
-      const normal = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[section.axis];
-      this.clip.normal.set(-normal[0], -normal[1], -normal[2]);
+      this.clip.normal.set(0, 0, 0)[section.axis] = -1;
       this.clip.constant = section.position;
     }
     for (const material of [...Object.values(this.materials), this.edgeMaterial, this.outlineMaterial]) {
@@ -442,10 +441,7 @@ export class Viewer {
   }
 
   /** Mark a part's handles, unless the overlay has changed when they are there. */
-  private async addHandles(node: NodeData, size: number, current: number): Promise<void> {
-    if (!node.part) {
-      return;
-    }
+  private async addHandles(node: PartNode, size: number, current: number): Promise<void> {
     const handles = await this.handlesFor(node.part);
     if (current !== this.overlayToken) {
       return;
@@ -495,8 +491,8 @@ export class Viewer {
     raycaster.setFromCamera(pointer, this.camera);
     const candidates = [...this.meshes.values()].filter((m) => m.visible && m.material !== this.materials.ghost);
     const hits = raycaster.intersectObjects(candidates, false).filter((hit) => this.inSection(hit.point));
-    const path = hits.length ? (hits[0].object.userData.path as string) : null;
-    this.onPick(path === null ? null : { path, climb: event.altKey });
+    const hit = hits[0];
+    this.onPick(hit ? { path: pathOf(hit.object), climb: event.altKey } : null);
   }
 
   private inSection(point: THREE.Vector3): boolean {
@@ -531,9 +527,9 @@ export class Viewer {
   }
 }
 
-/** The parts in a node (itself, if it is one). */
-function partNodes(node: NodeData): NodeData[] {
-  return [...walk(node)].filter((n) => n.kind === "part" && n.part);
+/** The path of the node that a mesh draws. */
+function pathOf(mesh: THREE.Object3D): string {
+  return String(mesh.userData.path);
 }
 
 function boxOf(meshes: THREE.Mesh[]): THREE.Box3 {

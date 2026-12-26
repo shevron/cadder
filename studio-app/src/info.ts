@@ -5,18 +5,22 @@ import {
   assemblyDownloadUrl,
   partDownloadUrl,
   type AssemblyInfo,
+  type AssemblyNode,
   type BomData,
   type DownloadFormat,
   type ConnectionData,
+  type HandleData,
   type NodeData,
   type PartInfo,
   type PartKind,
+  type PartNode,
   type SceneData,
+  type Vector,
 } from "./api";
 import { renderFem } from "./fem";
 import { renderPlates } from "./plates";
 import { label } from "./labels";
-import { walk } from "./scene";
+import { partNodes } from "./scene";
 import type { Store } from "./store";
 import { badge, button, downloadMenu, message } from "./ui";
 
@@ -29,8 +33,8 @@ function mass(grams: number): string {
   return grams > 1000 ? `${Number((grams / 1000).toFixed(3))} kg` : `${grams} g`;
 }
 
-function size([low, high]: [number[], number[]]): string {
-  return `${high.map((value, i) => mm(value - low[i])).join(" × ")} mm`;
+function size([low, high]: [Vector, Vector]): string {
+  return `${([0, 1, 2] as const).map((i) => mm(high[i] - low[i])).join(" × ")} mm`;
 }
 
 // fields the part panel shows on rows of their own
@@ -79,8 +83,8 @@ const WAITING = html`<tr>
   <td colspan="2"><wa-spinner></wa-spinner></td>
 </tr>`;
 
-function renderAssembly(store: Store, scene: SceneData, node: NodeData, details: AssemblyDetails | null): Info {
-  const parts = [...walk(node)].filter((n) => n.kind === "part");
+function renderAssembly(store: Store, scene: SceneData, node: AssemblyNode, details: AssemblyDetails | null): Info {
+  const parts = partNodes(node);
   const problems = node.path === "" ? scene.problems : scene.problems.filter((p) => p.startsWith(node.path + "/"));
   const body = html`
     <h2>${node.path === "" ? scene.name : node.name}</h2>
@@ -116,7 +120,10 @@ function renderProblems(problems: string[]): TemplateResult {
   );
 }
 
-function renderBom(store: Store, bom: BomData): TemplateResult {
+function renderBom(store: Store, bom: BomData | undefined): TemplateResult | typeof nothing {
+  if (!bom) {
+    return nothing;
+  }
   return html`<table class="bom ui-table">
     <tr>
       <th scope="col" class="num">Qty</th>
@@ -179,10 +186,10 @@ function renderMeasured(result: AssemblyDetails["result"]): TemplateResult {
   `;
 }
 
-function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartInfo | null): Info {
-  const quantity = [...walk(scene.root)].filter((n) => n.part === node.part).length;
+function renderPart(store: Store, scene: SceneData, node: PartNode, part: PartInfo | null): Info {
+  const quantity = partNodes(scene.root).filter((n) => n.part === node.part).length;
   const connections = scene.connections.filter((c) => c.own.path === node.path || c.target.path === node.path);
-  const info = scene.parts[node.part!];
+  const info = scene.parts[node.part];
   const body = html`
     <h2>${node.name}</h2>
     <p class="class">${kindBadge(info?.kind, info?.class ?? node.class)}${parentCaption(scene, node)}</p>
@@ -191,10 +198,10 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
       ${row("path", node.path)} ${quantity > 1 ? row("quantity", `${quantity} ×`) : nothing}
       ${part ? renderPartRows(part) : WAITING}
     </table>
-    ${part?.material !== undefined ? renderFem(store, node.part!) : nothing} ${renderConnections(node, connections)}
+    ${part?.material !== undefined ? renderFem(store, node.part) : nothing} ${renderConnections(node, connections)}
     ${renderHandles(part?.handles ?? [])}
   `;
-  return { body, actions: partActions(store, node.part!, info?.downloads) };
+  return { body, actions: partActions(store, node.part, info?.downloads) };
 }
 
 function partActions(store: Store, id: string, formats: DownloadFormat[] | undefined): TemplateResult {
@@ -228,7 +235,7 @@ function sourceText(source: PartInfo["source"]): string | null | undefined {
   return source.line ? `${source.file}:${source.line}` : source.file;
 }
 
-function renderHandles(handles: PartInfo["handles"]): TemplateResult | typeof nothing {
+function renderHandles(handles: HandleData[]): TemplateResult | typeof nothing {
   if (!handles.length) {
     return nothing;
   }
@@ -240,16 +247,18 @@ function renderHandles(handles: PartInfo["handles"]): TemplateResult | typeof no
         <th>Size</th>
         <th>At (mm)</th>
       </tr>
-      ${handles.map(
-        (h) =>
-          html`<tr>
-            <td>${h.name}</td>
-            <td>${h.kind}</td>
-            <td>${h.size ?? ""}</td>
-            <td class="num">${[0, 1, 2].map((i) => mm(h.matrix[i][3])).join(", ")}</td>
-          </tr>`,
-      )}
+      ${handles.map(renderHandle)}
     </table>`;
+}
+
+function renderHandle(handle: HandleData): TemplateResult {
+  const at = handle.matrix.slice(0, 3).map((axis) => mm(axis[3]));
+  return html`<tr>
+    <td>${handle.name}</td>
+    <td>${handle.kind}</td>
+    <td>${handle.size ?? ""}</td>
+    <td class="num">${at.join(", ")}</td>
+  </tr>`;
 }
 
 /** The Download menu: the formats the server offers for this part or assembly (nothing without any). */

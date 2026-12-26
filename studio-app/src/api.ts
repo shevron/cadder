@@ -1,7 +1,12 @@
 // The studio server's API (cadder/src/cadder/studio/server.py) and its data.
 
+import { isRecord } from "./guards";
+
 /** A 4×4 matrix, row-major (cadder's handle matrices). */
-export type Matrix = number[][];
+export type Matrix = [MatrixRow, MatrixRow, MatrixRow, MatrixRow];
+type MatrixRow = [number, number, number, number];
+
+export type Vector = [number, number, number]; // x, y, z
 
 export interface ParameterData {
   name: string;
@@ -69,19 +74,29 @@ export interface DownloadFormat {
   hint: string; // what the file holds
 }
 
-export interface NodeData {
+interface NodeBase {
   name: string;
   path: string;
-  kind: "part" | "assembly";
   component: string;
   class: string;
   placement: Matrix;
   color?: string | null;
-  description?: string;
-  part?: string;
-  downloads?: DownloadFormat[]; // an assembly's (a part's are in its label)
-  children?: NodeData[];
 }
+
+export interface PartNode extends NodeBase {
+  kind: "part";
+  part: string; // the part's id
+}
+
+export interface AssemblyNode extends NodeBase {
+  kind: "assembly";
+  description?: string;
+  downloads?: DownloadFormat[]; // (a part's are in its label)
+  children: NodeData[];
+}
+
+/** A node of a scene: a part or an assembly, placed in the shown assembly's frame. */
+export type NodeData = PartNode | AssemblyNode;
 
 export interface JointData {
   type: "Fixed" | "Revolute" | "Slider";
@@ -127,7 +142,7 @@ export interface PartInfo extends PartLabel {
   data: Record<string, unknown>;
   fields: Record<string, unknown>;
   volume_mm3: number;
-  bbox: [number[], number[]];
+  bbox: [Vector, Vector];
   source: { module: string | null; file: string | null; line: number | null } | null;
   handles: HandleData[];
   registered: boolean;
@@ -139,7 +154,7 @@ export interface PartInfo extends PartLabel {
 
 /** An assembly's size, mass and materials (scene.assembly_info); reference geometry doesn't count. */
 export interface AssemblyInfo {
-  bbox: [number[], number[]] | null; // in the assembly's own frame (null: no geometry)
+  bbox: [Vector, Vector] | null; // in the assembly's own frame (null: no geometry)
   mass_g: number | null; // of the parts whose density is known (null: there are none)
   unweighed: number; // how many parts have no known density
   materials: string[];
@@ -246,7 +261,8 @@ async function request(url: string, init?: RequestInit): Promise<Response> {
   if (!response.ok) {
     let detail: unknown = response.statusText;
     try {
-      detail = (await response.json()).detail ?? detail;
+      const answer: unknown = await response.json();
+      detail = (isRecord(answer) ? answer.detail : null) ?? detail;
     } catch {
       // not JSON
     }
@@ -257,7 +273,9 @@ async function request(url: string, init?: RequestInit): Promise<Response> {
 
 /** The JSON answer of the server at `url`; an ApiError if it fails. */
 export async function json<T>(url: string, init?: RequestInit): Promise<T> {
-  return (await request(url, init)).json() as Promise<T>;
+  const response = await request(url, init);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- our own server's answer: its types are declared above
+  return (await response.json()) as T;
 }
 
 export const api = {
@@ -333,7 +351,7 @@ export function decodeMesh(buffer: ArrayBuffer): MeshData {
   if (magic !== "CDM1") {
     throw new Error(`not a cadder mesh (${magic})`);
   }
-  const [vertices, triangles, colors] = new Uint32Array(buffer, 4, 3);
+  const [vertices = 0, triangles = 0, colors = 0] = new Uint32Array(buffer, 4, 3);
   let offset = 16;
   const positions = new Float32Array(buffer, offset, vertices * 3);
   offset += vertices * 12;

@@ -2,6 +2,8 @@
 // hide and show it (layout.ts holds the state; shell.css the look).
 
 import { html, nothing, type TemplateResult } from "lit";
+import { listenerOf } from "./dom";
+import { required } from "./guards";
 import { type ShellLayout, tokenNumber } from "./layout";
 import { iconButton, segmented } from "./ui";
 
@@ -13,7 +15,8 @@ function minTree(): number {
 
 /** The floating panel `name` of the shell that `el` is in. */
 function panelNear(el: HTMLElement, name: "tree" | "info"): HTMLElement {
-  return el.closest<HTMLElement>(".shell")!.querySelector<HTMLElement>(`.panel.${name}`)!;
+  const panel = el.closest(".shell")?.querySelector<HTMLElement>(`.panel.${name}`);
+  return required(panel, `the panel "${name}"`);
 }
 
 /** Give the tree the height `wanted`, within what leaves the details their minimum. */
@@ -25,7 +28,7 @@ function moveDivider(layout: ShellLayout, el: HTMLElement, wanted: number): void
 }
 
 function dragDivider(layout: ShellLayout, e: PointerEvent): void {
-  const el = e.currentTarget as HTMLElement;
+  const el = listenerOf(e);
   el.setPointerCapture(e.pointerId);
   const start = panelNear(el, "tree").offsetHeight - e.clientY;
   function drag(m: PointerEvent): void {
@@ -39,7 +42,7 @@ function dividerKey(layout: ShellLayout, e: KeyboardEvent): void {
   if (e.key !== "ArrowUp" && e.key !== "ArrowDown") {
     return;
   }
-  const el = e.currentTarget as HTMLElement;
+  const el = listenerOf(e);
   moveDivider(layout, el, panelNear(el, "tree").offsetHeight + (e.key === "ArrowUp" ? -STEP : STEP));
   e.preventDefault();
 }

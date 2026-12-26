@@ -1,7 +1,7 @@
 // The design diff's data (cadder.diff.report.report_data) and where it comes from: the studio
 // server (a diff run in the background) or the single-file report (embedded in the page).
 
-import { errorText, json } from "./api";
+import { errorText, json, type Vector } from "./api";
 
 export type PartStatus = "changed" | "added" | "removed" | "unchanged" | "error";
 export type InstanceStatus = "modified" | "moved" | "added" | "removed" | "unchanged";
@@ -19,9 +19,9 @@ export interface Meshes {
 export interface PartStats {
   triangles: number;
   volume: number;
-  bbox_min: number[];
-  bbox_max: number[];
-  centroid: number[];
+  bbox_min: Vector;
+  bbox_max: Vector;
+  centroid: Vector;
   hash: string;
 }
 
