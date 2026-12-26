@@ -331,7 +331,11 @@ for components, [Lit's documentation](https://lit.dev/docs/). The rules below ad
 differ. The rules above on spelling, names, comments, import cycles and shadowed names hold here too.
 
 New code follows this section, and code that you change is moved toward it. Older code doesn't all follow it
-yet. So far only the formatting and the types have a tool; the rest is checked in review.
+yet. `make studio-check` runs Prettier, [Oxlint](https://oxc.rs/docs/guide/usage/linter) and the type checks;
+CI runs it too. The rules are in `studio-app/.oxlintrc.jsonc`; what no rule there covers is checked in review.
+
+An exception from a lint rule is written where it applies, with its reason:
+`// oxlint-disable-next-line RULE -- reason`. One that is no longer needed is an error.
 
 ### Formatting
 
@@ -376,7 +380,7 @@ button.addEventListener("click", showVisibleParts);
 
 ### Types
 
-- `tsc` passes in strict mode (part of `make studio`). Module-level functions and methods declare their return
+- `tsc` passes in strict mode (part of `make studio-check`). Module-level functions and methods declare their return
   type.
 - No `any`: use `unknown` and narrow it.
 - No non-null assertion (`!`): handle the missing value, or throw an error that says what is missing.

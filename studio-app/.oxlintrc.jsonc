@@ -1,0 +1,56 @@
+// The rules of CODING_STANDARDS.md §8 that a tool can check: `make studio-check`.
+// An exception is written where it applies, with its reason: // oxlint-disable-next-line RULE -- reason
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  // the rules for Lit's templates and for custom elements; Oxlint's support for ESLint plugins is alpha,
+  // so package.json pins the versions
+  "jsPlugins": ["eslint-plugin-lit", "eslint-plugin-wc"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "options": { "typeAware": true, "denyWarnings": true, "reportUnusedDisableDirectives": "error" },
+  "rules": {
+    // control flow and state
+    "curly": ["error", "all"],
+    "eqeqeq": "error",
+    "no-nested-ternary": "error",
+    "no-param-reassign": "error",
+    "unicorn/no-array-for-each": "error",
+    "unicorn/no-array-reduce": "error",
+
+    // types and modules
+    "import/no-cycle": "error",
+    "import/no-default-export": "error",
+    "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+
+    // components
+    "lit/attribute-value-entities": "error",
+    "lit/binding-positions": "error",
+    "lit/lifecycle-super": "error",
+    "lit/no-duplicate-template-bindings": "error",
+    "lit/no-invalid-html": "error",
+    "lit/no-legacy-template-syntax": "error",
+    "lit/no-property-change-update": "error",
+    "lit/no-template-bind": "error",
+    "lit/no-this-assign-in-render": "error",
+    "lit/no-value-attribute": "error",
+    "wc/guard-super-call": "error",
+    "wc/no-constructor-attributes": "error",
+    "wc/no-self-class": "error",
+    "wc/require-listener-teardown": "error",
+
+    // of the categories above, not for this code
+    "import/no-unassigned-import": "off", // how styles and custom elements are loaded
+    "unicorn/no-array-sort": "off", // copies are sorted in place: toSorted() is newer than our target (ES2022)
+
+    // later: they need more than a small change
+    "typescript/no-unsafe-type-assertion": "off",
+    "unicorn/consistent-function-scoping": "off",
+  },
+  "overrides": [
+    { "files": ["vite*.config.ts"], "rules": { "import/no-default-export": "off" } }, // Vite reads the default export
+  ],
+}

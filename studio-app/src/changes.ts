@@ -12,6 +12,7 @@ import {
   type Meshes,
   type PartDiff,
   revisionName,
+  shortRevisionName,
 } from "./diff";
 import { ShellLayout } from "./layout";
 import { columnToggles, divider, viewModeBar } from "./shell";
@@ -44,6 +45,8 @@ const MODES: [DiffMode, string, string][] = [
   ["before", "Before", "Only the first revision"],
   ["after", "After", "Only the second revision"],
 ];
+/** The mode a change opens in, where that isn't "changes": only one revision has it. */
+const MODE_FOR: Record<string, DiffMode> = { added: "after", removed: "before" };
 const VIEWS: View[] = ["iso", "front", "back", "left", "right", "top", "bottom"];
 
 const fmt = (x: number | null | undefined, digits = 2) => (x === null || x === undefined ? "–" : x.toFixed(digits));
@@ -51,7 +54,7 @@ const signed = (x: number | null | undefined, digits = 2) =>
   x === null || x === undefined ? "–" : (x >= 0 ? "+" : "") + x.toFixed(digits);
 
 export class CadderChanges extends LitElement {
-  private _store!: DiffStore;
+  private diffStore!: DiffStore;
   private viewer: DiffViewer | null = null;
   private meshes = new Map<string, Promise<Float32Array>>();
   private shownData: DiffData | null = null;
@@ -84,18 +87,20 @@ export class CadderChanges extends LitElement {
 
   /** Where the diff comes from (set once, before the element is shown). */
   set store(store: DiffStore) {
-    this._store = store;
+    this.diffStore = store;
     store.addEventListener("change", () => this.storeChanged());
   }
 
   get store(): DiffStore {
-    return this._store;
+    return this.diffStore;
   }
 
   firstUpdated(): void {
     this.viewer = new DiffViewer(this.querySelector<HTMLElement>(".diff-view")!);
     this.viewer.onPick = (id) => {
-      if (this.selected?.kind !== "assembly") return;
+      if (this.selected?.kind !== "assembly") {
+        return;
+      }
       const item =
         id === null ? null : this.data?.assemblies.find((a) => a.name === this.selected!.name)?.instances[id];
       this.setFocus(item && item.status !== "unchanged" ? id : null);
@@ -121,14 +126,19 @@ export class CadderChanges extends LitElement {
       this.viewer.setItems([], false);
       const part = data && sorted(data.parts).find((p) => p.status !== "unchanged");
       const assembly = data && sorted(data.assemblies).find((a) => a.status !== "unchanged");
-      if (part) void this.select({ kind: "part", name: part.name });
-      else if (assembly) void this.select({ kind: "assembly", name: assembly.name });
+      if (part) {
+        void this.select({ kind: "part", name: part.name });
+      } else if (assembly) {
+        void this.select({ kind: "assembly", name: assembly.name });
+      }
     }
     this.requestUpdate();
   }
 
   private mesh(id: string | null): Promise<Float32Array | null> {
-    if (!id || !this.data) return Promise.resolve(null);
+    if (!id || !this.data) {
+      return Promise.resolve(null);
+    }
     let found = this.meshes.get(id);
     if (!found) {
       found = decodeTriangles(this.data.meshes[id]);
@@ -146,7 +156,9 @@ export class CadderChanges extends LitElement {
 
   private async select(selected: Selected): Promise<void> {
     const data = this.data;
-    if (!data || !selected || !this.viewer) return;
+    if (!data || !selected || !this.viewer) {
+      return;
+    }
     const token = ++this.token;
     this.selected = selected;
     this.focused = null;
@@ -163,9 +175,13 @@ export class CadderChanges extends LitElement {
       items = await Promise.all(assembly.instances.map((i, id) => this.item(id, i.status, i.printed, i)));
       status = assembly.status;
     }
-    if (token !== this.token) return;
+    if (token !== this.token) {
+      return;
+    }
     this.loading = false;
-    if (!this.userMode) this.mode = status === "added" ? "after" : status === "removed" ? "before" : "changes";
+    if (!this.userMode) {
+      this.mode = MODE_FOR[status] ?? "changes";
+    }
     this.section = null;
     this.applyOptions();
     this.viewer.setItems(items, selected.kind === "assembly", false);
@@ -199,8 +215,9 @@ export class CadderChanges extends LitElement {
   }
 
   private setSection(axis: Axis | null): void {
-    if (axis === null || this.section?.axis === axis) this.section = null;
-    else {
+    if (axis === null || this.section?.axis === axis) {
+      this.section = null;
+    } else {
       const box = this.viewer!.bounds();
       const range: [number, number] = [box.min[axis], box.max[axis]];
       this.section = { axis, range, position: (range[0] + range[1]) / 2, flip: false };
@@ -210,20 +227,20 @@ export class CadderChanges extends LitElement {
   }
 
   private dragSplit(event: PointerEvent): void {
-    const divider = event.currentTarget as HTMLElement;
-    divider.setPointerCapture(event.pointerId);
+    const line = event.currentTarget as HTMLElement;
+    line.setPointerCapture(event.pointerId);
     const move = (e: PointerEvent) => {
-      const rect = divider.parentElement!.getBoundingClientRect();
+      const rect = line.parentElement!.getBoundingClientRect();
       this.split = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / rect.width));
-      divider.style.left = `${this.split * 100}%`;
+      line.style.left = `${this.split * 100}%`;
       this.applyOptions();
     };
     const up = () => {
-      divider.removeEventListener("pointermove", move);
-      divider.removeEventListener("pointerup", up);
+      line.removeEventListener("pointermove", move);
+      line.removeEventListener("pointerup", up);
     };
-    divider.addEventListener("pointermove", move);
-    divider.addEventListener("pointerup", up);
+    line.addEventListener("pointermove", move);
+    line.addEventListener("pointerup", up);
   }
 
   // ---- rendering
@@ -292,15 +309,9 @@ export class CadderChanges extends LitElement {
         onChange: (value) => (store[which] = value),
       });
     if (this.data && !this.editing) {
-      const name = (r: { label: string; commit: string }) =>
-        r.label === "WORKTREE"
-          ? "working tree"
-          : r.commit === r.label
-            ? r.label
-            : `${r.label} ${r.commit.slice(0, 7)}`;
       return html`<div class="picker folded">
         <span class="summary-row" title=${`${revisionName(this.data.a)} to ${revisionName(this.data.b)}`}
-          >${name(this.data.a)} to ${name(this.data.b)}</span
+          >${shortRevisionName(this.data.a)} to ${shortRevisionName(this.data.b)}</span
         >
         ${running ? html`<wa-spinner></wa-spinner>` : nothing}
         ${button("Edit", {
@@ -343,10 +354,14 @@ export class CadderChanges extends LitElement {
 
   private renderSummary(): TemplateResult | typeof nothing {
     const data = this.data;
-    if (!data) return nothing;
+    if (!data) {
+      return nothing;
+    }
     const count = (items: { status: string }[], what: string) => {
       const counts: Record<string, number> = {};
-      for (const item of items) counts[item.status] = (counts[item.status] ?? 0) + 1;
+      for (const item of items) {
+        counts[item.status] = (counts[item.status] ?? 0) + 1;
+      }
       return Object.entries(counts)
         .filter(([status]) => status !== "unchanged")
         .map(([status, n]) => html`${changeBadge(status, `${n} ${what} ${status}`)} `);
@@ -387,7 +402,9 @@ export class CadderChanges extends LitElement {
 
   private renderList(): TemplateResult | typeof nothing {
     const data = this.data;
-    if (!data) return nothing;
+    if (!data) {
+      return nothing;
+    }
     const row = (kind: "part" | "assembly", item: { name: string; status: string }) => {
       const on = this.selected?.kind === kind && this.selected.name === item.name;
       return html`<li
@@ -579,17 +596,23 @@ export class CadderChanges extends LitElement {
       return html`<span id=${id} class="chip"><i class="sw-${kind}"></i>${text}</span
         ><wa-tooltip for=${id} placement="bottom">${tip}</wa-tooltip>`;
     };
-    const rev = (r: { label: string; commit: string }) =>
-      r.label === "WORKTREE" ? "working tree" : r.commit === r.label ? r.label : `${r.label} ${r.commit.slice(0, 7)}`;
     const part = this.selectedPart();
     const volume = (x: number | null | undefined) => (x === null || x === undefined ? "" : ` (${fmt(x, 1)} mm³)`);
     let items: TemplateResult[];
-    if (this.mode === "overlay")
+    if (this.mode === "overlay") {
       items = [
-        chip("removed", `before · ${rev(data.a)}`, `What exists only in ${revisionName(data.a)}, drawn see-through`),
-        chip("added", `after · ${rev(data.b)}`, `What exists only in ${revisionName(data.b)}, drawn see-through`),
+        chip(
+          "removed",
+          `before · ${shortRevisionName(data.a)}`,
+          `What exists only in ${revisionName(data.a)}, drawn see-through`,
+        ),
+        chip(
+          "added",
+          `after · ${shortRevisionName(data.b)}`,
+          `What exists only in ${revisionName(data.b)}, drawn see-through`,
+        ),
       ];
-    else if (this.mode === "changes")
+    } else if (this.mode === "changes") {
       items = [
         chip("added", "added", `Material that is new${volume(part?.addedVolume)}`),
         chip(
@@ -604,35 +627,44 @@ export class CadderChanges extends LitElement {
               chip("unchanged", "unchanged", "Parts that did not change, drawn faint"),
             ]),
       ];
-    else items = [html`<span class="chip">${this.mode === "swipe" ? "before | after" : this.mode}</span>`];
+    } else {
+      items = [html`<span class="chip">${this.mode === "swipe" ? "before | after" : this.mode}</span>`];
+    }
     return html`<div class="legend">${items}</div>`;
   }
 
   private renderEmpty(): TemplateResult | typeof nothing {
-    const data = this.data;
-    let text = "";
-    if (!data) {
-      text = this.store.embedded
-        ? "This report has no diff data."
-        : this.store.status.state === "running"
-          ? "Building the two revisions…"
-          : "Pick two revisions and Compare.";
-    } else if (this.loading) text = "Loading…";
-    else if (!this.selected) text = "No changes between these revisions.";
-    else {
-      const part = this.selectedPart();
-      if (part && !part.meshA && !part.meshB)
-        text =
-          part.status === "unchanged"
-            ? "Unchanged: identical geometry in both revisions."
-            : part.status === "error"
-              ? `Could not be built: ${part.note}`
-              : "No geometry.";
-      const assembly = this.selectedAssembly();
-      if (assembly && !assembly.instances.length)
-        text = assembly.status === "error" ? `Could not be built: ${assembly.note}` : "Unchanged.";
-    }
+    const text = this.emptyText();
     return text ? html`<div class="empty">${text}</div>` : nothing;
+  }
+
+  /** Why the 3D view shows nothing ("": it does show something). */
+  private emptyText(): string {
+    if (!this.data) {
+      return this.noDataText();
+    }
+    if (this.loading) {
+      return "Loading…";
+    }
+    if (!this.selected) {
+      return "No changes between these revisions.";
+    }
+    const part = this.selectedPart();
+    if (part && !part.meshA && !part.meshB) {
+      return noGeometryText(part);
+    }
+    const assembly = this.selectedAssembly();
+    if (assembly && !assembly.instances.length) {
+      return assembly.status === "error" ? `Could not be built: ${assembly.note}` : "Unchanged.";
+    }
+    return "";
+  }
+
+  private noDataText(): string {
+    if (this.store.embedded) {
+      return "This report has no diff data.";
+    }
+    return this.store.status.state === "running" ? "Building the two revisions…" : "Pick two revisions and Compare.";
   }
 
   private selectedPart(): PartDiff | undefined {
@@ -647,9 +679,13 @@ export class CadderChanges extends LitElement {
 
   private renderDetails(): TemplateResult | typeof nothing {
     const part = this.selectedPart();
-    if (part) return this.renderPartDetails(part);
+    if (part) {
+      return this.renderPartDetails(part);
+    }
     const assembly = this.selectedAssembly();
-    if (assembly) return this.renderAssemblyDetails(assembly);
+    if (assembly) {
+      return this.renderAssemblyDetails(assembly);
+    }
     return nothing;
   }
 
@@ -711,9 +747,12 @@ export class CadderChanges extends LitElement {
       );
     const what = (i: InstanceDiff) => {
       const parts: string[] = [];
-      if (i.shift?.some((x) => Math.abs(x) > 1e-3))
+      if (i.shift?.some((x) => Math.abs(x) > 1e-3)) {
         parts.push(`moved ${i.shift.map((x) => signed(x)).join(" ")} mm${i.rotated ? " (turned)" : ""}`);
-      if (i.addedVolume !== null) parts.push(`+${fmt(i.addedVolume, 1)} / −${fmt(i.removedVolume, 1)} mm³`);
+      }
+      if (i.addedVolume !== null) {
+        parts.push(`+${fmt(i.addedVolume, 1)} / −${fmt(i.removedVolume, 1)} mm³`);
+      }
       return parts.join("; ");
     };
     return html`
@@ -749,25 +788,38 @@ function sorted<T extends { name: string; status: string }>(items: T[]): T[] {
   return [...items].sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || a.name.localeCompare(b.name));
 }
 
+/** Why a part of the diff has no geometry to show. */
+function noGeometryText(part: PartDiff): string {
+  if (part.status === "unchanged") {
+    return "Unchanged: identical geometry in both revisions.";
+  }
+  return part.status === "error" ? `Could not be built: ${part.note}` : "No geometry.";
+}
+
+/** What a line of a unified diff is, as its class: added, deleted, a hunk's head or context. */
+function lineKind(line: string): string {
+  if (line.startsWith("+")) {
+    return "add";
+  }
+  if (line.startsWith("-")) {
+    return "del";
+  }
+  return line.startsWith("@@") ? "hunk" : "";
+}
+
 /** A unified diff, colored; no text: the cause is elsewhere. */
 function renderDiffText(title: string, text: string): TemplateResult {
-  if (!text)
+  if (!text) {
     return html`<details class="src">
       <summary>Source: ${title} (no textual change: the cause is elsewhere, e.g. the parameters)</summary>
     </details>`;
+  }
   return html`
     <details class="src">
       <summary>Source diff: ${title}</summary>
       <pre class="diff">
 ${text.split("\n").map((line) => {
-          const kind = line.startsWith("+")
-            ? "add"
-            : line.startsWith("-")
-              ? "del"
-              : line.startsWith("@@")
-                ? "hunk"
-                : "";
-          return html`<span class=${kind}>${line} </span>`;
+          return html`<span class=${lineKind(line)}>${`${line}\n`}</span>`; // in the expression: Prettier would make it a space
         })}</pre>
     </details>
   `;

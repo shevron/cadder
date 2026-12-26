@@ -33,16 +33,16 @@ for (let i = 0; i < 50; i++) {
   }
 }
 const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
-await new Promise((r) => (ws.onopen = r));
+await new Promise((r) => ws.addEventListener("open", r));
 let id = 0;
 const pending = new Map();
-ws.onmessage = (m) => {
+ws.addEventListener("message", (m) => {
   const d = JSON.parse(m.data);
   if (d.id && pending.has(d.id)) {
     pending.get(d.id)(d);
     pending.delete(d.id);
   }
-};
+});
 export const send = (method, params = {}) =>
   new Promise((r) => {
     const i = ++id;
@@ -71,10 +71,12 @@ const VK = {
   ArrowRight: 39,
   ArrowDown: 40,
 };
+const CODES = { " ": "Space" };
+const TEXTS = { " ": " ", Enter: "\r" };
 export async function press(key, shift = false) {
   const vk = VK[key] ?? key.toUpperCase().charCodeAt(0);
-  const code = key === " " ? "Space" : key.length === 1 ? "Key" + key.toUpperCase() : key;
-  const text = key === " " ? " " : key === "Enter" ? "\r" : undefined;
+  const code = CODES[key] ?? (key.length === 1 ? `Key${key.toUpperCase()}` : key);
+  const text = TEXTS[key];
   await send("Input.dispatchKeyEvent", {
     type: text ? "keyDown" : "rawKeyDown",
     key,
@@ -115,7 +117,9 @@ export const check = (name, ok, detail = "") => {
 /** Wait (up to 6 s) until the page's `expression` is true: animations are slow in software rendering. */
 export const until = async (expression) => {
   for (let i = 0; i < 40; i++) {
-    if (await ev(expression)) return true;
+    if (await ev(expression)) {
+      return true;
+    }
     await sleep(150);
   }
   return false;

@@ -23,6 +23,7 @@ make test-cpsk-core                  # cpsk_core's tests on FreeCAD's Python 3.1
 make test-new-project                # a new project's checks and tests, on the newest packages it can install
 make freecad-addon                   # link the CPSK addon into FreeCAD's Mod folder
 make studio                          # build the studio's page (needs Node.js)
+make studio-check                    # the front end's checks: formatting, lint, types
 make studio-format                   # re-format the studio's front end (Prettier)
 make studio-run                      # the studio on the fixture project
 cd studio-app && npm run dev         # the page with hot reload, its API proxied to a running `cadder studio`
@@ -49,7 +50,7 @@ cd studio-app && npm run dev         # the page with hot reload, its API proxied
   [Setting up a project](docs/guide/project-setup.md#building-blocks).
 - **Check the projects you develop with.** They install cadder editable: run `make check test` there too.
 - **A change to `studio-app/`** follows the [client-side standards](CODING_STANDARDS.md#8-client-side-code). Run
-  `make studio-format` before committing it.
+  `make studio-format studio-check` before committing it.
 - **Formatting commits** are listed in `.git-blame-ignore-revs`. GitHub's blame skips them; for yours, run
   `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 - When comparing options, give a short table of trade-offs and a recommendation.
@@ -69,7 +70,7 @@ not installed, in the regular CI included. After changing `cadder.freecad` or th
 CI runs the checks that a change needs, chosen from all the files of the pull request (or of the push to
 `master`) by [`.github/ci_scope.py`](.github/ci_scope.py):
 
-| Changed files | `make test-docs docs-site` | `make check`, `make test` | `make studio` |
+| Changed files | `make test-docs docs-site` | `make check`, `make test` | `make studio-check studio` |
 |---|---|---|---|
 | Markdown and `.rst` in `docs/` (RFCs too), `*.md` in the root, `claude/`, `.claude-plugin/` | ✅ | – | – |
 | `studio-app/` | ✅ | – | ✅ |

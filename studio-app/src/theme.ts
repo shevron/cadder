@@ -59,5 +59,7 @@ export function token(name: string): string {
 // Applied when the module loads, before anything is drawn.
 applyTheme(storedTheme(), false);
 dark.addEventListener("change", () => {
-  if (document.documentElement.dataset.theme === "system") announce();
+  if (document.documentElement.dataset.theme === "system") {
+    announce();
+  }
 });

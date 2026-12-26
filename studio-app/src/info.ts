@@ -28,7 +28,9 @@ const size = ([low, high]: [number[], number[]]) => `${high.map((value, i) => mm
 const SHOWN = new Set(["material", "profile", "build_direction"]);
 
 function row(name: string, value: unknown): TemplateResult | typeof nothing {
-  if (value === undefined || value === null || value === "") return nothing;
+  if (value === undefined || value === null || value === "") {
+    return nothing;
+  }
   return html`<tr>
     <th>${label(name)}</th>
     <td>${value}</td>
@@ -50,11 +52,16 @@ export interface AssemblyDetails {
 /** The information about the selected node (or the part shown). */
 export function renderInfo(store: Store, part: PartInfo | null, details: AssemblyDetails | null): Info {
   const scene = store.scene;
-  if (!scene) return { body: html`<p class="muted pad">Nothing shown.</p>`, actions: nothing };
+  if (!scene) {
+    return { body: html`<p class="muted pad">Nothing shown.</p>`, actions: nothing };
+  }
   const node = store.selectedNode();
-  if (!node)
+  if (!node) {
     return { body: html`<p class="muted pad">${store.selection} isn't in this assembly.</p>`, actions: nothing };
-  if (node.kind === "assembly") return renderAssembly(store, scene, node, details);
+  }
+  if (node.kind === "assembly") {
+    return renderAssembly(store, scene, node, details);
+  }
   return renderPart(store, scene, node, part);
 }
 
@@ -104,7 +111,9 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData, details:
             @blur=${() => store.highlightPart(null)}
             @click=${() => store.show({ type: "part", id: line.id })}
             @keydown=${(e: KeyboardEvent) => {
-              if (e.key === "Enter" || e.key === " ") store.show({ type: "part", id: line.id });
+              if (e.key === "Enter" || e.key === " ") {
+                store.show({ type: "part", id: line.id });
+              }
             }}
             title="Show this part on its own (Enter)"
           >
@@ -133,21 +142,23 @@ const hasPrintedParts = (scene: SceneData): boolean =>
 
 /** The rows with an assembly's size, materials and mass; parts of unknown density are not in the mass. */
 function renderMeasured(result: AssemblyDetails["result"]): TemplateResult {
-  if ("error" in result)
+  if ("error" in result) {
     return html`<tr>
       <td colspan="2">
         ${message("danger", "The size and mass could not be computed.", html`<pre>${result.error}</pre>`)}
       </td>
     </tr>`;
+  }
   const { bbox, mass_g, unweighed, materials } = result;
   const missing = unweighed
     ? html`<br /><span class="muted"
           >without ${unweighed} ${unweighed === 1 ? "part" : "parts"} of unknown density</span
         >`
     : nothing;
+  const unknown = unweighed ? "Unknown: no part has a known density" : undefined;
   return html`
     ${row("size", bbox && size(bbox))} ${row("materials", materials.join(", "))}
-    ${row("mass", mass_g === null ? (unweighed ? "Unknown: no part has a known density" : undefined) : html`${mass(mass_g)} (solid)${missing}`)}
+    ${row("mass", mass_g === null ? unknown : html`${mass(mass_g)} (solid)${missing}`)}
   `;
 }
 
@@ -225,7 +236,9 @@ function renderDownloads(
   formats: DownloadFormat[] | undefined,
   url: (key: string) => string,
 ): TemplateResult | typeof nothing {
-  if (!formats?.length) return nothing;
+  if (!formats?.length) {
+    return nothing;
+  }
   const items = formats.map((format) => ({ label: format.label, hint: format.hint, url: url(format.key) }));
   return downloadMenu(
     items,
@@ -260,7 +273,9 @@ function renderConnections(node: NodeData, connections: ConnectionData[]): Templ
 
 /** "in slide": the assembly the node sits in (the kind is the badge before it, never repeated here). */
 function parentCaption(scene: SceneData, node: NodeData): TemplateResult | typeof nothing {
-  if (node.path === "") return nothing;
+  if (node.path === "") {
+    return nothing;
+  }
   const segments = node.path.split("/");
   const parent = segments.length > 1 ? segments[segments.length - 2] : scene.name;
   return html` <span class="caption muted">in ${parent}</span>`;
