@@ -1334,9 +1334,7 @@ def test_a_fine_mesh_out_of_time_keeps_the_coarse_results_and_is_inconclusive(tm
     assert (tmp_path / "out" / "beam" / "result.json").is_file()
 
 
-def test_the_memory_of_a_run_grows_faster_than_the_mesh(monkeypatch):
-    assert solve.solve_memory_gb(1_070_000) == pytest.approx(solve.SOLVE_MEMORY[0])
-    assert solve.solve_memory_gb(3_700_000) == pytest.approx(30, rel=0.1)  # the fit's other point
+def test_the_memory_budget_is_a_share_of_the_machines(monkeypatch):
     monkeypatch.delenv(pool.MEMORY_ENV, raising=False)
     assert 0 < pool.memory_budget_gb() < os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
 
@@ -1345,14 +1343,9 @@ def test_the_memory_of_a_run_grows_faster_than_the_mesh(monkeypatch):
 def test_a_fine_mesh_too_large_for_the_memory_keeps_the_coarse_results_and_is_inconclusive(tmp_path, monkeypatch):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
-    coarse: list[int] = []
-    estimate = solve.solve_memory_gb
+    estimates = iter((1.0, 50.0))  # the coarse mesh's, the fine mesh's
 
-    def only_the_coarse_fits(unknowns: int) -> float:
-        coarse.append(coarse[0] if coarse else unknowns)
-        return estimate(unknowns) if unknowns <= coarse[0] else 50.0
-
-    monkeypatch.setattr(solve, "solve_memory_gb", only_the_coarse_fits)
+    monkeypatch.setattr(solve, "solve_memory_gb", lambda *_: next(estimates))
     monkeypatch.setenv(pool.MEMORY_ENV, "20")
     options = RunOptions(size=4.0, refine="always", graded=False)
     result = analyze(beam_part((0, 0, 1)), tmp_path / "out", options, lambda _: None, stl)
@@ -1367,7 +1360,7 @@ def test_a_fine_mesh_too_large_for_the_memory_keeps_the_coarse_results_and_is_in
 def test_load_cases_that_do_not_fit_together_solve_in_turn(tmp_path, monkeypatch):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
-    monkeypatch.setattr(solve, "solve_memory_gb", lambda _unknowns: 1.0)
+    monkeypatch.setattr(solve, "solve_memory_gb", lambda *_: 1.0)
     monkeypatch.setenv(pool.MEMORY_ENV, "1.5")
     lines: list[str] = []
     result = analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lines.append, stl)
