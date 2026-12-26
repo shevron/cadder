@@ -5,7 +5,7 @@
 | **State** | **DRAFT** |
 | **Version** | 0.2 |
 | **Created** | 2026-12-22 |
-| **Updated** | 2026-12-22 |
+| **Updated** | 2026-12-26 |
 | **Decisions** | Touches C14 ([`decisions.md`](../decisions.md)); would add one |
 | **Issues** | Related: [#8](https://github.com/shevron/cadder/issues/8), [#45](https://github.com/shevron/cadder/issues/45) |
 
@@ -55,6 +55,11 @@ For each mesh of a check with push-only supports:
    nothing, the case is done. Otherwise today's loop goes on from there.
 
 cadder gets no element formulas, materials, stress calculation or factorization of its own.
+
+**Load cases that accept permanent bending are not covered.** Another draft,
+[load cases that accept permanent bending](https://github.com/shevron/cadder/pull/83), solves those with
+plasticity, where the matrix changes in each iteration, and models their push-only supports as springs inside the
+CalculiX run. All other load cases keep the search described here.
 
 The rough mesh only gives the finer ones a start, so it may need no CalculiX run after the export.
 
