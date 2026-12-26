@@ -65,6 +65,11 @@ crosscuts. `CuttingRules` limit it further, for the project (`Project.cutting`) 
 - **`max_cut_mm`:** the longest cut the saw can make. Of the cuts possible at a step, one within the limit is made first,
   which shortens the others; the search also tries layouts in stages, which avoid long cuts best. It is not
   absolute: a piece longer than the limit is still cut, and its cut is marked (`SheetCut.too_long`).
+- **`order`:** with `middle-out`, the cut made first is the one that leaves the smaller larger half, so large stock is
+  divided early. In stages it only reorders the cuts of a stage; without, it may cross either side, which can take a few
+  more cuts. Bars are reordered the same way, with the pieces where they were. Each cut names the piece it divides
+  (`SheetCut.region`, `Cut.piece_start_mm`), as that is what there is to measure from. It relies on the kerf: a first
+  cut leaves room for several kerfs.
 
 - **Why not `rectpack`,** which lays out print plates: it can't keep one piece from turning, and has no
   kerf or cut tree.
@@ -81,7 +86,8 @@ In order:
 3. the lowest cost, by price, else by the amount bought
 4. the most cut from the stock on hand, by priority
 5. the fewest boards, then the fewest cuts
-6. the free space gathered into large offcuts
+6. with `middle-out`, the least material handled: the area on the saw, added up over the cuts
+7. the free space gathered into large offcuts
 
 **Stock on hand** is filled one priority after the other, in several ways that leave different pieces. For each the
 cheapest stock for the rest is found, as what is left decides how much to buy: filling a leftover best can leave
@@ -100,5 +106,4 @@ Nesting of free outlines, toolpaths, edge banding, vendors' prices.
 
 ## Open proposals
 
-- [Requests: chosen parts, stock on hand and the way of cutting](../rfc/cutplan-requests.md)
 - [The cut plan in the studio](../rfc/cutplan-studio.md)

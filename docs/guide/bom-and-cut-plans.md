@@ -104,22 +104,23 @@ It writes into `cutplan/`:
 A 2400 mm rip is hard with a short track saw. Say what the workshop can do, once for the project:
 
 ```python
-from cadder.cutplan import CuttingRules, Layout
+from cadder.cutplan import CuttingRules, Order
 
-PROJECT = Project(..., cutting=CuttingRules(max_cut_mm=1400))
+PROJECT = Project(..., cutting=CuttingRules(max_cut_mm=1400, order=Order.MIDDLE_OUT))
 ```
 
 or for one plan, which comes before the project's rules:
 
 ```bash
 cadder cutplan cabinet --max-cut 1400
-cadder cutplan cabinet --layout crosscut-first
+cadder cutplan cabinet --layout crosscut-first --order middle-out
 ```
 
 | Setting | Does |
 |---|---|
 | `max_cut_mm`, `--max-cut` | Avoids longer cuts, even if that takes another sheet. `0`: no limit, also where the project has one |
 | `layout`, `--layout` | `free`: any cuts through the whole piece. `rip-first`: rip the whole sheet, crosscut each strip, trim to width. `crosscut-first`: crosscut the whole sheet into sections, rip each section, trim to length |
+| `order`, `--order` | Which cut comes first, for sheets and bars. `edge`: the pieces come off one by one. `middle-out`: the cut nearest the middle, then the same with each half, so large stock gets small soon |
 
 For 40 random jobs on 2400 × 1200 sheets, with pieces up to 1140 mm:
 
@@ -136,6 +137,20 @@ For 40 random jobs on 2400 × 1200 sheets, with pieces up to 1140 mm:
   cuts, and says so in its notes.
 - **The limit is for the cuts in the plan.** To square off (`trim_mm`) the long edges of a sheet with short cuts, do it
   section by section, after the crosscuts.
+
+`middle-out` takes the same number of sheets, and less heavy lifting. For the same jobs, the area on the saw, added up
+over the cuts:
+
+| | Cuts, `edge` → `middle-out` | Area handled |
+|---|---|---|
+| `free` | 1087 → 1192 | −22 % |
+| `free` with `--max-cut 1400` | 1204 → 1264 | −14 % |
+| `crosscut-first` | 1361 → 1361 | −23 % |
+
+- **Measure your saw's kerf before you cut middle-out, and round it up** (`--kerf`, `kerf_mm`). The first cut leaves room
+  for several pieces and the kerfs between them; if the saw takes more than the plan assumes, the last piece comes out short.
+- **Bars cut middle-out are measured from the end of the piece in hand,** not of the whole bar: the drawing says
+  "780 of the 1497".
 
 ### Some of the parts
 
@@ -178,7 +193,7 @@ cadder cutplan --request request.json --json
 | `stock` | `--stock`: a list of `stock`, `length_mm`, `width_mm` (for a sheet) and, if wanted, `count` and `priority` |
 | `buy` | `--no-buy` is `false` |
 | `use_inventory` | `false`: leave the project's inventory out |
-| `cutting.layout`, `cutting.max_cut_mm` | `--layout`, `--max-cut` |
+| `cutting.layout`, `cutting.max_cut_mm`, `cutting.order` | `--layout`, `--max-cut`, `--order` |
 | `kerf_mm`, `seed`, `effort` | `--kerf`, `--seed`, `--effort` |
 | `default_bar_mm`, `default_sheet_mm` | `--default-bar`, `--default-sheet` (a list of two sizes) |
 

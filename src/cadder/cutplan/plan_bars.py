@@ -2,7 +2,7 @@
 then laid out with their cuts as :class:`~cadder.cutplan.model.Bar`."""
 
 import math
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -11,6 +11,7 @@ from cadder.cutplan.bars import UNIT, fill_on_hand, pack, units
 from cadder.cutplan.interlock import pack as interlock_pack
 from cadder.cutplan.model import Bar, Cut, Placement, PlanOptions, Sheet
 from cadder.cutplan.on_hand import Boards, OnHand, by_priority
+from cadder.cutplan.request import Order
 from cadder.cutplan.spec import BarLength, BarSpec
 from cadder.miters import Miter, joint_saving, kerf_at, orientations
 
@@ -94,6 +95,7 @@ def plan_bars(
             best, best_key = (filled, uncut, bought), key
     assert best is not None
     filled, uncut, bought = best
+    middle_out = options.cutting.order is Order.MIDDLE_OUT
     built = [
         _build_bar(
             BarLength(item.stock.length_mm),
@@ -102,11 +104,15 @@ def plan_bars(
             kerf,
             trim,
             from_stock=True,
+            middle_out=middle_out,
         )
         for item, indices in zip(ready, filled, strict=True)
         if indices
     ]
-    built += [_build_bar(size, entries, spec, kerf, trim, interlock=interlock) for size, entries in bought]
+    built += [
+        _build_bar(size, entries, spec, kerf, trim, interlock=interlock, middle_out=middle_out)
+        for size, entries in bought
+    ]
     problem = ""
     if uncut and for_sale:
         rows = [by_label[label] for label in sorted({pieces[index][0] for index in uncut})]
@@ -205,16 +211,13 @@ def _build_bar(
     trim: int,
     from_stock: bool = False,
     interlock: bool = False,
+    middle_out: bool = False,
 ) -> Bar:
     """A bar with its pieces in order: where each starts, and the cuts to make them."""
     usable = units(size.length_mm) - 2 * trim
     starts, joined, total = _layout(entries, kerf, interlock)
     placements: list[Placement] = []
-    cuts: list[Cut] = []
-
-    def cut(at: int, angle: float, shared: bool = False) -> None:
-        cuts.append(Cut(len(cuts) + 1, (trim + at) / UNIT, angle, shared))
-
+    marks: list[_Mark] = []
     for index, entry in enumerate(entries):
         last = index == len(entries) - 1
         placements.append(
@@ -233,10 +236,13 @@ def _build_bar(
         # end needs a cut of its own at its own angle (at the long point), also at an end of the bar,
         # unless the next piece shares it
         if entry.start.mitered and not joined[index]:
-            cut(starts[index], entry.start.angle_deg)
+            marks.append(_Mark(starts[index], entry.start.angle_deg, False, starts[index] - kerf, starts[index]))
         end_at = starts[index] + entry.length
         if not last or total < usable or entry.end.mitered:
-            cut(end_at, entry.end.angle_deg, not last and joined[index + 1])
+            shared = not last and joined[index + 1]
+            marks.append(
+                _Mark(end_at, entry.end.angle_deg, shared, end_at, starts[index + 1] if shared else end_at + kerf)
+            )
     leftover = usable - total
     position = total + (min(kerf, leftover) if leftover > 0 else 0)
     offcut = max(0, usable - position)
@@ -245,11 +251,50 @@ def _build_bar(
         trim / UNIT,
         kerf / UNIT,
         tuple(placements),
-        tuple(cuts),
+        _in_order(marks, usable, trim, middle_out),
         offcut / UNIT,
         offcut / UNIT > spec.min_offcut_mm,
         from_stock,
     )
+
+
+@dataclass(frozen=True)
+class _Mark:
+    """A cut to make (units, from the start of the usable bar): where the part of the bar before it
+    then ends, and where the one after it starts."""
+
+    at: int
+    angle: float
+    shared: bool
+    before_ends: int
+    after_starts: int
+
+
+def _in_order(marks: Sequence[_Mark], usable: int, trim: int, middle_out: bool) -> tuple[Cut, ...]:
+    """The cuts in the order to make them: from the left end, or ``middle_out`` the one nearest the
+    middle of the bar, then the same in each half."""
+    cuts: list[Cut] = []
+    queue = deque([(0, usable, list(marks))])
+    while queue:
+        start, end, inside = queue.popleft()
+        if not inside:
+            continue
+        distances = [abs(2 * mark.at - start - end) for mark in inside]
+        chosen = distances.index(min(distances)) if middle_out else 0
+        mark = inside[chosen]
+        cuts.append(
+            Cut(
+                len(cuts) + 1,
+                (trim + mark.at) / UNIT,
+                mark.angle,
+                mark.shared,
+                (trim + start) / UNIT,
+                (end - start) / UNIT,
+            )
+        )
+        queue.append((start, mark.before_ends, inside[:chosen]))
+        queue.append((mark.after_starts, end, inside[chosen + 1 :]))
+    return tuple(cuts)
 
 
 _BarKey = tuple[bool, float, tuple[tuple[int, str], ...]]

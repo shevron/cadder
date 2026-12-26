@@ -9,7 +9,7 @@ from cadder.cutlist import CutRow
 from cadder.cutplan.bars import UNIT, units
 from cadder.cutplan.model import Bar, Offcut, PlanOptions, Sheet, SheetCut, SheetPlacement
 from cadder.cutplan.on_hand import Boards, OnHand, by_priority
-from cadder.cutplan.request import Layout
+from cadder.cutplan.request import Layout, Order
 from cadder.cutplan.sheets import ANY_CUTS, Box, CutRules, Packed, cut_tree, fill_sheets, pack_sheets
 from cadder.cutplan.spec import SheetSize, SheetSpec
 
@@ -57,7 +57,9 @@ class _SheetPlanner:
         self.kerf, self.trim = units(spec.kerf_mm), units(spec.trim_mm)
         longest = options.cutting.max_cut_mm
         self.rules = CutRules(
-            _STAGES.get(options.cutting.layout or Layout.FREE, ""), units(longest) + self.kerf if longest else None
+            _STAGES.get(options.cutting.layout or Layout.FREE, ""),
+            units(longest) + self.kerf if longest else None,
+            options.cutting.order is Order.MIDDLE_OUT,
         )
         self.tiers = by_priority(on_hand)
         self.ready = [item for tier in self.tiers for item in tier]
@@ -122,7 +124,8 @@ class _SheetPlanner:
 
     def _key(self, layout: _Layout) -> tuple[object, ...]:
         """Smaller is better: what is not cut, the cuts that are too long, the cost, then as much as
-        possible cut from the sheets on hand by priority, the sheets, the cuts, and the smaller sheets on hand."""
+        possible cut from the sheets on hand by priority, the sheets, the cuts, the
+        material handled (only middle-out), and the smaller sheets on hand."""
         cut = [0] * len(self.ready)
         for _, sheet in layout.sheets:
             if sheet.ready is not None:
@@ -135,6 +138,7 @@ class _SheetPlanner:
             tuple(-sum(next(amounts) for _ in tier) for tier in self.tiers),
             len(layout.sheets),
             sum(self._cuts(sheet)[1] for _, sheet in layout.sheets),
+            sum(self._cuts(sheet)[2] for _, sheet in layout.sheets),
             sum(_area(size) for size, sheet in layout.sheets if sheet.ready is not None),
         )
 
@@ -182,10 +186,10 @@ class _SheetPlanner:
             return sheet
         return replace(_renumbered(again[0], members), ready=sheet.ready)
 
-    def _cuts(self, sheet: Packed) -> tuple[int, int]:
-        """How many cuts of a sheet are too long, and how many there are."""
+    def _cuts(self, sheet: Packed) -> tuple[int, int, int]:
+        """How many cuts of a sheet are too long, how many there are, and the material they handle."""
         cuts = cut_tree((0, 0, *sheet.region), sheet.boxes, self.rules)[0]
-        return self.rules.long_cuts(cuts), len(cuts)
+        return self.rules.long_cuts(cuts), len(cuts), self.rules.handled(cuts)
 
     def _region(self, size: SheetSize) -> _Region:
         """What can be used of a sheet, and a kerf (:mod:`cadder.cutplan.sheets`)."""

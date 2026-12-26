@@ -16,6 +16,7 @@ from cadder.cutplan import (
     CutRequest,
     CuttingRules,
     Layout,
+    Order,
     PlanOptions,
     RequestError,
     SheetSize,
@@ -115,9 +116,9 @@ def test_a_request_overrides_the_projects_cutting_one_rule_at_a_time():
         assert found.request is not None
         return found.request.cutting
 
-    assert asked(CuttingRules()) == CuttingRules(Layout.CROSSCUT_FIRST, 1400)
-    assert asked(CuttingRules(Layout.FREE)) == CuttingRules(Layout.FREE, 1400)
-    assert asked(CuttingRules(max_cut_mm=0)) == CuttingRules(Layout.CROSSCUT_FIRST, 0)  # no limit
+    assert asked(CuttingRules()) == CuttingRules(Layout.CROSSCUT_FIRST, 1400, Order.EDGE)
+    assert asked(CuttingRules(Layout.FREE)) == CuttingRules(Layout.FREE, 1400, Order.EDGE)
+    assert asked(CuttingRules(max_cut_mm=0)) == CuttingRules(Layout.CROSSCUT_FIRST, 0, Order.EDGE)  # no limit
     with pytest.raises(RequestError, match="can't be negative"):
         CuttingRules(max_cut_mm=-1)
 
@@ -125,11 +126,12 @@ def test_a_request_overrides_the_projects_cutting_one_rule_at_a_time():
 def test_the_command_takes_the_rules_and_adds_them_to_a_requests_own(tmp_path: Path):
     app = make_app(PROJECT)
     data = json.dumps({"assembly": "stack", "parts": [{"part": PLATE.name}], "cutting": {"max_cut_mm": 1100}})
-    arguments = ["cutplan", "--request", "-", "--layout", "crosscut-first", "--json"]
+    arguments = ["cutplan", "--request", "-", "--layout", "crosscut-first", "--order", "middle-out", "--json"]
     result = CliRunner().invoke(app, arguments, input=data)
     assert result.exit_code == 0, result.output
     found = json.loads(result.output)
-    assert found["request"]["cutting"] == {"layout": "crosscut-first", "max_cut_mm": 1100}
+    assert found["request"]["cutting"] == {"layout": "crosscut-first", "max_cut_mm": 1100, "order": "middle-out"}
     assert max(cut["length_mm"] for cut in found["groups"][0]["boards"][0]["cuts"]) <= 1000
     wrong = CliRunner().invoke(app, ["cutplan", "stack", "--layout", "crosscut", "--out", str(tmp_path)])
     assert wrong.exit_code == 2 and "crosscut-first" in wrong.output
+    assert CliRunner().invoke(app, ["cutplan", "stack", "--order", "middle"]).exit_code == 2

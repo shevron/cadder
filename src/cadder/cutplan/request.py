@@ -48,6 +48,20 @@ class Layout(StrEnum):
         return cls(text)
 
 
+class Order(StrEnum):
+    """Which cut comes first."""
+
+    EDGE = "edge"  #: from one edge to the other: the pieces come off one by one
+    MIDDLE_OUT = "middle-out"  #: the cut nearest the middle, then the same with each half: long stock gets short soon
+
+    @classmethod
+    def parse(cls, text: str) -> Order:
+        """The order called ``text``."""
+        if text not in list(cls):
+            raise RequestError(f"order {text!r}: {closest(text, cls)}")
+        return cls(text)
+
+
 @dataclass(frozen=True)
 class CuttingRules:
     """How the workshop cuts. A project states its own in ``Project.cutting``; what a request states
@@ -57,6 +71,7 @@ class CuttingRules:
     #: the longest cut of a sheet that the saw can make; 0: any, also where the project has a limit.
     #: A plan breaks it only for a piece, or a ``layout``, that needs a longer cut
     max_cut_mm: float | None = None
+    order: Order | None = None  #: of the cuts of sheets and bars (not stated anywhere: ``EDGE``)
 
     def __post_init__(self) -> None:
         if self.max_cut_mm is not None and self.max_cut_mm < 0:
@@ -253,10 +268,11 @@ def _stock(value: object) -> Leftover:
 
 def _cutting(value: object) -> CuttingRules:
     found = _object(value, "cutting", CuttingRules)
-    layout, max_cut = found.get("layout"), found.get("max_cut_mm")
+    layout, max_cut, order = found.get("layout"), found.get("max_cut_mm"), found.get("order")
     return CuttingRules(
         None if layout is None else Layout.parse(_text(layout, "layout")),
         None if max_cut is None else _number(max_cut, "max_cut_mm"),
+        None if order is None else Order.parse(_text(order, "order")),
     )
 
 

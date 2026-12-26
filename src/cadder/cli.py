@@ -757,6 +757,14 @@ def _cutplan_command(
             "(default: Project.cutting, or free).",
         ),
     ] = None,
+    order: Annotated[
+        str | None,
+        typer.Option(
+            metavar="ORDER",
+            help="Which cut of a sheet or bar comes first: edge (the pieces come off one by one) or middle-out "
+            "(halve it, then each half) (default: Project.cutting, or edge).",
+        ),
+    ] = None,
     max_cut: Annotated[
         float | None,
         typer.Option(help="The longest cut of a sheet (mm) the saw can make; 0: any (default: Project.cutting)."),
@@ -822,6 +830,7 @@ def _cutplan_command(
             stock,
             layout,
             max_cut,
+            order,
             buy=buy,
             assembly=assembly,
             name=name,
@@ -865,11 +874,12 @@ def _cut_request(
     stock: list[str] | None,
     layout: str | None,
     max_cut: float | None,
+    order: str | None,
     **options: Any,
 ) -> CutRequest:
     """The request of ``cadder cutplan``: the JSON of ``source`` (a file, or ``-``: stdin), if there is
     one, with the options that are given (not ``None``) in place of its own."""
-    from cadder.cutplan import CutRequest, CuttingRules, Layout, PartCount, RequestError
+    from cadder.cutplan import CutRequest, CuttingRules, Layout, Order, PartCount, RequestError
     from cadder.cutplan.request import parse_stock
 
     given = {name: value for name, value in options.items() if value is not None}
@@ -878,7 +888,9 @@ def _cut_request(
         given["done"] = tuple(PartCount.parse(text) for text in done or ())
     if stock:  # in the order given, the last of priority 0: before the stock of an inventory that starts at 1
         given["stock"] = tuple(parse_stock(text, index - len(stock)) for index, text in enumerate(stock, 1))
-    cutting = CuttingRules(None if layout is None else Layout.parse(layout), max_cut)
+    cutting = CuttingRules(
+        None if layout is None else Layout.parse(layout), max_cut, None if order is None else Order.parse(order)
+    )
     if source is None:
         if "assembly" not in given:
             raise RequestError("name an assembly, or give a --request")

@@ -9,6 +9,7 @@ layout). Both kinds give the same accounting in their own unit (mm of length, or
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 
 from cadder.cutplan.inventory import Leftover, merge, subtract
 from cadder.cutplan.request import CutRequest, CuttingRules
@@ -77,6 +78,14 @@ class Cut:
     angle_deg: float = 0.0
     #: it ends the piece before and starts the next one (their faces are parallel)
     shared: bool = False
+    #: the piece of the bar it divides: where that starts (from the bar's left end), and how long it is
+    piece_start_mm: float = 0.0
+    piece_length_mm: float = 0.0
+
+    @property
+    def offset_mm(self) -> float:
+        """Where the cut is, from the left end of the piece it divides."""
+        return self.at_mm - self.piece_start_mm
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,11 @@ class Bar:
     offcut_mm: float  #: what is left after the last cut
     reusable: bool  #: the offcut is long enough to keep
     from_stock: bool = False  #: a bar already in the workshop, not bought
+
+    @property
+    def from_the_left(self) -> bool:
+        """The cuts are made from the left end to the right, so that end stays there to measure from."""
+        return all(before.at_mm <= after.at_mm for before, after in pairwise(self.cuts))
 
     @property
     def pieces_mm(self) -> float:

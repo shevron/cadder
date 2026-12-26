@@ -15,7 +15,7 @@ from cadder.cutlist import CutRow, cut_list, stock_groups
 from cadder.cutplan.inventory import Leftover, load_inventory
 from cadder.cutplan.model import CutPlan, PlanOptions
 from cadder.cutplan.plan import plan
-from cadder.cutplan.request import CutRequest, CuttingRules, Layout, PartCount, RequestError, closest
+from cadder.cutplan.request import CutRequest, CuttingRules, Layout, Order, PartCount, RequestError, closest
 
 if TYPE_CHECKING:
     from cadder.project import Project
@@ -34,7 +34,7 @@ def plan_request(project: Project, request: CutRequest, inventory: Sequence[Left
     elif inventory is None:
         path = project.inventory_path()
         inventory = () if path is None else load_inventory(path)
-    cutting = request.cutting.over(project.cutting or CuttingRules()).over(CuttingRules(Layout.FREE))
+    cutting = request.cutting.over(project.cutting or CuttingRules()).over(CuttingRules(Layout.FREE, order=Order.EDGE))
     request = replace(request, cutting=cutting)
     whole = cut_list(assemblies[request.assembly].model(), project.ledger())
     rows, catalog = choose(whole, request), project.stock()

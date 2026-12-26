@@ -23,8 +23,8 @@ It plans bars (cut to length) and sheets (rectangles by guillotine cuts)::
 from cadder.cutplan.draw import PAPERS, bar_svg, plan_pages, plan_pdf, sheet_svg
 from cadder.cutplan.model import Bar, CutPlan, GroupPlan, PlanOptions, PurchaseLine, Sheet
 from cadder.cutplan.plan import plan
-from cadder.cutplan.report import plan_csv, plan_dict, plan_text, sheet_steps, write_cut_plan
-from cadder.cutplan.request import CutRequest, CuttingRules, Layout, PartCount, RequestError
+from cadder.cutplan.report import bar_steps, plan_csv, plan_dict, plan_text, sheet_steps, write_cut_plan
+from cadder.cutplan.request import CutRequest, CuttingRules, Layout, Order, PartCount, RequestError
 from cadder.cutplan.service import plan_request
 from cadder.cutplan.spec import BarLength, BarSpec, SheetSize, SheetSpec, StockSpec, find_spec, parse_sheet_size
 
@@ -38,6 +38,7 @@ __all__ = [
     "CuttingRules",
     "GroupPlan",
     "Layout",
+    "Order",
     "PartCount",
     "PlanOptions",
     "PurchaseLine",
@@ -46,6 +47,7 @@ __all__ = [
     "SheetSize",
     "SheetSpec",
     "StockSpec",
+    "bar_steps",
     "bar_svg",
     "find_spec",
     "parse_sheet_size",

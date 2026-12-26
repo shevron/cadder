@@ -66,6 +66,19 @@ def sheet_steps(sheet: Sheet) -> list[str]:
     return steps
 
 
+def bar_steps(bar: Bar) -> list[str]:
+    """The cuts of a bar in the order to make them: ``"2. Cut 1497 at 780 from its left end, saw at 45°"``
+    (each divides the piece of the bar it names)."""
+    steps = []
+    for cut in bar.cuts:
+        angle = f", saw at {cut.angle_deg:g}°" if cut.angle_deg else ""
+        shared = ", shared by two pieces" if cut.shared else ""
+        steps.append(
+            f"{cut.number}. Cut {mm(cut.piece_length_mm)} at {mm(cut.offset_mm)} from its left end{angle}{shared}"
+        )
+    return steps
+
+
 def kerf_text(group: GroupPlan) -> str:
     """``"3 mm"``, or with miters ``"3 mm (4.25 mm along the bar at the steepest miter)"``."""
     text = f"{mm(group.spec.kerf_mm)} mm"
@@ -276,9 +289,18 @@ def _bar_dict(bar: Bar, count: int, part_id: Callable[[str], str]) -> dict[str, 
             for placement in bar.placements
         ],
         "cuts": [
-            {"number": cut.number, "at_mm": cut.at_mm, "angle_deg": cut.angle_deg, "shared": cut.shared}
+            {
+                "number": cut.number,
+                "at_mm": cut.at_mm,
+                "angle_deg": cut.angle_deg,
+                "shared": cut.shared,
+                "piece_start_mm": cut.piece_start_mm,
+                "piece_length_mm": cut.piece_length_mm,
+                "offset_mm": cut.offset_mm,
+            }
             for cut in bar.cuts
         ],
+        "steps": bar_steps(bar),
         "offcut_mm": bar.offcut_mm,
         "reusable": bar.reusable,
     }

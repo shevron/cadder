@@ -59,6 +59,7 @@ class CutRules:
     #: (a table saw with a crosscut sled); ``"xyx"``: the same with the axes swapped
     stages: str = ""
     longest: int | None = None  #: the longest side of a region (a kerf included) to cut along, where that is possible
+    middle_out: bool = False  #: of the cuts that are possible, the one nearest the middle is made first
 
     def breaks(self, axis: str, region: Rect) -> bool:
         """A cut across ``axis`` of ``region`` is longer than it should be."""
@@ -67,6 +68,11 @@ class CutRules:
     def long_cuts(self, cuts: Sequence[CutNode]) -> int:
         """How many of the ``cuts`` are longer than they should be."""
         return sum(1 for cut in cuts if self.breaks(cut.axis, cut.region))
+
+    def handled(self, cuts: Sequence[CutNode]) -> int:
+        """The area on the saw, added up over the ``cuts``: smaller, the sooner large pieces are divided
+        (0 if that doesn't matter: the cuts are made from the edge)."""
+        return sum(cut.region[2] * cut.region[3] for cut in cuts) if self.middle_out else 0
 
 
 ANY_CUTS = CutRules()
@@ -226,13 +232,14 @@ def _fits(item_width: int, item_height: int, may_turn: bool, width: int, height:
     )
 
 
-_Key = tuple[int, int, int, int, int, int]
+_Key = tuple[int, int, int, int, int, int, int]
 
 
 def _key(sheets: Sequence[Packed], bound: _Key | None, rules: CutRules) -> _Key | None:
     """Smaller is better: the cuts that are too long, the sheets that are new, the sheets, the cuts, the
-    sheets that start with a crosscut instead of a rip, then the free space gathered on few sheets
-    (the sum of the squares of what is used). ``None`` if it cannot beat ``bound``, which spares the cuts' count."""
+    material handled (only middle-out), the sheets that start with a crosscut instead of a rip, then
+    the free space gathered on few sheets (the sum of the squares of what is used). ``None`` if it
+    cannot beat ``bound``, which spares the cuts' count."""
     new = sum(1 for sheet in sheets if sheet.ready is None)
     if bound is not None and rules.longest is None and new > bound[1]:
         return None
@@ -240,7 +247,8 @@ def _key(sheets: Sequence[Packed], bound: _Key | None, rules: CutRules) -> _Key 
     long = sum(rules.long_cuts(cuts) for cuts in trees)
     crosscut_first = sum(1 for cuts in trees if cuts and cuts[0].axis == "x")
     used = sum(sum(box.width * box.height for box in sheet.boxes) ** 2 for sheet in sheets)
-    return long, new, len(sheets), sum(len(cuts) for cuts in trees), crosscut_first, -used
+    handled = sum(rules.handled(cuts) for cuts in trees)
+    return long, new, len(sheets), sum(len(cuts) for cuts in trees), handled, crosscut_first, -used
 
 
 # --- how pieces are placed -------------------------------------------------------------------
@@ -464,7 +472,8 @@ def cut_tree(region: Rect, boxes: Sequence[Box], rules: CutRules = ANY_CUTS) -> 
     guillotine placement. Numbered in the order to make them: breadth first, along the length
     (rips, cuts ``y = at``) before across it where both are possible. With stages in the ``rules``, in
     those only, one after the other. Without, a cut that is too long for the ``rules`` is only made
-    where there is no other. Raises ``ValueError`` if the boxes cannot be separated by full cuts (no
+    where there is no other. Middle-out, the cut that comes first is the one nearest the middle, across
+    either side if there are no stages. Raises ``ValueError`` if the boxes cannot be separated by full cuts (no
     packer here makes that), or, with stages, in those."""
     queue: deque[tuple[Rect, list[Box], int]] = deque([(region, list(boxes), 0)])
     cuts: list[CutNode] = []
@@ -483,13 +492,10 @@ def cut_tree(region: Rect, boxes: Sequence[Box], rules: CutRules = ANY_CUTS) -> 
                 (axis, depth + 1) for axis in (("y", "x") if depth % 2 == 0 else ("x", "y"))
             ]  # alternate by depth
             choices.sort(key=lambda choice: rules.breaks(choice[0], rect))
-        for axis, stage in choices:
-            at = _cut_position(rect, inside, axis)
-            if at is not None:
-                next_depth = stage
-                break
-        else:
+        possible = [(axis, stage, at) for axis, stage in choices for at in _cut_positions(rect, inside, axis)]
+        if not possible:
             raise ValueError("the boxes cannot be separated by cuts through the whole sheet")
+        axis, next_depth, at = _most_central(rect, possible, rules) if rules.middle_out else possible[0]
         cuts.append(CutNode(len(cuts) + 1, axis, at, rect))
         x, y, width, height = rect
         if axis == "y":
@@ -505,14 +511,31 @@ def cut_tree(region: Rect, boxes: Sequence[Box], rules: CutRules = ANY_CUTS) -> 
     return cuts, free
 
 
-def _cut_position(rect: Rect, inside: Sequence[Box], axis: str) -> int | None:
-    """The lowest line inside ``rect`` that is the edge of a box and crosses none, or ``None``."""
+def _most_central(rect: Rect, possible: Sequence[tuple[str, int, int]], rules: CutRules) -> tuple[str, int, int]:
+    """The cut (axis, stage, position) that leaves the smaller larger half, then the shorter one. It is
+    chosen from the first stage that is possible, and from the cuts that are not too long, if there are any."""
+    if rules.stages:
+        choices = [cut for cut in possible if cut[1] == possible[0][1]]
+    else:
+        choices = [cut for cut in possible if not rules.breaks(cut[0], rect)] or list(possible)
+
+    def larger_half(cut: tuple[str, int, int]) -> tuple[int, int]:
+        axis, _, at = cut
+        start, side, other = (rect[1], rect[3], rect[2]) if axis == "y" else (rect[0], rect[2], rect[3])
+        return max(at - start, start + side - at) * other, other
+
+    return min(choices, key=larger_half)
+
+
+def _cut_positions(rect: Rect, inside: Sequence[Box], axis: str) -> list[int]:
+    """The lines inside ``rect`` that are the edge of a box and cross none, the lowest first."""
     x, y, width, height = rect
     if axis == "y":
         lows, highs, start, end = [b.y for b in inside], [b.y + b.height for b in inside], y, y + height
     else:
         lows, highs, start, end = [b.x for b in inside], [b.x + b.width for b in inside], x, x + width
-    for at in sorted({*lows, *highs}):
-        if start < at < end and not any(low < at < high for low, high in zip(lows, highs, strict=True)):
-            return at
-    return None
+    return [
+        at
+        for at in sorted({*lows, *highs})
+        if start < at < end and not any(low < at < high for low, high in zip(lows, highs, strict=True))
+    ]
