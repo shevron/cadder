@@ -76,7 +76,7 @@ mid-edge node of the finer mesh's face gets an extra node whose displacement is 
 ## Verdicts
 
 PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails
-(balance of forces, agreement of the meshes, volume).
+(balance of forces and moments, agreement of the meshes, volume).
 
 `fem/verdicts.toml` is committed. Each entry has the verdict and two hashes: the cleaned STL, and
 everything else the check depends on. If either differs from the part as it is now, the verdict is

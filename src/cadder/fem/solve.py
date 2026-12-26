@@ -132,7 +132,7 @@ class Solved:
     #: each body's mesh, numbered as in ``mesh`` (one, the whole mesh, for a single part)
     views: list[Mesh] = dataclasses.field(default_factory=list)
     #: the glued faces of each bond, its first member's and its second's, by label
-    #: (``"bond <first>-<second>"``)
+    #: (``"bond <first>-<second>"``, numbered where several have that name)
     bonded: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
     #: the supports as applied, before any contact was found: each one's whole region
     regions: list[Supports] = dataclasses.field(default_factory=list)
@@ -142,7 +142,7 @@ class Solved:
     #: the contacts between members as each case ended
     joints: dict[str, tuple[ContactJoint, ...]] = dataclasses.field(default_factory=dict)
     #: the faces of each contact, its first member's and its second's, by label
-    #: (``"contact <first>-<second>"``)
+    #: (``"contact <first>-<second>"``, numbered where several have that name)
     touching: dict[str, tuple[list[TriFace], list[TriFace]]] = dataclasses.field(default_factory=dict)
 
     def touched(self, case: str) -> Touching:

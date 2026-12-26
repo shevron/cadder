@@ -76,11 +76,16 @@ def _mid_edges(faces: Sequence[TriFace]) -> tuple[list[int], NDArray[np.float64]
 
 
 def contact_joint(
-    contact: Contact, mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], first_node: int
+    contact: Contact,
+    label: str,
+    mesh: Mesh,
+    faces: Sequence[TriFace],
+    opposite: Sequence[TriFace],
+    first_node: int,
 ) -> ContactJoint:
-    """The joint of ``contact`` between the ``faces`` of one member (the finer mesh, whose nodes get
-    the gaps) and the ``opposite`` ones of the other; its extra nodes are numbered from
-    ``first_node``. All its gaps start closed."""
+    """The joint of ``contact`` (called ``label`` in the report) between the ``faces`` of one
+    member (the finer mesh, whose nodes get the gaps) and the ``opposite`` ones of the other; its
+    extra nodes are numbered from ``first_node``. All its gaps start closed."""
     nodes, areas, normals = _mid_edges(faces)
     points = np.array([mesh.nodes[n] for n in nodes]).reshape(-1, 3)
     corners = np.array([[mesh.nodes[n] for n in f.nodes[:3]] for f in opposite]).reshape(-1, 3, 3)
@@ -100,7 +105,6 @@ def contact_joint(
                 float(areas[index]),
             )
         )
-    label = f"{contact.first}-{contact.second}"
     fastened = []
     for fastening in contact.fastenings:
         held = frozenset(g.node for g in gaps if fastening.region.contains(mesh.nodes[g.node]))

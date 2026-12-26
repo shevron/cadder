@@ -5,7 +5,7 @@ import functools
 import hashlib
 import json
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -73,6 +73,11 @@ def _comparison(result: FemResult) -> list[str]:
     return [*lines, ""]
 
 
+def _vector(components: Sequence[float]) -> str:
+    """``"(x, y, z)"``."""
+    return f"({', '.join(f'{c:g}' for c in components)})"
+
+
 def markdown(result: FemResult) -> str:
     """The report: verdict, criteria, change since the baseline, sanity checks, assumptions."""
     lines = [
@@ -93,11 +98,23 @@ def markdown(result: FemResult) -> str:
     lines += ["", "## Sanity checks", ""]
     lines += [f"- {'ok' if c.ok else '**FAILED**'} {c.name}: {c.detail}" for c in result.checks]
     if result.reactions:
-        lines += ["", "## Support reactions", "", "The force each support puts on the part (N, x y z).", ""]
+        lines += [
+            "",
+            "## Support reactions",
+            "",
+            "The force each support and held rigid body puts on the part (N, x y z), and the couple a support puts "
+            "on it about the middle of the faces in its region (N·mm). A held rigid body is free to turn: no couple.",
+            "",
+        ]
         lines += [
             f"- {case}: "
-            + "; ".join(f"{name} ({', '.join(f'{c:g}' for c in force)})" for name, force in supports.items())
+            + "; ".join(
+                f"{name} {_vector(force)}"
+                + (f", couple {_vector(couples[name])}" if any(couples.get(name, ())) else "")
+                for name, force in supports.items()
+            )
             for case, supports in result.reactions.items()
+            for couples in (result.couples.get(case, {}),)
         ]
     if result.pictures:
         lines += ["", "## Pictures", ""]

@@ -113,6 +113,17 @@ class Contact:
             raise ValueError(f"contact {self.first}-{self.second}: a stiffness must be >= 0")
 
 
+def joint_labels(joints: Sequence[Bond | Contact]) -> list[str]:
+    """What each of the bonds (or of the contacts) of a check is called in its report:
+    ``"<first>-<second>"``, numbered in order (``"<first>-<second> #1"``) where several have the
+    same name."""
+    names = [f"{joint.first}-{joint.second}" for joint in joints]
+    return [
+        name if names.count(name) == 1 else f"{name} #{names[: index + 1].count(name)}"
+        for index, name in enumerate(names)
+    ]
+
+
 @dataclass(frozen=True)
 class BondedCheck:
     """Parts glued together (``bonds``) or pressing on each other (``contacts``), checked in one FEM
@@ -159,10 +170,12 @@ class BondedCheck:
         lines = [f"{self.name}: {self.description}", "  bonded check (several parts in one FEM model)"]
         for m in self.members:
             lines.append(f"  member {m.name}: part {m.part.name} ({m.part.material.name}), material axis {m.axis}")
-        lines += [f"  bond {b.first}-{b.second}: {b.description}" for b in self.bonds]
-        for c in self.contacts:
+        lines += [
+            f"  bond {label}: {b.description}" for label, b in zip(joint_labels(self.bonds), self.bonds, strict=True)
+        ]
+        for label, c in zip(joint_labels(self.contacts), self.contacts, strict=True):
             held = f" (fastened at {', '.join(f.name for f in c.fastenings)})" if c.fastenings else ""
-            lines.append(f"  contact {c.first}-{c.second}: {c.description}{held}")
+            lines.append(f"  contact {label}: {c.description}{held}")
         return lines + self.fem.describe()
 
     def to_dict(self) -> dict[str, object]:

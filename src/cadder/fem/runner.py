@@ -14,7 +14,7 @@ from typing import Literal
 
 import numpy as np
 
-from cadder.assembly.bonded import Bond, BondedCheck, Contact
+from cadder.assembly.bonded import Bond, BondedCheck, Contact, joint_labels
 from cadder.fem import applied
 from cadder.fem.ccx import (
     BOND_TOLERANCE_MM,
@@ -69,13 +69,13 @@ from cadder.fem.summary import block, elapsed_text
 from cadder.fem.viz import node_utilization, render, write_case_data
 from cadder.part import FemSpec, LoadCase, MaterialPart
 from cadder.regions import Cylinder, Region
-from cadder.types import Matrix, Vec3
+from cadder.types import Axes, Matrix, Vec3
 
 #: How much finer the second mesh of the convergence check is.
 REFINEMENT = 1.6
 #: Allowed change of the external work (compliance) between the two meshes.
 CONVERGENCE_TOL = 0.05
-#: Allowed unbalance of reaction forces against the applied loads (share of the load).
+#: Allowed unbalance of the reactions (forces and moments) against the applied loads (share of the load).
 EQUILIBRIUM_TOL = 0.01
 #: Allowed difference between mesh and STL volume.
 VOLUME_TOL = 0.02
@@ -179,25 +179,31 @@ def _facing(faces: Sequence[TriFace], others: Sequence[TriFace]) -> list[TriFace
     return found
 
 
-def _label(joint: Bond | Contact) -> str:
-    """What a bond or a contact is called in reports: ``"bond <first>-<second>"``."""
-    return f"{'bond' if isinstance(joint, Bond) else 'contact'} {joint.first}-{joint.second}"
+@dataclass(frozen=True)
+class Meeting[T: (Bond, Contact)]:
+    """A bond or a contact on a mesh: the faces of its first and of its second member that meet."""
+
+    joint: T
+    label: str  #: its own among the check's bonds or contacts (see :func:`joint_labels`)
+    first: list[TriFace]
+    second: list[TriFace]
 
 
 def _faces_that_meet[T: (Bond, Contact)](
     subject: Subject, views: Sequence[Mesh], joints: Sequence[T]
-) -> list[tuple[T, list[TriFace], list[TriFace]]]:
+) -> list[Meeting[T]]:
     """Each of ``joints`` (bonds or contacts) with the faces of its first and second member that
     meet: inside its region, facing each other."""
     names = [piece.name for piece in subject.pieces]
     found = []
-    for joint in joints:
+    for joint, label in zip(joints, joint_labels(joints), strict=True):
         first = [c.face for c in cover_region(views[names.index(joint.first)], joint.region)]
         second = [c.face for c in cover_region(views[names.index(joint.second)], joint.region)]
         first, second = _facing(first, second), _facing(second, first)
         if not first or not second:
-            raise applied.SpecError(f"{_label(joint)}: its region holds no faces of both members that face each other")
-        found.append((joint, first, second))
+            kind = "bond" if isinstance(joint, Bond) else "contact"
+            raise applied.SpecError(f"{kind} {label}: its region holds no faces of both members that face each other")
+        found.append(Meeting(joint, label, first, second))
     return found
 
 
@@ -206,12 +212,13 @@ def _bond_ties(
     mesh: Mesh,
     views: Sequence[Mesh],
     ranges: Sequence[range],
-    bonded: Sequence[tuple[Bond, list[TriFace], list[TriFace]]],
+    bonded: Sequence[Meeting[Bond]],
 ) -> list[BondTie]:
     """The ties of the bonds: the nodes of the member with the finer mesh tied to the other's faces."""
     names = [piece.name for piece in subject.pieces]
     ties = []
-    for bond, first, second in bonded:
+    for meeting in bonded:
+        bond, first, second = meeting.joint, meeting.first, meeting.second
         one, other = names.index(bond.first), names.index(bond.second)
         nodes_from, faces_of, master = (
             (first, second, other)
@@ -224,7 +231,7 @@ def _bond_ties(
         )
         ties.append(
             BondTie(
-                f"{bond.first}-{bond.second}",
+                meeting.label,
                 frozenset(n for f in nodes_from for n in f.nodes if bond.region.contains(mesh.nodes[n])),
                 tuple(element_faces(mesh, ranges[master], faces_of)),
                 frozenset(n for f in (*first, *second) for n in f.nodes),
@@ -237,17 +244,19 @@ def _contact_joints(
     subject: Subject,
     mesh: Mesh,
     views: Sequence[Mesh],
-    touching: Sequence[tuple[Contact, list[TriFace], list[TriFace]]],
+    touching: Sequence[Meeting[Contact]],
 ) -> list[ContactJoint]:
     """The joints of the contacts: the gaps are on the member with the finer mesh. Their extra nodes
     are numbered after the mesh's and the rigid bodies' two each."""
     names = [piece.name for piece in subject.pieces]
     joints: list[ContactJoint] = []
     number = max(mesh.nodes) + 1 + 2 * len(subject.spec.rigid_bodies)
-    for contact, first, second in touching:
+    for meeting in touching:
+        contact = meeting.joint
         one, other = names.index(contact.first), names.index(contact.second)
         finer = (views[one].size, one) <= (views[other].size, other)
-        joints.append(contact_joint(contact, mesh, *((first, second) if finer else (second, first)), number))
+        faces, opposite = (meeting.first, meeting.second) if finer else (meeting.second, meeting.first)
+        joints.append(contact_joint(contact, meeting.label, mesh, faces, opposite, number))
         number += len(joints[-1].gaps)
     return joints
 
@@ -318,8 +327,8 @@ def _mesh_and_solve(
             first = strategy + 1
             continue
         solved.views = views
-        solved.bonded = {_label(b): (one, other) for b, one, other in bonded}
-        solved.touching = {_label(c): (one, other) for c, one, other in touching}
+        solved.bonded = {f"bond {m.label}": (m.first, m.second) for m in bonded}
+        solved.touching = {f"contact {m.label}": (m.first, m.second) for m in touching}
         return solved
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
@@ -673,7 +682,8 @@ def _judge(
 
 
 def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
-    """Reactions must balance the loads on the free directions, the body load's included."""
+    """Reactions must balance the loads on the free directions, the body load's included: their
+    forces and their moments."""
     checks = []
     for case in cases:
         supports = solved.supports[case.name]
@@ -686,10 +696,8 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
             old = loads.get(n, (0.0, 0.0, 0.0))
             loads[n] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
         total = applied.net_force(loads, supports, solved.ties)
-        reaction = [0.0, 0.0, 0.0]
-        for n, axes in held.items():
-            support_reaction = run.reaction.get(n, (0.0, 0.0, 0.0))
-            reaction = [reaction[i] + (support_reaction[i] if axes[i] else 0.0) for i in range(3)]
+        reactions = {n: _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), axes) for n, axes in held.items()}
+        reaction = [sum(f[i] for f in reactions.values()) for i in range(3)]
         inertia = applied.net_force(body)
         scale = sum(math.sqrt(sum(c * c for c in f)) for f in forces.values()) + math.sqrt(sum(c * c for c in inertia))
         unbalance = math.sqrt(sum((total[i] + reaction[i]) ** 2 for i in range(3))) / (scale or 1.0)
@@ -703,12 +711,42 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
                 + f": unbalance {unbalance:.2%}",
             )
         )
+        checks.append(_moment_balance(case.name, solved, loads, reactions, scale))
     return checks
 
 
+def _held_part(force: Vec3, axes: Axes) -> Vec3:
+    """The components of ``force`` along the marked ``axes``."""
+    x, y, z = (c if held else 0.0 for c, held in zip(force, axes, strict=True))
+    return x, y, z
+
+
+def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces, force_scale: float) -> Check:
+    """The moments of the reactions must balance those of the loads on the free directions, both
+    about the middle of the mesh; the unbalance is a share of the loads (``force_scale``) at half the
+    mesh's diagonal, plus the couples on rigid bodies."""
+    points = np.array(list(solved.mesh.nodes.values()))
+    low, high = points.min(axis=0), points.max(axis=0)
+    about = (low + high) / 2
+    ties = solved.ties
+    free = applied.free_forces(loads, solved.supports[case], ties)
+    applied_moment = applied.net_moment(solved.mesh, free, about, ties)
+    held_moment = applied.net_moment(solved.mesh, reactions, about, ties)
+    couples = sum(float(np.linalg.norm(loads.get(tie.rotation_node, (0.0, 0.0, 0.0)))) for tie in ties)
+    scale = force_scale * float(np.linalg.norm(high - low)) / 2 + couples
+    unbalance = float(np.linalg.norm(applied_moment + held_moment)) / (scale or 1.0)
+    return Check(
+        f"moment_equilibrium/{case}",
+        unbalance <= EQUILIBRIUM_TOL,
+        f"moments of the reactions {tuple(round(float(c), 1) for c in held_moment)} vs of the loads on free "
+        f"directions {tuple(round(float(c), 1) for c in applied_moment)} N·mm: unbalance {unbalance:.2%}",
+    )
+
+
 def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
-    """Each support's reaction on the part in each of ``cases``: the reactions on the nodes it holds,
-    along the axes it holds them (a node two supports hold counts for the first)."""
+    """The reaction on the part of each support, and of each held rigid body (``"rigid body
+    <name>"``), in each of ``cases``: a support's is the reactions on the nodes it holds, along the axes
+    it holds them (a node two supports hold counts for the first), a body's is on its reference."""
     found: dict[str, dict[str, list[float]]] = {}
     for case in cases:
         run, counted = solved.results[case.name], set[int]()
@@ -720,6 +758,31 @@ def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str,
                 total = [total[i] + (reaction[i] if support.constrain[i] else 0.0) for i in range(3)]
             counted |= support.nodes
             found[case.name][support.name] = [round(c, 3) for c in total]
+        for tie in solved.ties:
+            if any(tie.held):
+                force = _held_part(run.reaction.get(tie.reference_node, (0.0, 0.0, 0.0)), tie.held)
+                found[case.name][f"rigid body {tie.name}"] = [round(c, 3) for c in force]
+    return found
+
+
+def _support_couples(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
+    """The couple each support puts on the part in each of ``cases``, about the middle of the faces
+    in its region (a held rigid body's is none: it is free to turn)."""
+    regions = {region.name: region.nodes for region in solved.regions}
+    found: dict[str, dict[str, list[float]]] = {}
+    for case in cases:
+        run, counted = solved.results[case.name], set[int]()
+        found[case.name] = {}
+        for support in solved.supports[case.name]:
+            forces = {
+                n: _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), support.constrain) for n in support.nodes - counted
+            }
+            counted |= support.nodes
+            points = np.array([solved.mesh.nodes[n] for n in regions[support.name]]).reshape(-1, 3)
+            if not len(points):  # other joints hold all its nodes
+                continue
+            couple = applied.net_moment(solved.mesh, forces, (points.min(axis=0) + points.max(axis=0)) / 2)
+            found[case.name][support.name] = [round(float(c), 1) for c in couple]
     return found
 
 
@@ -1006,6 +1069,8 @@ def analyze(
     result.checks += [check for group in groups for check in _equilibrium(group.cases, group.solved)]
     reactions = {case: found for group in groups for case, found in _reactions(group.cases, group.solved).items()}
     result.reactions = {case.name: reactions[case.name] for case in spec.load_cases}
+    couples = {case: found for group in groups for case, found in _support_couples(group.cases, group.solved).items()}
+    result.couples = {case.name: couples[case.name] for case in spec.load_cases}
     stl_volume = sum(c.volume_mm3 for c in cleans)
     volumes = [(group.tag, group.solved.mesh.volume()) for group in groups]
     result.checks.append(

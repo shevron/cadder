@@ -38,7 +38,7 @@ the part's JSON (relative to the repository root), which describe its modeling c
   of its limit (the other cases are judged on the first mesh: `mesh.judged_on` names each case's);
   the report then gives the change of the peak stress between the meshes (above 25 % is flagged:
   a sharp-corner singularity is likely) and a convergence check (compliance within 5 %).
-- **Sanity checks:** reactions balance the loads within 1 %, compliance within 5 % between
+- **Sanity checks:** reactions balance the loads within 1 % (forces and moments), compliance within 5 % between
   meshes, mesh volume within 2 % of the STL.
 - **Sustained** load cases (belt tension, springs) are judged against the creep-reduced strength,
   so they can govern over a larger peak case.

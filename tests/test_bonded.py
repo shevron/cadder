@@ -12,10 +12,11 @@ from typer.testing import CliRunner
 
 from beams import LOAD_N, H, L, W, pinned_beam_spec  # each of the beam's two layers is H / 2 thick
 from cadder.assembly import Bond, BondedCheck, Member
+from cadder.assembly.bonded import joint_labels
 from cadder.cad import cube, export
 from cadder.cli import make_app
 from cadder.fem.applied import SpecError
-from cadder.fem.report import status_lines
+from cadder.fem.report import markdown, status_lines
 from cadder.fem.runner import RunOptions, analyze, run_checks
 from cadder.handles import handle
 from cadder.part import (
@@ -123,6 +124,53 @@ def test_a_bonded_check_can_hang_on_held_rigid_bodies(tmp_path):
         4 * 5 / 6 * modulus / (2 + 2 * poisson) * W * H
     )
     assert next(c.value for c in result.criteria if c.name == "middle") == pytest.approx(expected, rel=0.08)
+    for body in ("rigid body pin", "rigid body roller"):
+        assert result.reactions["middle"][body] == pytest.approx([0, 0, LOAD_N / 2], abs=0.01 * LOAD_N)
+    assert "rigid body pin (" in markdown(result)
+
+
+@needs_solvers
+def test_the_couple_a_support_carries_is_reported(tmp_path):
+    """A cantilever's wall holds it with a couple too, which its force doesn't show: the report gives
+    it, and the moments balance."""
+    check = glued_beam()
+    options = RunOptions(refine="never", graded=False)
+    result = analyze(check, tmp_path, options, lambda _: None, layer_stls(tmp_path, check))
+    assert result.couples["tip"]["wall"] == pytest.approx([0, -LOAD_N * L, 0], abs=0.01 * LOAD_N * L)
+    assert ", couple (" in markdown(result)
+    balance = next(c for c in result.checks if c.name == "moment_equilibrium/tip")
+    assert balance.ok, balance.detail
+
+
+def strip(start: float, end: float) -> Bond:
+    """The two layers glued from x = ``start`` to ``end`` only."""
+    return Bond("lower", "upper", Box((start, -1, H / 2 - 0.5), (end, W + 1, H / 2 + 0.5)), f"glued to {end:g}")
+
+
+@needs_solvers
+def test_each_of_several_bonds_between_the_same_members_counts(tmp_path):
+    """Two layers glued on two strips: both are in the bonded area, and no strength is judged beside
+    the edge of either, so the order of the bonds changes nothing."""
+    near, far = strip(-1, 0.3 * L), strip(0.6 * L, L + 1)
+    options = RunOptions(refine="never", graded=False)
+    peaks = []
+    for name, bonds in (("one", (near, far)), ("other", (far, near))):
+        check = dataclasses.replace(glued_beam(), bonds=bonds)
+        result = analyze(check, tmp_path / name, options, lambda _: None, layer_stls(tmp_path / name, check))
+        peaks.append({c.name: c.value for c in result.criteria if c.name.startswith("strength/")})
+        note = next(n for n in result.notes if "bonded area" in n)
+        areas = [float(a) for a in re.findall(r"lower-upper #\d (\d+) mm²", note)]
+        lengths = [0.3 * L if bond is near else 0.4 * L for bond in bonds]
+        assert areas == pytest.approx([length * W for length in lengths], rel=0.1), note
+    assert peaks[0] == pytest.approx(peaks[1], rel=0.01)
+
+
+def test_bonds_between_the_same_members_are_told_apart():
+    check = glued_beam()
+    assert joint_labels(check.bonds) == ["lower-upper"]
+    several = dataclasses.replace(check, bonds=(strip(0, 10), strip(20, 30)))
+    assert joint_labels(several.bonds) == ["lower-upper #1", "lower-upper #2"]
+    assert "  bond lower-upper #2: glued to 30" in several.describe()
 
 
 @needs_solvers

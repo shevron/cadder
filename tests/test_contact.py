@@ -213,6 +213,19 @@ def test_contact_beside_a_held_rigid_body_balances(tmp_path):
 
 
 @needs_solvers
+def test_each_of_several_contacts_between_the_same_members_counts(tmp_path):
+    """The upper layer lies on the lower one in two places, screwed down at each: each contact has its
+    own note, area and fastening."""
+    places = [Box((start, -1, LAYER - 0.1), (end, W + 1, LAYER + 0.1)) for start, end in ((-1, 40), (60, L + 1))]
+    check = stacked((0, 0, -LOAD_N))
+    contacts = tuple(Contact("lower", "upper", place, "", (Fastening("screw", place),)) for place in places)
+    _, result = solve(dataclasses.replace(check, contacts=contacts), tmp_path)
+    for label in ("lower-upper #1", "lower-upper #2"):
+        assert any(f"of contact {label} in contact, screw pulls" in note for note in result.notes)
+        assert any(f"{label} " in note and "mm²" in note for note in result.notes)
+
+
+@needs_solvers
 def test_a_fastening_round_a_pinned_hole_passes_its_force_to_the_pin(tmp_path):
     """The lower layer has a pin in a hole, the upper one is only screwed to it round that hole: a
     pull along the faces goes through the screw into the pin. The nodes at the hole's rim have the

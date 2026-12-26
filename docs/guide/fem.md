@@ -353,12 +353,16 @@ after editing them, Reload.
 - **Thresholds.** Status: PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. A load case
   is solved on a second mesh when one of its criteria is between 0.6 and 1.6. The report flags a possible
   sharp-corner singularity when the peak stress changes by more than 25 % between meshes.
-  Sanity checks: reactions balance the loads within 1 % (a body load included, as the
-  nodal forces CalculiX applies for it), compliance (external work) agrees
+  Sanity checks: reactions balance the loads within 1 %, their forces and their moments (a body load
+  included, as the nodal forces CalculiX applies for it; the moments' share is of the loads at half the
+  mesh's diagonal), compliance (external work) agrees
   between the two meshes within 5 %, mesh volume within 2 % of the STL.
-- **Support reactions.** The report lists the force each support puts on the part per load case
-  (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds, along the axes
-  it holds them. Compare a stop's or a pin's with a hand calculation of the part's statics; a
+- **Support reactions.** The report lists the force each support and each held rigid body puts on the
+  part per load case (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds,
+  along the axes it holds them, or on the body's reference. A support's couple about the middle of the
+  faces in its region is given too (N·mm; `couples`). The balance of moments counts that couple as a
+  reaction, so it can't tell that a support should not carry one (a pin, a patch that only steadies
+  the part): look at it here. Compare a stop's or a pin's with a hand calculation of the part's statics; a
   patch held in every direction carries couples too, so its share can differ from statics.
 - **Verdict** of a part: the worst criterion; **INCONCLUSIVE** if a sanity check failed.
 - **Which load case matters.** Every case is judged; the one with the highest utilization governs
@@ -423,7 +427,9 @@ BondedCheck(
   (opposite outward normals): give a thin box around the glued face. They are tied there: no
   slip and no gap, as a glue line that holds (CalculiX's `*TIE`: the nodes of the finer mesh
   follow the faces of the coarser one; nodes beyond the other's edge stay free, and the report
-  says how many). A node a support holds is not tied as well.
+  says how many). A node a support holds is not tied as well. Two members may have several bonds (a
+  plate welded on three sides); the report numbers them in order (`plate-tube #1`, `#2`), as
+  `cadder part NAME` does with their descriptions.
 - **Loads, supports and limits** are an ordinary `FemSpec` in the check's frame; a region acts on
   the faces of every member it covers, and a rigid body's seats may span members. A spec
   has one set of supports, so load cases that need other supports are another check.
