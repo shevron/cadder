@@ -14,7 +14,7 @@ import numpy as np
 
 from cadder.assembly.model import IDENTITY, AssemblyModel
 from cadder.handles import compose, invert
-from cadder.part import FemSpec, MaterialPart, plain
+from cadder.part import OMIT_DEFAULT, FemSpec, MaterialPart, PartKind, plain
 from cadder.regions import Region
 from cadder.types import Matrix, Vec3
 
@@ -73,6 +73,15 @@ class Bond:
     second: str
     region: Region
     description: str
+    #: how far (mm) from the edge of the bonded faces strength is judged, on every mesh; ``None``: 1.5
+    #: element sizes, as beside a load. For welds of ductile metal under static load only: half the
+    #: thinnest wall's thickness. The mesh beside the bond is then made fine enough for it
+    judged_from_mm: float | None = field(default=None, metadata={OMIT_DEFAULT: True})
+
+    def __post_init__(self) -> None:
+        """The distance is a length."""
+        if self.judged_from_mm is not None and self.judged_from_mm <= 0:
+            raise ValueError(f"bond {self.first}-{self.second}: judged_from_mm must be > 0")
 
 
 @dataclass(frozen=True)
@@ -113,6 +122,17 @@ class Contact:
             raise ValueError(f"contact {self.first}-{self.second}: a stiffness must be >= 0")
 
 
+def joint_labels(joints: Sequence[Bond | Contact]) -> list[str]:
+    """What each of the bonds (or of the contacts) of a check is called in its report:
+    ``"<first>-<second>"``, numbered in order (``"<first>-<second> #1"``) where several have the
+    same name."""
+    names = [f"{joint.first}-{joint.second}" for joint in joints]
+    return [
+        name if names.count(name) == 1 else f"{name} #{names[: index + 1].count(name)}"
+        for index, name in enumerate(names)
+    ]
+
+
 @dataclass(frozen=True)
 class BondedCheck:
     """Parts glued together (``bonds``) or pressing on each other (``contacts``), checked in one FEM
@@ -135,6 +155,13 @@ class BondedCheck:
         for bond in self.bonds:
             if bond.first == bond.second or not {bond.first, bond.second} <= set(names):
                 raise ValueError(f"bonded check {self.name}: bond {bond.first}-{bond.second} must join two members")
+            if bond.judged_from_mm is not None:
+                for part in (self.member(bond.first).part, self.member(bond.second).part):
+                    if part.kind is PartKind.PRINTED or not part.material.is_isotropic:
+                        raise ValueError(
+                            f"bonded check {self.name}: bond {bond.first}-{bond.second}: judged_from_mm is for welds "
+                            f"of ductile metal, not for {part.name} ({part.material.name})"
+                        )
         for contact in self.contacts:
             label = f"contact {contact.first}-{contact.second}"
             if contact.first == contact.second or not {contact.first, contact.second} <= set(names):
@@ -159,10 +186,14 @@ class BondedCheck:
         lines = [f"{self.name}: {self.description}", "  bonded check (several parts in one FEM model)"]
         for m in self.members:
             lines.append(f"  member {m.name}: part {m.part.name} ({m.part.material.name}), material axis {m.axis}")
-        lines += [f"  bond {b.first}-{b.second}: {b.description}" for b in self.bonds]
-        for c in self.contacts:
+        lines += [
+            f"  bond {label}: {b.description}"
+            + (f" (strength judged from {b.judged_from_mm:g} mm)" if b.judged_from_mm is not None else "")
+            for label, b in zip(joint_labels(self.bonds), self.bonds, strict=True)
+        ]
+        for label, c in zip(joint_labels(self.contacts), self.contacts, strict=True):
             held = f" (fastened at {', '.join(f.name for f in c.fastenings)})" if c.fastenings else ""
-            lines.append(f"  contact {c.first}-{c.second}: {c.description}{held}")
+            lines.append(f"  contact {label}: {c.description}{held}")
         return lines + self.fem.describe()
 
     def to_dict(self) -> dict[str, object]:

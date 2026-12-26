@@ -13,13 +13,15 @@ from typer.testing import CliRunner
 
 from beams import LOAD_N, H, L, W, pinned_beam_spec  # each of the beam's two layers is H / 2 thick
 from cadder.assembly import Bond, BondedCheck, Member
+from cadder.assembly.bonded import joint_labels
 from cadder.cad import Solid, cube, cylinder, export
 from cadder.cli import make_app
 from cadder.fem import runner as fem_runner
 from cadder.fem.applied import SpecError
 from cadder.fem.ccx import write_input
 from cadder.fem.mesh import Mesh, SizeField
-from cadder.fem.report import status_lines
+from cadder.fem.report import markdown, status_lines
+from cadder.fem.result import FemResult
 from cadder.fem.runner import RunOptions, analyze, run_checks
 from cadder.handles import handle
 from cadder.hardware import round_tube_section
@@ -130,6 +132,142 @@ def test_a_bonded_check_can_hang_on_held_rigid_bodies(tmp_path):
         4 * 5 / 6 * modulus / (2 + 2 * poisson) * W * H
     )
     assert next(c.value for c in result.criteria if c.name == "middle") == pytest.approx(expected, rel=0.08)
+    for body in ("rigid body pin", "rigid body roller"):
+        assert result.reactions["middle"][body] == pytest.approx([0, 0, LOAD_N / 2], abs=0.01 * LOAD_N)
+    assert "rigid body pin (" in markdown(result)
+
+
+@needs_solvers
+def test_the_couple_a_support_carries_is_reported(tmp_path):
+    """A cantilever's wall holds it with a couple too, which its force doesn't show: the report gives
+    it, and the moments balance."""
+    check = glued_beam()
+    options = RunOptions(refine="never", graded=False)
+    result = analyze(check, tmp_path, options, lambda _: None, layer_stls(tmp_path, check))
+    assert result.couples["tip"]["wall"] == pytest.approx([0, -LOAD_N * L, 0], abs=0.01 * LOAD_N * L)
+    assert ", couple (" in markdown(result)
+    balance = next(c for c in result.checks if c.name == "moment_equilibrium/tip")
+    assert balance.ok, balance.detail
+
+
+def strip(start: float, end: float) -> Bond:
+    """The two layers glued from x = ``start`` to ``end`` only."""
+    return Bond("lower", "upper", Box((start, -1, H / 2 - 0.5), (end, W + 1, H / 2 + 0.5)), f"glued to {end:g}")
+
+
+@needs_solvers
+def test_each_of_several_bonds_between_the_same_members_counts(tmp_path):
+    """Two layers glued on two strips: both are in the bonded area, and no strength is judged beside
+    the edge of either, so the order of the bonds changes nothing."""
+    near, far = strip(-1, 0.3 * L), strip(0.6 * L, L + 1)
+    options = RunOptions(refine="never", graded=False)
+    peaks = []
+    for name, bonds in (("one", (near, far)), ("other", (far, near))):
+        check = dataclasses.replace(glued_beam(), bonds=bonds)
+        result = analyze(check, tmp_path / name, options, lambda _: None, layer_stls(tmp_path / name, check))
+        peaks.append({c.name: c.value for c in result.criteria if c.name.startswith("strength/")})
+        note = next(n for n in result.notes if "bonded area" in n)
+        areas = [float(a) for a in re.findall(r"lower-upper #\d (\d+) mm²", note)]
+        lengths = [0.3 * L if bond is near else 0.4 * L for bond in bonds]
+        assert areas == pytest.approx([length * W for length in lengths], rel=0.1), note
+    assert peaks[0] == pytest.approx(peaks[1], rel=0.01)
+
+
+#: A plate held at one end with a narrow pad welded on its middle, which is pulled off that end: the force
+#: enters the plate at the pad's corners.
+PLATE, PAD, PAD_WIDTH, THICKNESS = 40.0, 10.0, 3.0, 2.5
+
+
+def welded_pad(judged_from_mm: float | None, material: str = "steel", kind: PartKind = PartKind.SHEET) -> BondedCheck:
+    """The plate and its pad, strength beside the weld judged from ``judged_from_mm``."""
+
+    def piece(name: str, length: float, width: float) -> MaterialPart:
+        return MaterialPart(
+            name=name,
+            description="",
+            builder=lambda: cube([length, width, THICKNESS]),
+            kind=kind,
+            material=LIBRARY.material(material),
+            material_axis=(0, 0, 1),
+        )
+
+    start = (PLATE - PAD) / 2
+    held = Box((-0.1, -1, -1), (0.1, W + 1, THICKNESS + 1), facing=(-1, 0, 0))
+    end = start + PAD
+    pulled = Box((end - 0.1, -1, THICKNESS + 0.1), (end + 0.1, W + 1, 2 * THICKNESS + 1), facing=(1, 0, 0))
+    face = Box((start - 1, -1, THICKNESS - 0.1), (start + PAD + 1, W + 1, THICKNESS + 0.1))
+    return BondedCheck(
+        name="welded_pad",
+        description="",
+        members=(
+            Member("plate", piece("plate", PLATE, W)),
+            Member("pad", piece("pad", PAD, PAD_WIDTH), handle([start, (W - PAD_WIDTH) / 2, THICKNESS])),
+        ),
+        bonds=(Bond("plate", "pad", face, "", judged_from_mm=judged_from_mm),),
+        fem=FemSpec(
+            load_cases=(LoadCase("pull", "", (Force(pulled, (300.0, 0, 0)),), "test"),),
+            supports=(Support("held", held, ""),),
+            default_displacement_limit_mm=None,
+            mesh_size_mm=1.6,
+        ),
+    )
+
+
+def pad_result(check: BondedCheck, folder: Path) -> FemResult:
+    """The check of the plate and its pad on two meshes."""
+    folder.mkdir()
+    stls = {part.name: folder / f"{part.name}.stl" for part in check.parts()}
+    for part in check.parts():
+        export(part.solid(), str(stls[part.name]))
+    return analyze(check, folder, RunOptions(refine="always"), lambda _: None, stls)
+
+
+@needs_solvers
+def test_strength_beside_a_weld_can_be_judged_from_a_fixed_distance(tmp_path):
+    """The stress at the pad's corners has no limit. Judged from half the plate's thickness it is the same on two
+    meshes, and the report also gives what it would be with the usual strip left out."""
+    distance = THICKNESS / 2
+    result = pad_result(welded_pad(distance), tmp_path / "pad")
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    row = next(c for c in result.criteria if c.name == "strength/plate/pull")
+    assert row.mesh_change is not None and abs(row.mesh_change) < 0.05, row.detail
+    away = re.search(r"([\d.]+) mm from the edge of bond plate-pad", row.detail)
+    assert away is not None and distance - 0.05 <= float(away[1]) < 1.5 * distance, row.detail
+    assert re.search(r"judged from 1.25 mm beside bond plate-pad: .* left out it would be \d+%", row.detail), (
+        row.detail
+    )
+
+
+@needs_solvers
+def test_a_mesh_too_coarse_for_the_distance_is_inconclusive(tmp_path, monkeypatch):
+    monkeypatch.setattr(fem_runner, "SHARE_OF_DISTANCE", 2.0)  # a mesher that doesn't keep to the size asked for
+    monkeypatch.setattr(fem_runner, "REFINEMENT", 1.05)
+    result = pad_result(welded_pad(THICKNESS / 2), tmp_path / "pad")
+    checks = [c for c in result.checks if c.name.startswith("mesh beside bond plate-pad")]
+    assert checks and not any(c.ok for c in checks), checks
+    assert result.status.value == "INCONCLUSIVE"
+
+
+def test_only_metal_is_judged_from_a_fixed_distance():
+    with pytest.raises(ValueError, match="ductile metal"):
+        welded_pad(1.0, "petg")
+    with pytest.raises(ValueError, match="ductile metal"):
+        welded_pad(1.0, kind=PartKind.PRINTED)
+    with pytest.raises(ValueError, match="> 0"):
+        welded_pad(0.0)
+
+
+def test_a_bond_without_a_distance_keeps_its_hashed_data():
+    assert "judged_from_mm" not in json.dumps(welded_pad(None).to_dict())
+    assert "judged_from_mm" in json.dumps(welded_pad(1.0).to_dict())
+
+
+def test_bonds_between_the_same_members_are_told_apart():
+    check = glued_beam()
+    assert joint_labels(check.bonds) == ["lower-upper"]
+    several = dataclasses.replace(check, bonds=(strip(0, 10), strip(20, 30)))
+    assert joint_labels(several.bonds) == ["lower-upper #1", "lower-upper #2"]
+    assert "  bond lower-upper #2: glued to 30" in several.describe()
 
 
 @needs_solvers

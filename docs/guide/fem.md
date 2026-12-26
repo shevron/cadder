@@ -358,12 +358,16 @@ after editing them, Reload.
 - **Thresholds.** Status: PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. A load case
   is solved on a second mesh when one of its criteria is between 0.6 and 1.6. The report flags a possible
   sharp-corner singularity when the peak stress changes by more than 25 % between meshes.
-  Sanity checks: reactions balance the loads within 1 % (a body load included, as the
-  nodal forces CalculiX applies for it), compliance (external work) agrees
+  Sanity checks: reactions balance the loads within 1 %, their forces and their moments (a body load
+  included, as the nodal forces CalculiX applies for it; the moments' share is of the loads at half the
+  mesh's diagonal), compliance (external work) agrees
   between the two meshes within 5 %, mesh volume within 2 % of the STL.
-- **Support reactions.** The report lists the force each support puts on the part per load case
-  (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds, along the axes
-  it holds them. Compare a stop's or a pin's with a hand calculation of the part's statics; a
+- **Support reactions.** The report lists the force each support and each held rigid body puts on the
+  part per load case (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds,
+  along the axes it holds them, or on the body's reference. A support's couple about the middle of the
+  faces in its region is given too (N·mm; `couples`). The balance of moments counts that couple as a
+  reaction, so it can't tell that a support should not carry one (a pin, a patch that only steadies
+  the part): look at it here. Compare a stop's or a pin's with a hand calculation of the part's statics; a
   patch held in every direction carries couples too, so its share can differ from statics.
 - **Verdict** of a part: the worst criterion; **INCONCLUSIVE** if a sanity check failed.
 - **Which load case matters.** Every case is judged; the one with the highest utilization governs
@@ -427,7 +431,9 @@ BondedCheck(
 - **Bonds** glue two members where both have faces inside the bond's region that face each other
   (opposite outward normals): give a thin box around the glued face. They are tied there: no
   slip and no gap, as a glue line or a weld that holds (CalculiX's `*TIE`: the nodes of one member that lie on
-  the other follow its faces; the report says how many). A node a support holds is not tied as well.
+  the other follow its faces; the report says how many). A node a support holds is not tied as well. Two
+  members may have several bonds (a plate welded on three sides); the report numbers them in order
+  (`plate-tube #1`, `#2`), as `cadder part NAME` does with their descriptions.
 - **How close:** flat faces within 0.2 mm. Round faces that fit each other may be further apart, by the gap their
   facets leave. If less than half of the nodes where the members lie over each other are that close, the check
   stops with an error, as the joint would be softer than it is: use a finer mesh, or close the gap in the model.
@@ -438,12 +444,41 @@ BondedCheck(
   material), away from the edges of loaded and supported patches and from each bond's outline
   (where a glued part ends on the other: a re-entrant corner, whose peak grows as the mesh gets
   finer). Displacement limits look at the nodes of every member in their region.
+- **Beside a weld:** see [below](#strength-beside-a-weld).
 - **Running:** `cadder fem NAME` and `cadder part NAME --json` take a check's name; results go to
   `fem/results/NAME/` (`member_<member>.stl` placed, `part_<part>.stl` as exported, one mesh per
   member), the verdict to `fem/verdicts.toml` under the check's name. Its spec hash covers the
   check with its members' part data, its geometry hash the parts' STLs; `cadder fem-status`
   lists it after the parts. A structural part with no spec of its own that a bonded check covers
   is listed as checked there.
+
+### Strength beside a weld
+
+Where one member ends on another, the model has a sharp corner that the real weld doesn't have, and the stress there
+grows without limit as the mesh gets finer. The usual strip of 1.5 element sizes shrinks with the mesh, so the verdict
+can depend on the element size. For a weld, give the bond a distance instead:
+
+```python
+Bond("tube", "plate", Box(...), "plate welded to the tube", judged_from_mm=0.5 * WALL)
+```
+
+- **The distance:** half the thickness of the thinnest wall at the weld. A larger one needs its reason in the check's
+  `source`. This is a **convention of cadder, not a rule of a standard**: the nearest guidance is for fatigue, where the
+  notch of a weld is taken to act up to 0.4 of the wall's thickness (IIW-1823-07, 2.2.3.3).
+- **Only for ductile metal under static load,** which yields a little at the corner and passes the load on. A print, or a
+  material with a grain, is an error; cadder can't tell a brittle isotropic material, a glue or a load that repeats, so
+  don't use it for those.
+- **The mesh follows:** elements beside that bond, and only there, are made at most 2/3 of the distance (a third of the
+  wall), in a quick run too, whatever `mesh_size_mm` is. The rest of the member keeps its size, so to make the mesh fine
+  beside one bond only, set this.
+- **The sanity check** `mesh beside bond ...` measures the elements that were made. If their mean edge is over 0.8 of the
+  distance (0.4 of the wall), the check is INCONCLUSIVE.
+- **The report** also gives the utilization with the usual strip left out instead, and where. Much higher, on a
+  fine mesh, it shows how much stress the distance leaves out. It can be a little lower: the usual strip starts at the
+  edge of the mesh's faces, which may lie up to an element past the weld's. A raw peak over the limit still makes a PASS a MARGINAL.
+- **The weld itself is not checked.** Check its throat by hand.
+- **Other sharp corners are not covered,** such as a tube's inner corners modeled without their radius: their stress grows
+  with the mesh too, and can govern instead. Model the radius.
 
 ### Members that slide and lift: contacts
 

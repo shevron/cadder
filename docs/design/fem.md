@@ -100,10 +100,21 @@ gives CalculiX only that:
 
 A node that is tied across a gap keeps it: the gap moves as a rigid arm, so the joint has no slack.
 
+A member that ends on another makes a sharp corner whose stress has no limit, so strength is not judged in a strip
+beside a bond. Its width is 1.5 element sizes, or a fixed distance that the bond gives (`Bond.judged_from_mm`, C23):
+
+| Choice | Because |
+|---|---|
+| A distance, not a number of elements | The strip would shrink with the mesh, and the judged stress grow with it |
+| Per bond, off by default | It relaxes the criterion. Ductile metal evens out such a peak under static load; glue, wood and prints don't |
+| Measured from the edge of the faces that the members share | The bonded faces of a mesh reach up to an element past that edge where it crosses them |
+| The mesh beside the bond follows from the distance, and is measured | With elements as large as the distance, the stress read there is too low |
+| The plain stress there, not extrapolated to the weld | Extrapolation is made for fatigue, and needs a path along the surface that a weld ending on an edge doesn't give |
+
 ## Verdicts
 
 PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails
-(balance of forces, agreement of the meshes, volume).
+(balance of forces and moments, agreement of the meshes, volume, the mesh beside a weld).
 
 `fem/verdicts.toml` is committed. Each entry has the verdict and two hashes: the cleaned STL, and
 everything else the check depends on. If either differs from the part as it is now, the verdict is

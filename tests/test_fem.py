@@ -20,7 +20,7 @@ from beams import LOAD_N, H, L, W, pinned_beam_spec
 from cadder.cad import cube, cylinder, export
 from cadder.cli import stopped_by_signals
 from cadder.fem import ccx, pool, solve, verdicts
-from cadder.fem.applied import SpecError, force_on_region, moment_on_region, net_force, rigid_load
+from cadder.fem.applied import SpecError, force_on_region, moment_on_region, net_force, net_moment, rigid_load
 from cadder.fem.ccx import (
     Body,
     DeckError,
@@ -559,6 +559,13 @@ def test_net_force_ignores_loads_on_constrained_directions():
     forces = {1: (3.0, 4.0, 5.0), 2: (1.0, 1.0, 1.0)}
     supports = [Supports(frozenset({1}), (True, False, False))]
     assert net_force(forces, supports) == (1.0, 5.0, 6.0)
+
+
+def test_net_moment_counts_levers_and_the_couples_on_rigid_ties():
+    mesh = Mesh({1: (2.0, 0.0, 0.0)}, [], [], 1.0)
+    tie = RigidTie("motor", frozenset({1}), 2, 3, (0.0, 3.0, 0.0))
+    forces = {1: (0.0, 5.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (7.0, 0.0, 0.0)}
+    assert net_moment(mesh, forces, np.array([1.0, 0.0, 0.0]), [tie]).tolist() == [7.0, 0.0, 5.0 - 3.0]
 
 
 def test_net_force_counts_loads_on_an_elastic_supports_springs():

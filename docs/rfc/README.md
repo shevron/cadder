@@ -23,6 +23,7 @@ cadder works now is in [`docs/design/`](../design/README.md), and the decisions 
 |---|---|---|
 | [`bom.md`](archive/bom.md) | IMPLEMENTED | [`design/bom.md`](../design/bom.md) |
 | [`cutplan.md`](archive/cutplan.md) | IMPLEMENTED | [`design/cutplan.md`](../design/cutplan.md) |
+| [`fem-bond-edge.md`](archive/fem-bond-edge.md) | IMPLEMENTED | [`design/fem.md`](../design/fem.md) |
 | [`fem-sliding-contact.md`](archive/fem-sliding-contact.md) | IMPLEMENTED | [`design/fem.md`](../design/fem.md) |
 | [`freecad-plugin-plan.md`](archive/freecad-plugin-plan.md) | IMPLEMENTED | [`design/cpsk.md`](../design/cpsk.md) |
 | [`geometry-backend.md`](archive/geometry-backend.md) | IMPLEMENTED | [`design/geometry.md`](../design/geometry.md) |

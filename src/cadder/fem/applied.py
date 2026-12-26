@@ -1,9 +1,10 @@
 """Turning a part's loads and supports into nodal forces and constrained node sets."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import numpy as np
+from numpy.typing import NDArray
 
 from cadder.fem.ccx import G_CM3_TO_T_MM3, Body, Radial, RigidTie, Supports, spring_axes
 from cadder.fem.mesh import Cover, Mesh, TriFace, cover_region, covered_nodes, covered_weights
@@ -193,15 +194,37 @@ def net_force(forces: dict[int, Vec3], supports: Sequence[Supports] = (), ties: 
     elastic support's springs leave their nodes free; a held rigid tie's reference node carries
     the rest along its held axes; the couples on rigid ties' rotation nodes are not forces)."""
     couples = {tie.rotation_node for tie in ties}
-    forces = {n: f for n, f in forces.items() if n not in couples}
-    fixed = held_axes(supports, ties, springs=False)
     total = [0.0, 0.0, 0.0]
-    for n, f in forces.items():
-        mask = fixed.get(n, (False, False, False))
-        for i in range(3):
-            if not mask[i]:
-                total[i] += f[i]
+    for n, f in free_forces(forces, supports, ties).items():
+        if n not in couples:
+            total = [total[i] + f[i] for i in range(3)]
     return total[0], total[1], total[2]
+
+
+def free_forces(
+    forces: Mapping[int, Vec3], supports: Sequence[Supports], ties: Sequence[RigidTie] = ()
+) -> dict[int, Vec3]:
+    """The nodal ``forces`` along the directions that nothing holds rigidly (0 along the others)."""
+    fixed = held_axes(supports, ties, springs=False)
+    free: dict[int, Vec3] = {}
+    for n, f in forces.items():
+        x, y, z = (0.0 if held else c for c, held in zip(f, fixed.get(n, (False, False, False)), strict=True))
+        free[n] = (x, y, z)
+    return free
+
+
+def net_moment(
+    mesh: Mesh, forces: Mapping[int, Vec3], about: NDArray[np.float64], ties: Sequence[RigidTie] = ()
+) -> NDArray[np.float64]:
+    """The moment of the nodal ``forces`` about a point; those on the rigid ``ties``' reference nodes
+    act at the ties' points, those on their rotation nodes are couples."""
+    references = {tie.reference_node: tie.point for tie in ties}
+    couples = {tie.rotation_node for tie in ties}
+    acting = [n for n in forces if n not in couples]
+    points = np.array([references[n] if n in references else mesh.nodes[n] for n in acting]).reshape(-1, 3)
+    vectors = np.array([forces[n] for n in acting]).reshape(-1, 3)
+    total: NDArray[np.float64] = np.cross(points - about, vectors).sum(axis=0)
+    return total + np.array([forces[n] for n in forces if n in couples]).reshape(-1, 3).sum(axis=0)
 
 
 def body_forces(mesh: Mesh, bodies: Sequence[Body], acceleration: Vec3) -> dict[int, Vec3]:

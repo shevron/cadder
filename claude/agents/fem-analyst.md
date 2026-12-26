@@ -38,7 +38,7 @@ the part's JSON (relative to the repository root), which describe its modeling c
   of its limit (the other cases are judged on the first mesh: `mesh.judged_on` names each case's);
   the report then gives the change of the peak stress between the meshes (above 25 % is flagged:
   a sharp-corner singularity is likely) and a convergence check (compliance within 5 %).
-- **Sanity checks:** reactions balance the loads within 1 %, compliance within 5 % between
+- **Sanity checks:** reactions balance the loads within 1 % (forces and moments), compliance within 5 % between
   meshes, mesh volume within 2 % of the STL.
 - **Sustained** load cases (belt tension, springs) are judged against the creep-reduced strength,
   so they can govern over a larger peak case.
@@ -62,7 +62,10 @@ the part's JSON (relative to the repository root), which describe its modeling c
   the other). Read each criterion against its member's material. The glue itself is not
   checked. Members joined by a contact (`contacts`) are not glued: they only push on each other,
   slide and lift off, but for their fastenings. Those are not checked; the notes give the force each
-  carries, so report the largest. A bond where parts are only screwed overstates the strength: say so.
+  carries, so report the largest. A bond with `judged_from_mm` (a weld) has its strength judged from that
+  distance, not from 1.5 element sizes. It relaxes the criterion: say so, give the report's figure for the usual
+  strip too, and question a distance over half the thinnest wall, a material that isn't ductile, or a load that
+  repeats often (fatigue). The weld's throat is not checked. A bond where parts are only screwed overstates the strength: say so.
 - The FEM code is cadder's `cadder.fem` package (only if a tool error needs explaining).
 
 ## Workflow
