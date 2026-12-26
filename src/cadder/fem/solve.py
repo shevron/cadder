@@ -223,8 +223,9 @@ def update_contact(
     Contact is judged per face (the net force on its nodes, each node's force shared among its
     faces in contact), not per node: under an even pressure a quadratic face's corner and
     mid-edge nodes carry forces of opposite sign. A face with some nodes that another support holds
-    is judged by the others (see :meth:`~cadder.fem.ccx.Supports.own_nodes`). Equal to ``active``
-    once contact is found."""
+    is judged by the others (see :meth:`~cadder.fem.ccx.Supports.own_nodes`). The reactions in
+    ``results`` must be whole: with the loads that act on the nodes in contact themselves (see
+    :func:`~cadder.fem.applied.with_held_loads`). Equal to ``active`` once contact is found."""
     updated = []
     for support, current in zip(supports, active, strict=True):
         if not support.push_only:
@@ -585,6 +586,7 @@ def _solve_case(
         except SolverTimeoutError as exc:
             raise exc.on_pass(solves) from exc
         results = with_gap_forces(results, now.supports, now.joints, load)
+        results = applied.with_held_loads(results, now.supports, ties, load)
         slowest = max(slowest, results.cpu_s)
         took = f"{time.monotonic() - began:.0f} s, {results.cpu_s:.0f} CPU s"
         if settle_on is not None:

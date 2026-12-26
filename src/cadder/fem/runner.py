@@ -829,7 +829,7 @@ def _judge(
 
 
 def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
-    """Reactions must balance the loads on the free directions, the body load's included: their
+    """Reactions must balance the loads, the body load's and those on held nodes included: their
     forces and their moments."""
     checks = []
     for case in cases:
@@ -842,7 +842,7 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
         for n, f in body.items():
             old = loads.get(n, (0.0, 0.0, 0.0))
             loads[n] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
-        total = applied.net_force(loads, supports, solved.ties)
+        total = applied.net_force(loads, solved.ties)
         reactions = {n: _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), axes) for n, axes in held.items()}
         reaction = [sum(f[i] for f in reactions.values()) for i in range(3)]
         inertia = applied.net_force(body)
@@ -852,7 +852,7 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
             Check(
                 f"equilibrium/{case.name}",
                 unbalance <= EQUILIBRIUM_TOL,
-                f"reactions {tuple(round(c, 3) for c in reaction)} vs applied on free directions "
+                f"reactions {tuple(round(c, 3) for c in reaction)} vs applied "
                 f"{tuple(round(c, 3) for c in total)}"
                 + (f" (body load {tuple(round(c, 3) for c in inertia)})" if body else "")
                 + f": unbalance {unbalance:.2%}",
@@ -869,15 +869,14 @@ def _held_part(force: Vec3, axes: Axes) -> Vec3:
 
 
 def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces, force_scale: float) -> Check:
-    """The moments of the reactions must balance those of the loads on the free directions, both
-    about the middle of the mesh; the unbalance is a share of the loads (``force_scale``) at half the
-    mesh's diagonal, plus the couples on rigid bodies."""
+    """The moments of the reactions must balance those of the loads, both about the middle of the
+    mesh; the unbalance is a share of the loads (``force_scale``) at half the mesh's diagonal, plus the
+    couples on rigid bodies."""
     points = np.array(list(solved.mesh.nodes.values()))
     low, high = points.min(axis=0), points.max(axis=0)
     about = (low + high) / 2
     ties = solved.ties
-    free = applied.free_forces(loads, solved.supports[case], ties)
-    applied_moment = applied.net_moment(solved.mesh, free, about, ties)
+    applied_moment = applied.net_moment(solved.mesh, loads, about, ties)
     held_moment = applied.net_moment(solved.mesh, reactions, about, ties)
     couples = sum(float(np.linalg.norm(loads.get(tie.rotation_node, (0.0, 0.0, 0.0)))) for tie in ties)
     scale = force_scale * float(np.linalg.norm(high - low)) / 2 + couples
@@ -885,8 +884,8 @@ def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces,
     return Check(
         f"moment_equilibrium/{case}",
         unbalance <= EQUILIBRIUM_TOL,
-        f"moments of the reactions {tuple(round(float(c), 1) for c in held_moment)} vs of the loads on free "
-        f"directions {tuple(round(float(c), 1) for c in applied_moment)} N·mm: unbalance {unbalance:.2%}",
+        f"moments of the reactions {tuple(round(float(c), 1) for c in held_moment)} vs of the loads "
+        f"{tuple(round(float(c), 1) for c in applied_moment)} N·mm: unbalance {unbalance:.2%}",
     )
 
 
