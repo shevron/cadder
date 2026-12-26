@@ -365,7 +365,8 @@ after editing them, Reload.
 - **Support reactions.** The report lists the force each support and each held rigid body puts on the
   part per load case (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds,
   along the axes it holds them, or on the body's reference. The load that acts on those nodes themselves
-  is in it. A support's couple about the middle of the
+  is in it. Where supports share nodes, the reaction there along each axis is given to the first of them
+  that holds that axis. A support's couple about the middle of the
   faces in its region is given too (N·mm; `couples`). The balance of moments counts that couple as a
   reaction, so it can't tell that a support should not carry one (a pin, a patch that only steadies
   the part): look at it here. Compare a stop's or a pin's with a hand calculation of the part's statics; a

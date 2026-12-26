@@ -29,6 +29,7 @@ from cadder.fem.ccx import (
     SolverMemoryError,
     SolverMissingError,
     SolverTimeoutError,
+    Supports,
     Tensor,
     scaled_limit,
     size_limit,
@@ -889,21 +890,31 @@ def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces,
     )
 
 
+def _support_forces(run: Results, supports: Sequence[Supports]) -> list[Forces]:
+    """The reactions in ``run`` on the nodes each of ``supports`` holds, along the axes it holds them.
+    Along an axis that several supports hold a node, its reaction is the first one's."""
+    credited: set[tuple[int, int]] = set()  # (node, axis)
+    found = []
+    for support in supports:
+        forces: Forces = {}
+        for n in support.nodes:
+            x, y, z = (support.constrain[i] and (n, i) not in credited for i in range(3))
+            forces[n] = _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), (x, y, z))
+        credited |= {(n, i) for n in support.nodes for i in range(3) if support.constrain[i]}
+        found.append(forces)
+    return found
+
+
 def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
     """The reaction on the part of each support, and of each held rigid body (``"rigid body
-    <name>"``), in each of ``cases``: a support's is the reactions on the nodes it holds, along the axes
-    it holds them (a node two supports hold counts for the first), a body's is on its reference."""
+    <name>"``), in each of ``cases``: a support's is the sum of its :func:`_support_forces`, a body's is
+    on its reference."""
     found: dict[str, dict[str, list[float]]] = {}
     for case in cases:
-        run, counted = solved.results[case.name], set[int]()
+        run, supports = solved.results[case.name], solved.supports[case.name]
         found[case.name] = {}
-        for support in solved.supports[case.name]:
-            total = [0.0, 0.0, 0.0]
-            for n in support.nodes - counted:
-                reaction = run.reaction.get(n, (0.0, 0.0, 0.0))
-                total = [total[i] + (reaction[i] if support.constrain[i] else 0.0) for i in range(3)]
-            counted |= support.nodes
-            found[case.name][support.name] = [round(c, 3) for c in total]
+        for support, forces in zip(supports, _support_forces(run, supports), strict=True):
+            found[case.name][support.name] = [round(sum(f[i] for f in forces.values()), 3) for i in range(3)]
         for tie in solved.ties:
             if any(tie.held):
                 force = _held_part(run.reaction.get(tie.reference_node, (0.0, 0.0, 0.0)), tie.held)
@@ -912,18 +923,14 @@ def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str,
 
 
 def _support_couples(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
-    """The couple each support puts on the part in each of ``cases``, about the middle of the faces
-    in its region (a held rigid body's is none: it is free to turn)."""
+    """The couple each support's :func:`_support_forces` put on the part in each of ``cases``, about
+    the middle of the faces in its region (a held rigid body's is none: it is free to turn)."""
     regions = {region.name: region.nodes for region in solved.regions}
     found: dict[str, dict[str, list[float]]] = {}
     for case in cases:
-        run, counted = solved.results[case.name], set[int]()
+        run, supports = solved.results[case.name], solved.supports[case.name]
         found[case.name] = {}
-        for support in solved.supports[case.name]:
-            forces = {
-                n: _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), support.constrain) for n in support.nodes - counted
-            }
-            counted |= support.nodes
+        for support, forces in zip(supports, _support_forces(run, supports), strict=True):
             points = np.array([solved.mesh.nodes[n] for n in regions[support.name]]).reshape(-1, 3)
             if not len(points):  # other joints hold all its nodes
                 continue
