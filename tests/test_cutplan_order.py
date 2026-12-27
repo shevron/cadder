@@ -22,7 +22,7 @@ from cadder.cutplan import (
     plan_pages,
 )
 from cadder.cutplan.inventory import Leftover
-from cadder.cutplan.model import Bar, Sheet
+from cadder.cutplan.model import Bar, Sheet, SheetCut
 from cadder.miters import Miter
 from cadder.part import CutPiece
 
@@ -109,6 +109,47 @@ def test_the_cuts_of_a_bar_in_their_order_leave_its_pieces(order):
             pieces += [_rounded(part) for part in parts if part[1] > 0]
         assert {_rounded((p.start_mm, p.length_mm)) for p in bar.placements} <= set(pieces)
         assert len(pieces) - len(bar.placements) == (1 if bar.offcut_mm else 0)
+
+
+def _inside(inner: SheetCut, outer: tuple[float, float, float, float]) -> bool:
+    x, y, length, width = inner.region
+    left, bottom, outer_length, outer_width = outer
+    return (
+        x >= left - 0.01
+        and y >= bottom - 0.01
+        and x + length <= left + outer_length + 0.01
+        and y + width <= bottom + outer_width + 0.01
+    )
+
+
+@pytest.mark.parametrize("order", list(Order))
+@pytest.mark.parametrize("layout", list(Layout))
+@pytest.mark.parametrize("seed", range(3))
+def test_a_piece_is_cut_up_before_the_next_cut_outside_it(seed, layout, order):
+    options = PlanOptions(cutting=CuttingRules(layout, 1400, order), effort=10)
+    for sheet in _boards(plan(_sheet_rows(seed), SHEETS, options)):
+        assert isinstance(sheet, Sheet)
+        for index, cut in enumerate(sheet.cuts):
+            inside = [other.number for other in sheet.cuts[index:] if _inside(other, cut.region)]
+            assert inside == list(range(cut.number, cut.number + len(inside)))
+
+
+def test_the_piece_cut_off_is_cut_up_before_more_is_cut_off_the_sheet():
+    catalog = {PLY: SheetSpec((SheetSize(2350, 375),))}
+    rows = [CutRow("long", CutPiece(PLY, "", 760, 175), 4), CutRow("short", CutPiece(PLY, "", 375, 175), 4)]
+    sheets = _boards(plan(rows, catalog, PlanOptions(cutting=CuttingRules(max_cut_mm=1400))))
+    assert len(sheets) == 1 and isinstance(sheets[0], Sheet)
+    first, second = sheets[0].cuts[:2]
+    assert second.region[:2] == first.region[:2]  # the second cut is on the piece the first one cut off
+    assert second.region[2] == pytest.approx(first.offset_mm)
+
+
+def test_pieces_of_one_width_are_trimmed_by_one_cut():
+    catalog = {PLY: SheetSpec((SheetSize(824, 375),), grain=True)}
+    rows = [CutRow("a", CutPiece(PLY, "", 375, 175), 4)]
+    sheet = _boards(plan(rows, catalog))[0]
+    assert isinstance(sheet, Sheet)
+    assert len(sheet.cuts) == 6  # two rips, and two crosscuts of each strip
 
 
 def test_middle_out_halves_a_sheet_first():

@@ -57,8 +57,14 @@ own.
 ## Sheets
 
 Pieces are cut by **guillotine cuts** only: each cut goes right through the piece of sheet it divides,
-as on a table saw or a track saw. That also gives the order of the cuts (`cut_tree`): rips before
-crosscuts. `CuttingRules` limit it further, for the project (`Project.cutting`) or a request:
+as on a table saw or a track saw. That also gives the order of the cuts (`cut_tree`): of the two pieces
+a cut leaves, the smaller is cut up entirely before the larger, so one piece at a time is in work and the large
+stock waits. Pieces cut alike then follow each other, so the saw's setting is often used again; the order never
+leaves a half-cut piece to save a change of setting. On a piece, rips and crosscuts alternate where both are
+possible, the first cut of a sheet being a rip; where one cut trims all the pieces on it at once, it comes first, as
+trimming them after they are separated takes a cut each (not in stages or `middle-out`, which fix what comes first).
+
+`CuttingRules` limit it further, for the project (`Project.cutting`) or a request:
 
 - **`layout`:** `rip-first` cuts in three stages: rips over the whole sheet, then crosscuts, then trims. `crosscut-first` is
   the same packer with the axes swapped.
