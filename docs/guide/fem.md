@@ -380,7 +380,8 @@ after editing them, Reload.
   the verdict, and it is not always the larger load (a sustained case can govern because of the
   creep factor). Look at the pictures of that case.
 - **Hot spots.** Strength is judged away from the edges of loaded and supported patches (within
-  1.5 element sizes), where stresses are artifacts; the report states the raw peak when it
+  1.5 element sizes), where stresses are artifacts. The report states that distance, for each member of a bonded
+  check where their element sizes differ; it also states the raw peak when it
   exceeds the limit, and how much the peak changed between meshes. A `Cylinder` that holds the
   part rigidly (a rigid body's seat, a support that is neither push-only nor elastic) holds a
   hole or a pin all round, so nothing within 1.5 element sizes of it is judged, inside it
@@ -459,7 +460,10 @@ BondedCheck(
   there, on the first mesh; the second mesh and a quick run scale it like every other size. A size larger than the
   member's own does nothing.
     - **It doesn't change where strength is judged:** the strip left out stays 1.5 of the size the elements would have
-      without it, on both meshes. So a finer mesh shows the stress better without moving toward the corner.
+      without it, on both meshes. So a finer mesh shows the stress better without moving toward the corner. The report
+      names each member that this holds further from the bond than the elements there would allow, with both distances.
+    - **A coarser member is judged from further away.** If you make a member's own size coarser, compare its
+      utilization with an earlier run only if the distances are the same: it can drop with no change to the part.
     - **With `judged_from_mm`,** that distance stays, and the finer of the two sizes is used.
     - **Start with** the wall's thickness, or less. It costs elements, so memory: if the check no longer fits, make the
       member's own size coarser, but that widens the strip everywhere.
