@@ -655,7 +655,7 @@ def solve_cases(
     ]
     # a node held by a support or a rigid body is not tied as well (CalculiX can't do both)
     held = set().union(*(s.nodes for s in supports), *(t.nodes for t in ties))
-    bonds = [dataclasses.replace(b, nodes=b.nodes - held) for b in bonds]
+    bonds = [b.without(held) for b in bonds]
     joints = usable_joints(joints, supports, ties, bonds)
     whole = Touching(tuple(supports), tuple(joints))
     forces: dict[str, Forces] = {}

@@ -15,8 +15,18 @@ from numpy.typing import NDArray
 
 from cadder.assembly.bonded import Contact
 from cadder.fem import applied
-from cadder.fem.ccx import BOND_TOLERANCE_MM, BondTie, ContactJoint, Fastened, Gap, RigidTie, Supports, local_axes
-from cadder.fem.mesh import Mesh, TriFace, patch_edge_nodes, shape_functions
+from cadder.fem.ccx import (
+    BOND_TOLERANCE_MM,
+    BondTie,
+    ContactJoint,
+    Fastened,
+    Gap,
+    RigidTie,
+    Supports,
+    TiedNode,
+    local_axes,
+)
+from cadder.fem.mesh import Mesh, TriFace, patch_edge_nodes, shape_functions, shape_gradients
 from cadder.regions import Region
 from cadder.types import Vec3
 
@@ -27,6 +37,8 @@ EDGE_SHARE = 0.01
 #: Two neighboring faces that turn more than this (radians) meet at a corner of the part; less, they
 #: are facets of a round surface (or in one plane).
 MAX_FACET_TURN = math.radians(40)
+#: A tied node nearer to its face than this (mm) is taken to lie on it.
+MIN_ARM_MM = 0.001
 #: The wall beside a bond is what this share of the lines cast through the part there find it to be, or less:
 #: the thinnest wall, but not a few lines that cross a corner.
 THIN_SHARE = 0.1
@@ -141,6 +153,42 @@ def nodes_on(
 ) -> frozenset[int]:
     """The nodes of ``faces`` inside ``region`` (``None``: anywhere) that lie on one of the ``opposite`` faces, within
     ``tolerance`` (mm): not those beyond its edge."""
+    return frozenset(_faces_under(mesh, faces, opposite, region, tolerance))
+
+
+def tied_nodes(
+    mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], region: Region, tolerance: float
+) -> tuple[TiedNode, ...]:
+    """The :func:`nodes_on` the ``opposite`` faces, each moving as if a stiff arm joined it to the face it lies on:
+    with the point under it, and across the gap between them as the face turns. Without the arm (as CalculiX's
+    ``*TIE`` does it) a joint that turns as a whole is strained by the turn times the gap, and passes on a false
+    moment."""
+    under = _faces_under(mesh, faces, opposite, region, tolerance)
+    return tuple(_tied(mesh, node, opposite[index]) for node, index in under.items())
+
+
+def _tied(mesh: Mesh, node: int, face: TriFace) -> TiedNode:
+    """The ``node`` tied to the ``face`` it lies on."""
+    corners, normal = np.array([mesh.nodes[n] for n in face.nodes[:3]]), np.array(face.normal)
+    offset = np.array(mesh.nodes[node]) - corners[0]
+    gap = float(offset @ normal)
+    # not clipped to the face: a node just beyond its edge goes on as the face does
+    second, third = np.linalg.lstsq((corners[1:] - corners[0]).T, offset - gap * normal)[0].tolist()
+    bary = (1 - second - third, second, third)
+    weights = np.multiply.outer(shape_functions(bary), np.eye(3))  # face's node, axis of the node, axis of the face's
+    if abs(gap) > MIN_ARM_MM:  # the face's normal turns by minus the slope of the displacement along it
+        weights -= gap * shape_gradients(bary, corners, normal)[:, :, None] * normal
+    x, y, z = (
+        tuple((n, i, float(w)) for n, row in zip(face.nodes, weights[:, axis], strict=True) for i, w in enumerate(row))
+        for axis in range(3)
+    )
+    return TiedNode(node, (x, y, z))
+
+
+def _faces_under(
+    mesh: Mesh, faces: Sequence[TriFace], opposite: Sequence[TriFace], region: Region | None, tolerance: float
+) -> dict[int, int]:
+    """The :func:`nodes_on` the ``opposite`` faces, each with the place in ``opposite`` of the face it lies on."""
     normal: dict[int, NDArray[np.float64]] = {}
     for face in faces:
         for n in face.nodes:
@@ -154,7 +202,7 @@ def nodes_on(
     inside = on >= 0
     if region is not None:
         inside &= region.contains_points(points)
-    return frozenset(nodes[i] for i in np.flatnonzero(inside))
+    return {nodes[i]: int(on[i]) for i in np.flatnonzero(inside)}
 
 
 def bond_outline(

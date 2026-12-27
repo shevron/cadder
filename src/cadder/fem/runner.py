@@ -42,6 +42,7 @@ from cadder.fem.contact import (
     flat_elements,
     nodes_on,
     size_and_wall_beside,
+    tied_nodes,
 )
 from cadder.fem.evaluate import (
     Status,
@@ -65,7 +66,6 @@ from cadder.fem.mesh import (
     SizeField,
     TriFace,
     cover_region,
-    element_faces,
     merge_meshes,
     mesh_stl,
     nodes_in_region,
@@ -228,32 +228,30 @@ def _bond_ties(
     subject: Subject,
     mesh: Mesh,
     views: Sequence[Mesh],
-    ranges: Sequence[range],
     bonded: Sequence[Meeting[Bond]],
 ) -> list[BondTie]:
     """The ties of the bonds: the nodes of one member that lie on the other's faces, tied to them. Of
     the member that has more such nodes: usually the finer mesh, but always the one whose face is inside
-    the other's (the end of a tube on a plate, whose own nodes mostly miss the tube's thin wall)."""
+    the other's (the end of a tube on a plate, whose own nodes mostly miss the tube's thin wall). A node in
+    several bonds is tied by the first."""
     names = [piece.name for piece in subject.pieces]
-    ties = []
+    ties: list[BondTie] = []
+    taken: set[int] = set()
     for meeting in bonded:
         bond, first, second, tolerance = meeting.joint, meeting.first, meeting.second, meeting.tolerance
         one, other = names.index(bond.first), names.index(bond.second)
-        on_second = nodes_on(mesh, first, second, bond.region, tolerance)
-        on_first = nodes_on(mesh, second, first, bond.region, tolerance)
+        on_second = tied_nodes(mesh, first, second, bond.region, tolerance)
+        on_first = tied_nodes(mesh, second, first, bond.region, tolerance)
         finer = views[one].size <= views[other].size
         tie_first = (len(on_second), finer) >= (len(on_first), not finer)
-        nodes, faces_of, master = (on_second, second, other) if tie_first else (on_first, first, one)
-        _refuse_loose_bond(meeting, mesh, views[one], views[other], nodes, tie_first)
-        ties.append(
-            BondTie(
-                meeting.label,
-                nodes,
-                tuple(element_faces(mesh, ranges[master], faces_of)),
-                frozenset(n for f in (*first, *second) for n in f.nodes),
-                tolerance,
-            )
+        tie = BondTie(
+            meeting.label,
+            on_second if tie_first else on_first,
+            frozenset(n for f in (*first, *second) for n in f.nodes),
         )
+        _refuse_loose_bond(meeting, mesh, views[one], views[other], tie.nodes, tie_first)
+        ties.append(tie.without(taken))
+        taken |= tie.nodes
     return ties
 
 
@@ -380,7 +378,7 @@ def _mesh_and_solve(
             )
         ]
         touching = _faces_that_meet(subject, views, subject.contacts)
-        bond_ties = _bond_ties(subject, mesh, views, ranges, bonded)
+        bond_ties = _bond_ties(subject, mesh, views, bonded)
         try:
             solved = solve_cases(
                 subject.spec,
@@ -1175,17 +1173,6 @@ def _prepare_geometry(
     return cleaned
 
 
-def _missed_ties(work: Path, groups: Sequence[Judged]) -> int:
-    """How many bonded nodes CalculiX found no face to tie to (in any load case, on the mesh that
-    judged it; the finest mesh's other runs too)."""
-    patterns = [f"{group.tag}_{case.name}*" for group in groups[:-1] for case in group.cases]
-    missed: set[str] = set()
-    for pattern in [*patterns, f"{groups[-1].tag}_*"]:
-        for path in work.glob(f"{pattern}WarnNodeMissTiedContact.nam"):
-            missed |= {line.strip() for line in path.read_text().splitlines()[1:] if line.strip()}
-    return len(missed)
-
-
 def analyze(
     target: MaterialPart | BondedCheck,
     out_dir: Path,
@@ -1342,17 +1329,15 @@ def analyze(
         )
     )
     if subject.bonds or not (subject.single or subject.contacts):
-        missed = _missed_ties(work, groups)
         tied = ", ".join(
             f"{label.removeprefix('bond ')} {min(sum(f.area for f in side) for side in sides):.0f} mm² "
             f"({final.tied_nodes[label]} nodes)"
             for label, sides in final.bonded.items()
         )
         result.notes.append(
-            "Members are separate meshes tied on their bonded faces (glued: no slip, no gap; CalculiX *TIE), "
+            "Members are separate meshes tied on their bonded faces (glued: no slip, no gap), "
             f"each judged by its own material; bonded area {tied or 'none'}; strength is also judged away "
             "from the outline of each bond (where a glued part ends on the other)"
-            + (f"; CalculiX left {missed} of these nodes untied" if missed else "")
         )
         result.notes += _flat_element_note(groups) + _coarse_wall_note(subject, groups)
     if subject.contacts:

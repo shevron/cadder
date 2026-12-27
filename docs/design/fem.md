@@ -95,19 +95,39 @@ mid-edge node of the finer mesh's face gets an extra node whose displacement is 
 
 ### Bonds
 
-A `Bond` ties the nodes of one member to the faces of the other (CalculiX's `*TIE`). cadder decides what is tied, and
-gives CalculiX only that:
+A `Bond` ties the nodes of one member to the faces of the other. cadder decides what is tied to what, and gives
+CalculiX the equations (`*EQUATION`):
 
 | Rule | Because |
 |---|---|
-| Only nodes that lie on the other member's face | CalculiX also ties a node beyond the face's edge at times: one inside the bore of a tube, to its wall 18 mm away |
+| Only nodes that lie on the other member's face | A node beyond the face's edge has nothing under it: one inside the bore of a tube is 18 mm from its wall |
 | Of the member that has more such nodes | A tube's end on a plate: all of the tube's nodes lie on the plate, few of the plate's on the thin wall |
-| Only faces in each other's planes | A wall nearly square to another crosses its plane somewhere, and such stray faces send CalculiX's search astray |
-| `ADJUST=NO` | By default CalculiX moves the nodes onto the faces, which turned sound elements inside out ("nonpositive jacobian") |
+| Only faces in each other's planes | A wall nearly square to another crosses its plane somewhere |
+| No node is moved onto its face | Closing the gaps turned sound elements inside out ("nonpositive jacobian") |
+| A node moves as if a stiff arm joined it to its face | See below |
+| A node in several bonds is tied by the first | CalculiX can't set a displacement twice |
 | A round face's tolerance grows with its facets | The facets of a coarse mesh leave gaps of up to 1 mm between round faces that fit |
 | Fewer than half of the nodes close enough: an error | A joint held at a few nodes is softer than the real one, and nothing else in the report shows it |
 
-A node that is tied across a gap keeps it: the gap moves with the face, so the joint has no slack.
+**The arm across the gap.** A node that is tied across a gap keeps it, and the gap turns with the face. The node moves
+with the point under it, less the gap times the slope of the face's displacement there (`contact.tied_nodes`). So a joint
+that moves as a rigid body has no stress, and passes on forces and moments exactly.
+
+CalculiX's own `*TIE` leaves the arm out: the node only moves with the point under it. Where a joint turns as a whole, its
+nodes are then forced out of place by the turn times the gap. A gap of 0.1 mm at a turn of 0.2° is 0.3 µm: over a steel
+element of 3 mm that is some 20 MPa of false stress. In a 20 mm arm welded round a tube of 48.3 × 4 mm, 490 N·m from
+the arm to a lever on the same tube:
+
+| Tie | Facets round the tube | Torque lost | Largest judged stress in the arm |
+|---|---|---|---|
+| `*TIE` | 49 | 2.1 % | 98 MPa |
+| `*TIE` | 96 | 2.3 % | 115 MPa |
+| With the arm | 49 | 0.0 % | 39 MPa |
+| With the arm | 96 | 0.0 % | 39 MPa |
+
+So more facets are no cure, and the FEM export keeps its coarse ones. The arm costs up to about a quarter more solver
+time where round faces are tied, as a node then depends on all three displacements of its face's nodes. Gaps under
+0.001 mm (flat faces) get none.
 
 **Stress on a bonded face is judged like any other** (C24). It is real: in a pin and a plate tied together it follows that
 of the same shape meshed as one body: peaks within about a third, or up to twice as high where one member's mesh is far
@@ -213,7 +233,7 @@ names.
 - **`AssemblyCheck`** adds the recorded displacements of several parts and the play between them. It
   solves nothing.
 - **`BondedCheck`** (C12) solves joined parts in one model. Each member has its own mesh and material.
-  Glued faces are tied with CalculiX's `*TIE`, because an STL doesn't tell which faces two parts
+  Glued faces are [tied](#bonds) by equations, because an STL doesn't tell which faces two parts
   share; members that slide and lift are joined by [contacts](#contact).
 
 ## Tools
@@ -224,6 +244,6 @@ conda-forge, without conda (C5). FreeCAD's copies are the last resort.
 ## Open proposals
 
 Accepted, but not built yet: [meshing the exact geometry](../rfc/fem-from-brep.md), which would remove the STL
-steps and `*TIE`, and [load cases that accept permanent bending](../rfc/fem-permanent-bending.md). A draft proposes
+steps and the ties, and [load cases that accept permanent bending](../rfc/fem-permanent-bending.md). A draft proposes
 [searching for contact in cadder](../rfc/fem-contact-factorization.md), which would make checks with push-only
 supports faster. [A third mesh](../rfc/fem-third-mesh.md) is deferred.

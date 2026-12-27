@@ -5,9 +5,9 @@ import itertools
 import numpy as np
 import pytest
 
-from cadder.fem.ccx import BondTie
+from cadder.fem.ccx import BondTie, TiedNode
 from cadder.fem.memory import MARGIN_GB, factor_pairs, solve_memory_gb
-from cadder.fem.mesh import TET_FACES, Mesh
+from cadder.fem.mesh import Mesh
 
 #: The six tetrahedra a cube is split into, by the corners (x, y, z: 0 or 1) on the way from one corner to the other.
 CUBE_TETS = [
@@ -62,14 +62,13 @@ def test_a_bond_takes_memory():
     tets = [tet if i in set(lower) else tuple(n + shift for n in tet) for i, tet in enumerate(mesh.tets)]
     points = {**mesh.nodes, **{n + shift: p for n, p in mesh.nodes.items()}}
     halves = Mesh({n: points[n] for tet in tets for n in tet}, tets, [], 1.0)
-    tied = frozenset(n for n, p in halves.nodes.items() if n > shift and p[2] == 6)
-    faces = tuple(
-        (i + 1, number)
-        for i in lower
-        for number, corners in enumerate(TET_FACES, start=1)
-        if all(mesh.nodes[tets[i][c]][2] == 6 for c in corners)
+    top = [[n for n in tets[i] if mesh.nodes[n][2] == 6] for i in lower]
+    face_at = {n: face for face in top if len(face) == 6 for n in face}
+    tied = tuple(
+        TiedNode(n + shift, tuple(tuple((m, axis, 1 / 6) for m in face) for axis in range(3)))
+        for n, face in face_at.items()
     )
-    apart, bonded = solve_memory_gb(halves), solve_memory_gb(halves, [BondTie("halves", tied, faces)])
+    apart, bonded = solve_memory_gb(halves), solve_memory_gb(halves, [BondTie("halves", tied)])
     assert apart < bonded < 2 * solve_memory_gb(mesh)
 
 

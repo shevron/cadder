@@ -436,13 +436,14 @@ BondedCheck(
   element size near loads and supports (default: the spec's).
 - **Bonds** glue two members where both have faces inside the bond's region that face each other
   (opposite outward normals): give a thin box around the glued face. They are tied there: no
-  slip and no gap, as a glue line or a weld that holds (CalculiX's `*TIE`: the nodes of one member that lie on
+  slip and no gap, as a glue line or a weld that holds (the nodes of one member that lie on
   the other follow its faces; the report says how many). A node a support holds is not tied as well. Two
   members may have several bonds (a plate welded on three sides); the report numbers them in order
   (`plate-tube #1`, `#2`), as `cadder part NAME` does with their descriptions.
 - **How close:** flat faces within 0.2 mm. Round faces that fit each other may be further apart, by the gap their
-  facets leave. If less than half of the nodes where the members lie over each other are that close, the check
-  stops with an error, as the joint would be softer than it is: use a finer mesh, or close the gap in the model.
+  facets leave. The joint passes on forces and moments in full across such a gap. If less than half of the nodes
+  where the members lie over each other are that close, the check stops with an error, as the joint would be softer
+  than it is: use a finer mesh, or close the gap in the model.
 - **Loads, supports and limits** are an ordinary `FemSpec` in the check's frame; a region acts on
   the faces of every member it covers, and a rigid body's seats may span members. A spec
   has one set of supports, so load cases that need other supports are another check.

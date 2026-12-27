@@ -12,7 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from cadder.fem.ccx import BondTie, ContactJoint
-from cadder.fem.mesh import TET_FACES, Mesh
+from cadder.fem.mesh import Mesh
 
 #: SPOOLES's factor over the one worked out here: its cuts are not as good (0.94 to 1.25 in 13 measured runs).
 SOLVER_FACTOR = 1.15
@@ -36,27 +36,9 @@ def solve_memory_gb(mesh: Mesh, bonds: Sequence[BondTie] = (), joints: Sequence[
     corners = np.array([[mesh.nodes[n] for n in tet[:4]] for tet in mesh.tets])
     links = {gap.node: [n for n, _ in gap.opposite] for joint in joints for gap in joint.gaps}
     for bond in bonds:
-        links |= _bond_links(mesh, bond)
+        links |= {t.node: sorted({n for terms in t.follows for n, _, _ in terms}) for t in bond.tied}
     factor_gb = PAIR_BYTES * factor_pairs(corners.mean(axis=1), mesh.tets, links) / 2**30
     return (1 + MARGIN_SHARE) * SOLVER_FACTOR * (factor_gb + NODE_GB * len(mesh.nodes)) + MARGIN_GB
-
-
-def _bond_links(mesh: Mesh, bond: BondTie) -> dict[int, list[int]]:
-    """The nodes that each tied node of ``bond`` follows: those of the face with the nearest center."""
-    if not bond.nodes or not bond.faces:
-        return {}
-    faces = []
-    for element, number in bond.faces:
-        tet = mesh.tets[element - 1]
-        a, b, c = TET_FACES[number - 1]
-        faces.append([tet[i] for i in (a, b, c, _middle(a, b), _middle(b, c), _middle(c, a))])
-    centers = np.array([[mesh.nodes[n] for n in face[:3]] for face in faces]).mean(axis=1)
-    return {n: faces[int(((centers - mesh.nodes[n]) ** 2).sum(axis=1).argmin())] for n in bond.nodes}
-
-
-def _middle(one: int, other: int) -> int:
-    """The place in a C3D10 element of the node between two of its corners."""
-    return {(0, 1): 4, (1, 2): 5, (0, 2): 6, (0, 3): 7, (1, 3): 8, (2, 3): 9}[min(one, other), max(one, other)]
 
 
 def factor_pairs(

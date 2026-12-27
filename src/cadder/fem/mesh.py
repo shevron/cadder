@@ -601,6 +601,25 @@ def shape_functions(bary: Vec3) -> tuple[float, ...]:
     )
 
 
+def shape_gradients(bary: Vec3, corners: NDArray[np.float64], normal: NDArray[np.float64]) -> NDArray[np.float64]:
+    """How each of the :func:`shape_functions` of the flat triangle with these ``corners`` (3 × 3) and unit
+    ``normal`` changes at ``bary`` along its plane (per mm): 6 × 3."""
+    a, b, c = corners
+    twice_area = float(np.cross(b - a, c - a) @ normal)
+    ga, gb, gc = np.cross(normal, np.array([c - b, a - c, b - a])) / twice_area
+    la, lb, lc = bary
+    return np.array(
+        [
+            (4 * la - 1) * ga,
+            (4 * lb - 1) * gb,
+            (4 * lc - 1) * gc,
+            4 * (la * gb + lb * ga),
+            4 * (lb * gc + lc * gb),
+            4 * (lc * ga + la * gc),
+        ]
+    )
+
+
 def covered_weights(
     covers: Sequence[Cover], face_weight: Callable[[TriFace], float] | None = None
 ) -> dict[int, float]:
@@ -690,21 +709,3 @@ def merge_meshes(meshes: Sequence[Mesh]) -> tuple[Mesh, list[Mesh], list[range]]
         faces += own_faces
     merged = Mesh(nodes, tets, faces, min(m.size for m in meshes), max(m.strategy for m in meshes))
     return merged, views, ranges
-
-
-#: Corner nodes (C3D10 order) of a tetrahedron's faces 1-4 as CalculiX numbers them
-TET_FACES = ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0))
-
-
-def element_faces(mesh: Mesh, elements: range, faces: Sequence[TriFace]) -> list[tuple[int, int]]:
-    """The (element number from 1, face number 1-4) of each boundary face, among ``elements``
-    (indices into the mesh's tetrahedra)."""
-    wanted = {frozenset(f.nodes[:3]) for f in faces}
-    found: dict[frozenset[int], tuple[int, int]] = {}
-    for index in elements:
-        tet = mesh.tets[index]
-        for number, corners in enumerate(TET_FACES, start=1):
-            key = frozenset(tet[c] for c in corners)
-            if key in wanted:
-                found[key] = (index + 1, number)
-    return [found[frozenset(f.nodes[:3])] for f in faces if frozenset(f.nodes[:3]) in found]

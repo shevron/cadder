@@ -20,7 +20,7 @@ from cadder.cad import Solid, cube, cylinder, export
 from cadder.cli import make_app
 from cadder.fem import runner as fem_runner
 from cadder.fem.applied import SpecError
-from cadder.fem.ccx import read_frd, write_input
+from cadder.fem.ccx import read_dat_displacements, read_frd, write_input
 from cadder.fem.evaluate import von_mises
 from cadder.fem.mesh import FineBox, Mesh, SizeField, TriFace, quadratic_mesh, read_msh
 from cadder.fem.report import markdown, status_lines
@@ -37,6 +37,8 @@ from cadder.part import (
     LoadCase,
     MaterialPart,
     PartKind,
+    RigidBody,
+    RigidLoad,
     Support,
 )
 from cadder.regions import Box, Cylinder
@@ -514,9 +516,9 @@ def deck_nodes(folder: Path) -> tuple[dict[int, tuple[float, ...]], str]:
 
 
 def tied_nodes(folder: Path) -> list[tuple[float, ...]]:
-    """Where the nodes are that the first bond in the deck of ``folder`` ties."""
+    """Where the nodes are that the bond in the deck of ``folder`` ties: the ones its equations set."""
     nodes, rest = deck_nodes(folder)
-    return [nodes[int(n)] for n in rest.split("TYPE=NODE\n", 1)[1].split("*", 1)[0].split()]
+    return [nodes[n] for n in {int(card.splitlines()[2].split(",")[0]) for card in rest.split("*EQUATION")[1:]}]
 
 
 def moved_by_calculix(folder: Path) -> float:
@@ -682,6 +684,65 @@ def test_the_stress_on_a_tied_bore_is_that_of_the_same_shape_in_one_body(tmp_pat
     row = next(c for c in result.criteria if c.name == "strength/plate/push")
     judged = re.search(r"von Mises ([\d.]+) MPa", row.detail)
     assert judged is not None and float(judged[1]) == pytest.approx(expected, rel=0.3), (row.detail, expected)
+
+
+HUB_TORQUE_NMM, HUB_THICKNESS, HUB_RADIUS = 490e3, 20.0, 45.0
+SHAFT_WALL, SHAFT_LENGTH = 4.0, 150.0
+
+
+@needs_solvers
+@pytest.mark.parametrize("fit_gap", [0.0, 0.2])
+def test_a_plate_welded_round_a_twisted_tube_takes_its_whole_torque(tmp_path, fit_gap):
+    """The joint turns with the tube's end. A tie without an arm across the gaps between the two round faces (their
+    facets', or one that is drawn) strained it by that turn, lost some of the torque and put false stress in the plate:
+    the plate has the shear stress of a disk that carries a torque from its bore to its rim, and the tube turns as
+    theory says."""
+    radius = TUBE_DIA / 2
+    bore = cylinder(r=radius + fit_gap, h=HUB_THICKNESS + 2).translate([0, 0, -1])
+    inside = cylinder(r=radius - SHAFT_WALL, h=SHAFT_LENGTH + 2).translate([0, 0, -1])
+    tube = cylinder(r=radius, h=SHAFT_LENGTH) - inside
+    solids = {"hub": cylinder(r=HUB_RADIUS, h=HUB_THICKNESS) - bore, "tube": tube.rotate([0, 0, 7])}
+    start = SHAFT_LENGTH - HUB_THICKNESS
+    members = tuple(
+        Member(name, MaterialPart(name=name, description="", builder=lambda s=solid: s, material=STEEL), handle(at))
+        for (name, solid), at in zip(solids.items(), ([0, 0, start], [0, 0, 0]), strict=True)
+    )
+    middle: Vec3 = (0, 0, start + HUB_THICKNESS / 2)
+    joint, rim = (Cylinder(middle, (0, 0, 1), r + 1, HUB_THICKNESS / 2, r - 1) for r in (radius, HUB_RADIUS))
+    spec = FemSpec(
+        load_cases=(LoadCase("twist", "", (RigidLoad("rim", moment=(0, 0, HUB_TORQUE_NMM)),), "test"),),
+        supports=(Support("end", Cylinder((0, 0, 0), (0, 0, 1), radius + 1, 0.1, facing=(0, 0, -1)), ""),),
+        rigid_bodies=(RigidBody("rim", (rim,), middle, ""),),
+        default_displacement_limit_mm=None,
+        mesh_size_mm=5,
+    )
+    check = BondedCheck("hub_on_tube", "", members, (Bond("tube", "hub", joint, ""),), spec)
+    options = RunOptions(refine="never", graded=False)
+    result = analyze(check, tmp_path, options, lambda _: None, exported(tmp_path, solids))
+
+    balance = next(c for c in result.checks if c.name == "moment_equilibrium/twist")
+    held = re.search(r"reactions \(([^)]*)\)", balance.detail)
+    assert held is not None and float(held[1].split(",")[2]) == pytest.approx(-HUB_TORQUE_NMM, rel=0.002)
+
+    folder = tmp_path / check.name
+    stress = read_frd(folder / "final_twist.frd").stress
+    middle_of_plate = {
+        n: math.hypot(x, y)
+        for n, (x, y, z) in read_msh(folder / "final_mesh_hub.msh", 5).nodes.items()
+        if radius + 5 < math.hypot(x, y) < HUB_RADIUS - 5 and abs(z - middle[2]) < HUB_THICKNESS / 4
+    }
+    expected = [math.sqrt(3) * HUB_TORQUE_NMM / (2 * math.pi * r**2 * HUB_THICKNESS) for r in middle_of_plate.values()]
+    ratio = von_mises(np.array([stress[n] for n in middle_of_plate])) / expected
+    assert ratio.mean() == pytest.approx(1, rel=0.05)
+    judged = next(c.value for c in result.criteria if c.name == "strength/hub/twist")
+    # the torque goes in unevenly along the bore: more than the mean stress there, but not several times
+    at_bore = math.sqrt(3) * HUB_TORQUE_NMM / (2 * math.pi * radius**2 * HUB_THICKNESS)
+    assert judged * STEEL.strength_transverse_mpa / spec.safety_factor < 3 * at_bore
+
+    shear_modulus = STEEL.e_transverse_mpa / (2 + 2 * STEEL.nu_transverse)
+    polar = math.pi / 2 * (radius**4 - (radius - SHAFT_WALL) ** 4)
+    *_, turned = read_dat_displacements(folder / "final_twist.dat").values()  # the rim's rotation node
+    assert turned[2] == pytest.approx(HUB_TORQUE_NMM * start / (shear_modulus * polar), rel=0.05)
 
 
 @needs_solvers
