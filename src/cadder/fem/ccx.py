@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -367,17 +367,31 @@ BOND_TOLERANCE_MM = 0.2
 
 
 @dataclass(frozen=True)
+class TiedNode:
+    """A ``node`` of one body that moves with a face of another. Its displacement along each global axis is
+    the sum of ``follows``, for that axis: nodes of the face, the axis of theirs, and the weight."""
+
+    node: int
+    follows: tuple[tuple[tuple[int, int, float], ...], ...]
+
+
+@dataclass(frozen=True)
 class BondTie:
-    """Two bodies glued on a face: the ``nodes`` of one, which lie on the other, are tied to the
-    ``faces`` of the other (element number from 1, face number 1-4 as CalculiX counts them)."""
+    """Two bodies glued on a face: nodes of one, which lie on the other, are tied to the other's faces."""
 
     name: str
-    nodes: frozenset[int]
-    faces: tuple[tuple[int, int], ...]
+    tied: tuple[TiedNode, ...]
     #: every node of the glued faces, of both members (inside the joint: no support holds them)
     glued: frozenset[int] = frozenset()
-    #: how far the nodes may be from the faces (mm)
-    tolerance: float = BOND_TOLERANCE_MM
+
+    @property
+    def nodes(self) -> frozenset[int]:
+        """The nodes that are tied."""
+        return frozenset(t.node for t in self.tied)
+
+    def without(self, nodes: Set[int]) -> BondTie:
+        """The same tie, leaving ``nodes`` untied."""
+        return dataclasses.replace(self, tied=tuple(t for t in self.tied if t.node not in nodes))
 
 
 @dataclass(frozen=True)
@@ -480,10 +494,24 @@ def _gap_equations(joint: ContactJoint, mesh: Mesh, supports: Sequence[Supports]
             for n, weight in gap.opposite:
                 axes = frames.get(n, global_axes)
                 terms += [(n, i, -weight * sum(direction[j] * axes[i][j] for j in range(3))) for i in range(3)]
-            cards = [f"{n},{i + 1},{c:.10g}" for n, i, c in terms if abs(c) > 1e-10]
-            out += ["*EQUATION", str(len(cards))]
-            out += [",".join(cards[i : i + 4]) for i in range(0, len(cards), 4)]
+            out += _equation(terms)
     return out
+
+
+def _bond_equations(bond: BondTie) -> list[str]:
+    """The ``*EQUATION`` cards that tie the bond's nodes."""
+    return [
+        line
+        for tied in bond.tied
+        for axis, follows in enumerate(tied.follows)
+        for line in _equation([(tied.node, axis, 1.0), *((n, i, -weight) for n, i, weight in follows)])
+    ]
+
+
+def _equation(terms: Sequence[tuple[int, int, float]]) -> list[str]:
+    """The ``*EQUATION`` card that makes the sum of ``terms`` (node, axis, coefficient) zero; it sets the first one."""
+    cards = [f"{n},{i + 1},{c:.10g}" for n, i, c in terms if abs(c) > 1e-10]
+    return ["*EQUATION", str(len(cards)), *(",".join(cards[i : i + 4]) for i in range(0, len(cards), 4))]
 
 
 def with_gap_forces(
@@ -551,11 +579,6 @@ def write_input(
     out += ["*ELSET, ELSET=EALL", *(f"E{index}" for index in range(len(bodies)))]
     for index, body in enumerate(bodies):
         out += _section(index, body)
-    for index, bond in enumerate(bonds):
-        out += [f"*SURFACE, NAME=BS{index}, TYPE=NODE", *(str(n) for n in sorted(bond.nodes))]
-        out += [f"*SURFACE, NAME=BM{index}", *(f"{element},S{face}" for element, face in bond.faces)]
-        # ADJUST=NO: by default CalculiX moves the nodes onto the faces, which can turn an element inside out
-        out += [f"*TIE, NAME=BOND{index}, ADJUST=NO, POSITION TOLERANCE={bond.tolerance:g}", f"BS{index},BM{index}"]
     for index, support in enumerate(supports):
         out.append(f"*NSET, NSET=SUP{index}")
         out += [str(n) for n in sorted(support.nodes)]
@@ -570,6 +593,8 @@ def write_input(
         out.append(f"*NSET, NSET=TIE{index}")
         out += [str(n) for n in sorted(tie.nodes)]
         out.append(f"*RIGID BODY, NSET=TIE{index}, REF NODE={tie.reference_node}, ROT NODE={tie.rotation_node}")
+    for bond in bonds:
+        out += _bond_equations(bond)
     for joint in joints:
         out += _gap_equations(joint, mesh, supports)
     extra = [n for tie in ties for n in _tie_nodes(tie)] + [g.gap_node for joint in joints for g in joint.gaps]
