@@ -57,12 +57,23 @@ own.
 ## Sheets
 
 Pieces are cut by **guillotine cuts** only: each cut goes right through the piece of sheet it divides,
-as on a table saw or a track saw. That also gives the order of the cuts (`cut_tree`): of the two pieces
+as on a table saw or a track saw. A layout is cut with as few cuts as it can be (`cut_tree`), after as few
+cuts longer than `max_cut_mm` as it can be: the offcuts are what differ, as a cut across a margin splits it in
+two. The search remembers what each part of a sheet takes, and where the pieces along a cut reach it from one
+side or the other all the way, so that no offcut lies across it, it makes that cut without trying others. In
+stages the count is made within their order; `middle-out` fixes each cut instead, whatever that takes.
+
+The same gives the order of the cuts: of the two pieces
 a cut leaves, the smaller is cut up entirely before the larger, so one piece at a time is in work and the large
 stock waits. Pieces cut alike then follow each other, so the saw's setting is often used again; the order never
-leaves a half-cut piece to save a change of setting. On a piece, rips and crosscuts alternate where both are
-possible, the first cut of a sheet being a rip; where one cut trims all the pieces on it at once, it comes first, as
-trimming them after they are separated takes a cut each (not in stages or `middle-out`, which fix what comes first).
+leaves a half-cut piece to save a change of setting. Of cuts that are as good, rips and crosscuts alternate, the
+first cut of a sheet being a rip, and a cut that trims all the pieces on a piece of sheet at once comes first (not
+in stages or `middle-out`).
+
+The layouts to choose from are made by placing the pieces in many orders: nearly sorted by size, and fully
+shuffled, which finds rows and blocks that are alike. Fewer cuts can leave
+no sheet that fits a cheaper size, which the search does not know, so where a cheaper size is on sale the sheets
+are also packed without the shuffled orders, and the cheaper result is taken.
 
 `CuttingRules` limit it further, for the project (`Project.cutting`) or a request:
 
@@ -94,6 +105,8 @@ In order:
 5. the fewest boards, then the fewest cuts
 6. with `middle-out`, the least material handled: the area on the saw, added up over the cuts
 7. the free space gathered into large offcuts
+8. alike cuts: the fewest different ones (direction, size of the piece cut, where), then the fewest changes of the
+   saw's setting from one cut to the next. Pieces then lie in identical rows and blocks, not staggered
 
 **Stock on hand** is filled one priority after the other, in several ways that leave different pieces. For each the
 cheapest stock for the rest is found, as what is left decides how much to buy: filling a leftover best can leave

@@ -10,7 +10,17 @@ from cadder.cutplan.bars import UNIT, units
 from cadder.cutplan.model import Bar, Offcut, PlanOptions, Sheet, SheetCut, SheetPlacement
 from cadder.cutplan.on_hand import Boards, OnHand, by_priority
 from cadder.cutplan.request import Layout, Order
-from cadder.cutplan.sheets import ANY_CUTS, Box, CutRules, Packed, cut_tree, fill_sheets, pack_sheets
+from cadder.cutplan.sheets import (
+    ANY_CUTS,
+    Box,
+    CutNode,
+    CutRules,
+    Packed,
+    cut_tree,
+    fill_sheets,
+    pack_sheets,
+    repetition,
+)
 from cadder.cutplan.spec import SheetSize, SheetSpec
 
 _Piece = tuple[int, int, int, bool]  #: label, extent along x, along y, may turn
@@ -105,8 +115,9 @@ class _SheetPlanner:
         for size in self.for_sale:
             if all(self._fits(size, index) for index in everything):
                 ready = [region for tier in regions for region in tier]
-                packed = pack_sheets(self.items, self._region(size), effort, seed, ready, rules)
-                yield _Layout([self._sized(size, sheet) for sheet in packed], [])
+                for shuffled in self._searches(size):
+                    packed = pack_sheets(self.items, self._region(size), effort, seed, ready, rules, shuffled)
+                    yield _Layout([self._sized(size, sheet) for sheet in packed], [])
 
     def _bought(self, filled: Sequence[Packed], rest: Sequence[int]) -> _Layout:
         """The sheets on hand as ``filled``, and the cheapest sheets found for the ``rest``."""
@@ -118,14 +129,15 @@ class _SheetPlanner:
         found = []
         for size in sorted(self.for_sale, key=_area):
             if all(self._fits(size, index) for index in members):
-                packed = self._pack(members, size, self.options.effort)
-                found.append(_Layout([*sheets, *(self._sized(size, sheet) for sheet in packed)], uncut))
+                for shuffled in self._searches(size):
+                    packed = self._pack(members, size, self.options.effort, shuffled)
+                    found.append(_Layout([*sheets, *(self._sized(size, sheet) for sheet in packed)], uncut))
         return min(found, key=self._key) if found else _Layout(sheets, list(rest), no_single_size=True)
 
     def _key(self, layout: _Layout) -> tuple[object, ...]:
         """Smaller is better: what is not cut, the cuts that are too long, the cost, then as much as
         possible cut from the sheets on hand by priority, the sheets, the cuts, the
-        material handled (only middle-out), and the smaller sheets on hand."""
+        material handled (only middle-out), the smaller sheets on hand, and how unlike the cuts are."""
         cut = [0] * len(self.ready)
         for _, sheet in layout.sheets:
             if sheet.ready is not None:
@@ -140,6 +152,7 @@ class _SheetPlanner:
             sum(self._cuts(sheet)[1] for _, sheet in layout.sheets),
             sum(self._cuts(sheet)[2] for _, sheet in layout.sheets),
             sum(_area(size) for size, sheet in layout.sheets if sheet.ready is not None),
+            repetition([self._tree(sheet) for _, sheet in layout.sheets]),
         )
 
     def _problem(self, layout: _Layout) -> str:
@@ -157,11 +170,18 @@ class _SheetPlanner:
             f"({largest.length_mm - trim:g} × {largest.width_mm - trim:g} mm usable)"
         )
 
-    def _pack(self, members: Sequence[int], size: SheetSize, effort: int) -> list[Packed]:
+    def _pack(self, members: Sequence[int], size: SheetSize, effort: int, shuffled: bool = True) -> list[Packed]:
         """New sheets of ``size`` with the pieces ``members``."""
         items = [self.items[index] for index in members]
-        packed = pack_sheets(items, self._region(size), effort, self.options.seed, (), self.rules)
+        packed = pack_sheets(items, self._region(size), effort, self.options.seed, (), self.rules, shuffled)
         return [_renumbered(sheet, members) for sheet in packed]
+
+    def _searches(self, size: SheetSize) -> tuple[bool, ...]:
+        """With and without shuffled orders, to pack sheets of ``size``. The search does not know prices:
+        with a cheaper size on sale, the layout with fewer cuts that shuffled orders find may leave no
+        sheet that can be a cheaper one."""
+        price = _sheet_price(self.spec, size)
+        return (True, False) if any(_sheet_price(self.spec, other) < price for other in self.for_sale) else (True,)
 
     def _sized(self, size: SheetSize, sheet: Packed) -> tuple[SheetSize, Packed]:
         """The sheet with its size: its own if it is on hand, or a cheaper one if its pieces fit one."""
@@ -182,14 +202,22 @@ class _SheetPlanner:
         members = [box.index for box in sheet.boxes]
         items, effort = [self.items[index] for index in members], max(1, self.options.effort // 4)
         again = pack_sheets(items, sheet.region, effort, self.options.seed, (), self.rules)
-        if len(again) > 1 or self._cuts(again[0]) >= self._cuts(sheet):
+        if len(again) > 1 or self._rank(again[0]) >= self._rank(sheet):
             return sheet
         return replace(_renumbered(again[0], members), ready=sheet.ready)
 
     def _cuts(self, sheet: Packed) -> tuple[int, int, int]:
         """How many cuts of a sheet are too long, how many there are, and the material they handle."""
-        cuts = cut_tree((0, 0, *sheet.region), sheet.boxes, self.rules)[0]
+        cuts = self._tree(sheet)
         return self.rules.long_cuts(cuts), len(cuts), self.rules.handled(cuts)
+
+    def _rank(self, sheet: Packed) -> tuple[int, ...]:
+        """Smaller is better, for two layouts of the same pieces on a sheet."""
+        return *self._cuts(sheet), *repetition([self._tree(sheet)])
+
+    def _tree(self, sheet: Packed) -> list[CutNode]:
+        """The cuts of a sheet."""
+        return cut_tree((0, 0, *sheet.region), sheet.boxes, self.rules)[0]
 
     def _region(self, size: SheetSize) -> _Region:
         """What can be used of a sheet, and a kerf (:mod:`cadder.cutplan.sheets`)."""
