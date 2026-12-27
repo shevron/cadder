@@ -245,11 +245,13 @@ report keeps the coarse mesh's criteria, marked "coarse mesh", with the verdict 
 failed check *fine mesh solved* that names the input file, the contact pass and the time it ran;
 the verdict is recorded.
 
-**Memory.** CalculiX's direct solver (SPOOLES) factors the whole stiffness matrix, and its memory
-grows faster than the mesh: about 5 GB at 1.1 M unknowns (3 per node) and 30 GB at 3.7 M
-(`cadder.fem.solve.SOLVE_MEMORY`, `GB · (unknowns / 1.07 M) ^ 1.43`). The memory of the solves is
-one **machine-wide pool** (C14): the budget, **60 % of the machine's memory** (`CADDER_FEM_MEMORY_GB`
-sets it in GB), is the total that all CalculiX runs of *all* cadder processes may take together.
+**Memory.** CalculiX's direct solver (SPOOLES) factors the whole stiffness matrix. Its memory depends on
+the shape as well as the size of the mesh: a solid block takes several times that of a long tube with as many
+nodes, and joints between members add to it. cadder estimates it from the mesh and its joints, with a margin of
+10 % and 0.2 GB (`cadder.fem.memory`; [how it works](../design/fem.md#several-checks-at-once)).
+
+The memory of the solves is one **machine-wide pool** (C14): the budget, **60 % of the machine's memory**
+(`CADDER_FEM_MEMORY_GB` sets it in GB), is the total that all CalculiX runs of *all* cadder processes may take together.
 Before solving a mesh, a check leases what it needs (one run's estimate per load case that must be
 solved, as many as are free, at least one run) and solves only as many load cases at once as the lease
 allows, one at a time if need be (the log says so); it releases the lease after that mesh, and asks
@@ -267,7 +269,9 @@ and one ticket per waiter under a lock; there is no daemon. A lease or ticket of
 or with no heartbeat for a minute, is reclaimed by the next one; Ctrl-C, SIGTERM and SIGHUP release it.
 The pool trusts the estimate and doesn't watch the machine's real free memory, so other programs
 using a lot of memory are not accounted for: lower the budget for them. When a lease is released the
-log shows the largest CalculiX run's peak memory next to the estimate (to refit `SOLVE_MEMORY`).
+log shows the largest resident size of a CalculiX run next to the estimate. It is only a rough check: a machine
+short of memory compresses or swaps part of a run, which then shows less than it needs. To measure a run on
+macOS, solve its `.inp` file again under `/usr/bin/time -l` and read the *peak memory footprint*.
 
 **Several parts: `cadder fem --stale`.** `cadder fem A B C` checks the parts one after another.
 `cadder fem --stale` instead checks every part and bonded check whose verdict is stale or missing (the

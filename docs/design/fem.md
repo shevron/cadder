@@ -29,7 +29,7 @@ B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → Ca
 | Mobility | `mobility` | Finds a part that can still move before meshing, and says how. CalculiX need not notice a singular system |
 | Mesh | `mesh`, `tetwild` | gmsh with several settings, then with needles collapsed, then fTetWild |
 | Loads and supports | `applied` | Regions become nodal forces and held nodes, by the area they cover |
-| Solve | `solve`, `ccx` | Proportional load cases are scaled, not solved again. Push-only supports are found by repeated solves |
+| Solve | `solve`, `ccx`, `memory` | Proportional load cases are scaled, not solved again. Push-only supports are found by repeated solves |
 | Judge | `evaluate` | Transversely isotropic materials (C10): transverse and axial modes, or von Mises |
 | Record | `report`, `summary`, `verdicts` | |
 
@@ -187,6 +187,32 @@ for hours. So memory is **one pool for the whole machine** (C14, `pool`): a chec
 are estimated to need, waits its turn, and returns it after each mesh. There is no daemon, only lease
 files under a lock; the lease of a dead process is reclaimed. The pool trusts the estimate and doesn't
 watch the machine's free memory.
+
+The estimate (`memory`) follows how the solver works. SPOOLES cuts the mesh in two again and again, and its
+factor holds a dense block for each cut. cadder makes such cuts itself, across the axis and at the place with the
+fewest nodes, and adds up the blocks. A bond or a contact makes the cuts larger: CalculiX replaces a tied node by the
+nodes of the other member that it follows. The result is scaled by 1.15, as SPOOLES's cuts are not as good, and gets
+a margin of 10 % and 0.2 GB. It takes seconds on a large mesh, whose solve takes minutes.
+
+A rule on the number of nodes alone won't do: the bonded frame and the solid bracket below take the same memory,
+and the frame has twice the nodes. Measured by solving stored meshes again, one at a time (peak memory footprint,
+macOS arm64, 2026-12); *by nodes* is the rule used before:
+
+| Mesh | Nodes | Measured (GB) | By nodes (GB) | Estimate (GB) |
+|---|---|---|---|---|
+| Bonded frame of tubes | 820,000 | 12.5 | 16.4 | 13.5 |
+| Bonded plate on a tube, fine at the welds | 817,000 | 23.2 | 16.4 | 31.3 |
+| Bonded panel of slats | 947,000 | 15.7 | 20.2 | 17.2 |
+| Bonded post, plate and brackets | 497,000 | 13.3 | 8.0 | 17.3 |
+| Bonded cable anchorage | 572,000 | 13.8 | 9.8 | 15.4 |
+| Solid bracket | 392,000 | 12.7 | 5.7 | 15.5 |
+| Bonded rail | 464,000 | 12.3 | 7.3 | 14.9 |
+| Bonded box | 318,000 | 7.8 | 4.2 | 9.0 |
+| Bonded post, second one | 235,000 | 4.8 | 2.8 | 5.3 |
+| Bonded headrest | 208,000 | 3.8 | 2.3 | 4.1 |
+| Long bar | 274,000 | 3.6 | 3.4 | 4.1 |
+| Tread | 100,000 | 2.6 | 0.8 | 2.8 |
+| Bonded arm | 150,000 | 2.3 | 1.4 | 2.6 |
 
 With the pool, scheduling is simple: `--stale` and `--changed-since` (`batch`) start every check at once
 as an ordinary `cadder fem NAME`, and the pool holds back what doesn't fit. One failure doesn't stop the
