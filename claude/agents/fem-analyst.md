@@ -32,8 +32,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
   axis plus shear in planes that contain it; for a print: across and between the layers, i.e.
   delamination). An isotropic material (metals; equal axial and transverse values) has one mode,
   `von Mises` (von Mises stress over the strength). Strength is judged away
-  from the edges of loaded and supported patches (1.5 element sizes); the report gives the raw
-  peak when it exceeds the limit there.
+  from the edges of loaded and supported patches (1.5 element sizes, each member's own in a bonded check: the
+  notes give the distances, so compare them before you compare utilizations between runs); the report gives the
+  raw peak when it exceeds the limit there.
 - **Second mesh:** solved automatically for each load case with a criterion between 0.6 and 1.6
   of its limit (the other cases are judged on the first mesh: `mesh.judged_on` names each case's);
   the report then gives the change of the peak stress between the meshes (above 25 % is flagged:

@@ -6,6 +6,7 @@ import math
 import re
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 import demo
 import numpy as np
@@ -218,13 +219,13 @@ def welded_pad(judged_from_mm: float | None, material: str = "steel", kind: Part
     )
 
 
-def pad_result(check: BondedCheck, folder: Path) -> FemResult:
-    """The check of the plate and its pad on two meshes."""
+def pad_result(check: BondedCheck, folder: Path, refine: Literal["always", "never"] = "always") -> FemResult:
+    """The check of the plate and its pad, on two meshes unless ``refine`` is ``"never"``."""
     folder.mkdir()
     stls = {part.name: folder / f"{part.name}.stl" for part in check.parts()}
     for part in check.parts():
         export(part.solid(), str(stls[part.name]))
-    return analyze(check, folder, RunOptions(refine="always"), lambda _: None, stls)
+    return analyze(check, folder, RunOptions(refine=refine), lambda _: None, stls)
 
 
 @needs_solvers
@@ -287,6 +288,37 @@ def test_a_finer_mesh_beside_a_bond_leaves_the_judging_distance_alone(tmp_path, 
         sizes.append(max(elements))
     assert found[0] and found[0] == pytest.approx(found[1])
     assert sizes[1] < 0.75 * sizes[0], sizes
+
+
+@needs_solvers
+def test_the_report_gives_each_members_own_judging_distance(tmp_path, monkeypatch):
+    """Members with element sizes of their own are judged from different distances: the report states those that
+    were used, and says where a finer mesh beside a bond leaves a member's distance larger."""
+    used: set[float] = set()
+    near_nodes = fem_runner.near_nodes
+
+    def noted(mesh: Mesh, edges: set[int], radius: float) -> set[int]:
+        used.add(round(radius, 1))
+        return near_nodes(mesh, edges, radius)
+
+    monkeypatch.setattr(fem_runner, "near_nodes", noted)
+    same = welded_pad(None)
+    plate, pad = same.members
+    mixed = dataclasses.replace(same, members=(dataclasses.replace(plate, mesh_size_mm=2.4), pad))
+    finer = with_mesh_size(mixed, 1.6)  # the pad's own size: only the plate's is larger
+    by_distance = with_mesh_size(dataclasses.replace(mixed, bonds=welded_pad(THICKNESS / 2).bonds), 0.6)
+    notes = {}
+    for name, check in (("same", same), ("mixed", mixed), ("finer", finer), ("by_distance", by_distance)):
+        used.clear()
+        notes[name] = pad_result(check, tmp_path / name, "never").notes
+        stated = next(re.search(r"supported patches \((.*?)\)", n) for n in notes[name] if "supported patches" in n)
+        assert stated is not None
+        distances = {float(d) for d in re.findall(r"([\d.]+) mm", stated[1])}
+        assert distances == {d for d in used if d > 1.1 * THICKNESS / 2}, (name, stated[1])  # not the bond's own
+        assert ("plate" in stated[1]) == (name != "same"), stated[1]
+    kept = {name: [n for n in found if "Bond.judged_from_mm" in n] for name, found in notes.items()}
+    assert not kept["same"] and not kept["mixed"] and not kept["by_distance"], kept
+    assert "plate at bond plate-pad: 3.6 mm" in kept["finer"][0] and "pad at" not in kept["finer"][0], kept
 
 
 def test_the_finer_of_a_bonds_two_sizes_is_used_and_strips_keep_theirs():

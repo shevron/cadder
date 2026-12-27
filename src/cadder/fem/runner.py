@@ -644,6 +644,46 @@ def _flat_element_note(groups: Sequence[Judged]) -> list[str]:
     ]
 
 
+def _judging_distances(subject: Subject, groups: Sequence[Judged]) -> str:
+    """How far from a patch's edge strength is judged on each mesh: one distance, or each member's where they
+    differ (it follows from the member's own element size)."""
+    found = []
+    for group in groups:
+        distances = [f"{1.5 * view.size:.1f} mm" for view in group.solved.views]
+        if len(set(distances)) == 1:
+            text = distances[0]
+        else:
+            text = ", ".join(f"{p.name} {distance}" for p, distance in zip(subject.pieces, distances, strict=True))
+        found.append(text + (f" on the {group.tag} mesh" if len(groups) > 1 else ""))
+    return "; ".join(found)
+
+
+def _kept_distance_note(subject: Subject, groups: Sequence[Judged], size_fields: Sequence[SizeField]) -> list[str]:
+    """The members whose elements beside a bond are finer than their own size (``Bond.mesh_size_mm``), while
+    strength is still judged from as far as their own size asks for."""
+    found = []
+    for group in groups:
+        where = f" on the {group.tag} mesh" if len(groups) > 1 else ""
+        for bond, label in zip(subject.bonds, joint_labels(subject.bonds), strict=True):
+            if bond.judged_from_mm is not None:
+                continue
+            for piece, view, sizes in zip(subject.pieces, group.solved.views, size_fields, strict=True):
+                for box in sizes.finer:
+                    if box.label == label and box.size < box.usual_size:
+                        allowed = 1.5 * view.size * box.size / box.usual_size
+                        found.append(
+                            f"{piece.name} at bond {label}: {1.5 * view.size:.1f} mm, not {allowed:.1f} mm{where}"
+                        )
+    if not found:
+        return []
+    return [
+        "The finer mesh beside a bond (its `mesh_size_mm`) doesn't bring the judging distance closer: strength is "
+        f"judged from 1.5 of the member's own element size, not of the elements there ({'; '.join(found)}). Higher "
+        "stress closer to the bond is not in the utilization. For a weld of ductile metal under static load, "
+        "`Bond.judged_from_mm` sets the distance"
+    ]
+
+
 def _coarse_wall_note(subject: Subject, groups: Sequence[Judged]) -> list[str]:
     """The members whose elements beside a bond are larger than the wall there, the worst first."""
     names = [piece.name for piece in subject.pieces]
@@ -1313,15 +1353,12 @@ def analyze(
         "judged_on": {case.name: group.tag for group in groups for case in group.cases},
     }
     result.assumed = _assumed_inputs(subject)
-    edges = ", ".join(
-        f"{1.5 * group.solved.mesh.size:.1f} mm" + (f" on the {group.tag} mesh" if len(groups) > 1 else "")
-        for group in groups
-    )
     result.notes.append(
         "Supports are fixed constraints (push-only ones keep only the nodes in contact, radial ones hold "
         "only along the radius, elastic ones are springs; no friction "
         "or preload), loads are spread over regions; "
-        f"strength is judged away from the edges of loaded and supported patches ({edges})"
+        f"strength is judged away from the edges of loaded and supported patches "
+        f"({_judging_distances(subject, groups)})"
         + (
             " and from every cylinder that holds the part rigidly (a seat or fixed support)"
             if _held_cylinders(spec)
@@ -1340,6 +1377,7 @@ def analyze(
             "from the outline of each bond (where a glued part ends on the other)"
         )
         result.notes += _flat_element_note(groups) + _coarse_wall_note(subject, groups)
+        result.notes += _kept_distance_note(subject, groups, size_fields)
     if subject.contacts:
         areas = ", ".join(
             f"{label.removeprefix('contact ')} {min(sum(f.area for f in side) for side in sides):.0f} mm²"
