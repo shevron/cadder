@@ -12,8 +12,13 @@ springs hold the part to the ground), push-only (once in contact) or with play; 
 along the radius through each point; a held rigid body at its reference along its held axes. A
 screw's preloaded seat holds along its preload's axis only after the preload: the preload step,
 with the seat free along it, is checked on its own. A bonded check is one body (its bonds hold).
+
+Members that only press on each other (a :class:`~cadder.assembly.bonded.Contact`) are bodies of
+their own, each with its own ``t`` and ``w``: a contact holds how one moves against the other along
+the faces' normal, and a fastening that resists slip along the faces too.
 """
 
+import dataclasses
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -23,13 +28,18 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
+from cadder.assembly.bonded import Bond, Contact
+from cadder.fem.ccx import local_axes
+from cadder.fem.contact import project
 from cadder.fem.stl import read_triangles
-from cadder.part import FemSpec, Support, force_axis
+from cadder.part import FemSpec, RigidBody, Support, force_axis
 from cadder.regions import Cylinder, Region
 
 #: Singular values of the (row-normalized, length-scaled) constraint matrix below this share of
 #: the largest one are free motions: far below a narrow support's, far above round-off.
 RANK_TOL = 1e-5
+#: A body takes part in a free motion of several when its share of it is more than this.
+MOTION_TOL = 1e-4
 #: Points of a support's surface sampled at most (evenly spread over it): enough to span it.
 MAX_POINTS = 600
 #: Subdivisions of an STL triangle's longest edge at most, when sampling it.
@@ -38,11 +48,123 @@ MAX_DIVISIONS = 200
 
 @dataclass(frozen=True)
 class Hold:
-    """Points of the part held along directions (one row each), named by what holds them."""
+    """Points of the part held along directions (one row each), named by what holds them: held still,
+    or, where a contact holds them, against the body ``against``."""
 
     name: str
     points: NDArray[np.float64]  #: n × 3
     directions: NDArray[np.float64]  #: n × 3, unit vectors
+    body: int = 0  #: which of the bodies that move on their own the points are on
+    against: int | None = None  #: the body they are held against (``None``: the ground)
+
+
+@dataclass(frozen=True)
+class Members:
+    """The members of a check whose bodies can move on their own, as its contacts let them."""
+
+    names: tuple[str, ...]
+    groups: tuple[int, ...]  #: each member's body: members that a bond or a rigid body joins share one
+    contacts: tuple[Contact, ...]
+
+    @property
+    def bodies(self) -> tuple[str, ...]:
+        """The bodies' names, by number."""
+        return tuple(
+            "+".join(n for n, g in zip(self.names, self.groups, strict=True) if g == body)
+            for body in range(max(self.groups) + 1)
+        )
+
+
+Surface = tuple[NDArray[np.float64], NDArray[np.int64]]  #: a surface's points, and triangles indexing them
+
+
+def moving_members(
+    names: Sequence[str],
+    bonds: Sequence[Bond],
+    contacts: Sequence[Contact],
+    spec: FemSpec,
+    surfaces: Sequence[Surface],
+    spacing: float,
+) -> Members | None:
+    """The members (``names``, with their ``surfaces``) as the bodies they form once their bonds and
+    the rigid bodies seated on several of them join them; ``None`` without contacts: one body."""
+    if not contacts:
+        return None
+    group = list(range(len(names)))
+    joined = [[names.index(b.first), names.index(b.second)] for b in bonds]
+    for body in spec.rigid_bodies:
+        joined.append(
+            [i for i, s in enumerate(surfaces) if any(len(surface_points(seat, *s, spacing)) for seat in body.seats)]
+        )
+    for together in joined:
+        merged = {group[i] for i in together}
+        group = [min(merged) if g in merged else g for g in group]
+    numbers = {g: i for i, g in enumerate(dict.fromkeys(group))}
+    return Members(tuple(names), tuple(numbers[g] for g in group), tuple(contacts))
+
+
+def _triangle_normals(corners: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The unit normals of triangles (triangles × 3 corners × 3)."""
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return np.asarray(normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-300), dtype=np.float64)
+
+
+def contact_holds(members: Members, surfaces: Sequence[Surface], spacing: float) -> list[Hold] | None:
+    """How the contacts hold the members' bodies against each other: along the normal where their
+    surfaces touch, and along the faces at a fastening that resists slip. ``None`` if the surfaces
+    don't touch in a contact's region: the mesh will tell which."""
+    holds = []
+    for contact in members.contacts:
+        one, other = members.names.index(contact.first), members.names.index(contact.second)
+        points, normals = _touching(contact.region, surfaces[one], surfaces[other], spacing)
+        if not len(points):
+            return None
+        name = f"contact {contact.first}-{contact.second}"
+        bodies = members.groups[one], members.groups[other]
+        kept = _spread(np.hstack([points, normals]))
+        holds.append(Hold(name, kept[:, :3], kept[:, 3:], *bodies))
+        for fastening in contact.fastenings:
+            if fastening.slip_n_mm:
+                patch, axes = _fastened_patch(fastening.region, points, normals)
+                along = np.tile(axes, (len(patch), 1))
+                holds.append(Hold(f"fastening {fastening.name}", np.repeat(patch, 2, axis=0), along, *bodies))
+    return holds
+
+
+def _touching(
+    region: Region, surface: Surface, other: Surface, spacing: float
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Points of ``surface`` in ``region`` about ``spacing`` apart that lie on the ``other``
+    surface, facing it, with their normals."""
+    points, triangles = surface
+    facets, own_normals = other[0][other[1]], _triangle_normals(points[triangles])
+    facet_normals = _triangle_normals(facets)
+    lower, upper = (np.array(bound) for bound in region.bounds())
+    near = np.all((facets.max(axis=1) >= lower) & (facets.min(axis=1) <= upper), axis=1)
+    found: list[NDArray[np.float64]] = []
+    for normal in np.unique(own_normals.round(6), axis=0):  # the faces of each orientation together
+        same = np.all(own_normals.round(6) == normal, axis=1)
+        sampled = _spread(surface_points(region, points, triangles[same], spacing), 4 * MAX_POINTS)
+        repeated = np.tile(normal, (len(sampled), 1))
+        on, _ = project(sampled, repeated, facets[near], facet_normals[near])
+        found.append(np.hstack([sampled, repeated])[on >= 0])
+    every = np.concatenate(found)
+    return every[:, :3], every[:, 3:]
+
+
+def _fastened_patch(
+    region: Region, points: NDArray[np.float64], normals: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """The corners of a fastening's patch on the contact's plane (at the contact's point nearest to
+    the middle of ``region``), and the two directions along it."""
+    low, high = (np.array(bound) for bound in region.bounds())
+    middle = (low + high) / 2
+    nearest = int(((points - middle) ** 2).sum(axis=1).argmin())
+    x, y, z = (float(c) for c in normals[nearest])
+    axes = np.array(local_axes((x, y, z))[:2])
+    center = middle - normals[nearest] * ((middle - points[nearest]) @ normals[nearest])
+    reach = axes * (np.abs(axes) @ (high - low) / 2)[:, None]
+    return np.array([center + i * reach[0] + j * reach[1] for i in (-1, 1) for j in (-1, 1)]), axes
 
 
 def surface_points(
@@ -89,28 +211,50 @@ def support_holds(support: Support, points: NDArray[np.float64], released: int |
 
 
 def spec_holds(
-    spec: FemSpec, surfaces: Sequence[tuple[NDArray[np.float64], NDArray[np.int64]]], spacing: float
+    spec: FemSpec, surfaces: Sequence[Surface], spacing: float, members: Members | None = None
 ) -> dict[str, list[Hold]] | None:
     """The holds of a spec on its surfaces (points, triangles), by the step they hold in: its
     load cases (``""``) and, with a screw's preload, the preload alone (``"preload"``). ``None``
-    if a support covers no point of the surfaces: the mesh will tell which."""
+    if a support (or a contact of ``members``) covers no point of the surfaces: the mesh will tell which."""
+    groups = np.zeros(len(surfaces), dtype=int) if members is None else np.array(members.groups)
+    touching = [] if members is None else contact_holds(members, surfaces, spacing)
+    if touching is None:
+        return None
     sampled = []
     for support in spec.supports:
         found = [surface_points(support.region, points, triangles, spacing) for points, triangles in surfaces]
-        covered = np.concatenate(found)
-        if not len(covered):
+        if not any(len(points) for points in found):
             return None
-        sampled.append((support, _spread(covered)))
+        for body in np.unique(groups):
+            covered = np.concatenate([f for f, group in zip(found, groups, strict=True) if group == body])
+            if len(covered):
+                sampled.append((support, _spread(covered), int(body)))
     bodies = [
-        Hold(body.name, np.repeat([body.reference], sum(body.held), axis=0), np.eye(3)[list(body.held)])
+        Hold(
+            body.name,
+            np.repeat([body.reference], sum(body.held), axis=0),
+            np.eye(3)[list(body.held)],
+            0 if members is None else _seated_on(body, surfaces, groups, spacing),
+        )
         for body in spec.rigid_bodies
         if any(body.held)
     ]
-    steps = {"": [support_holds(s, p) for s, p in sampled] + bodies}
+    steps = {"": [dataclasses.replace(support_holds(s, p), body=b) for s, p, b in sampled] + bodies + touching}
     if any(s.preload is not None for s in spec.supports):
-        loose = [support_holds(s, p, None if s.preload is None else force_axis(s.preload)) for s, p in sampled]
-        steps["preload"] = loose + bodies
+        loose = [
+            dataclasses.replace(support_holds(s, p, None if s.preload is None else force_axis(s.preload)), body=b)
+            for s, p, b in sampled
+        ]
+        steps["preload"] = loose + bodies + touching
     return steps
+
+
+def _seated_on(body: RigidBody, surfaces: Sequence[Surface], groups: NDArray[np.int64], spacing: float) -> int:
+    """The body (of ``groups``) that a rigid body's seats are on."""
+    for surface, group in zip(surfaces, groups, strict=True):
+        if any(len(surface_points(seat, *surface, spacing)) for seat in body.seats):
+            return int(group)
+    return 0
 
 
 def _vector(values: NDArray[np.float64]) -> str:
@@ -136,20 +280,25 @@ def _null_space(matrix: NDArray[np.float64], relative: bool = True) -> NDArray[n
     return basis
 
 
-def null_motions(holds: Sequence[Hold]) -> tuple[NDArray[np.float64], NDArray[np.float64], float]:
+def null_motions(holds: Sequence[Hold], bodies: int = 1) -> tuple[NDArray[np.float64], NDArray[np.float64], float]:
     """The rigid-body motions ``holds`` leave free, as an orthonormal basis (columns ``(t, w)``;
     none if they hold the part) about ``center`` with a length ``scale``: a point ``p`` then moves
-    by ``t + w × (p - center) / scale``."""
+    by ``t + w × (p - center) / scale``. With several ``bodies`` the columns hold each one's
+    ``(t, w)`` in turn."""
     holds = [h for h in holds if len(h.points)]
     if not holds:
-        return np.eye(6), np.zeros(3), 1.0
+        return np.eye(6 * bodies), np.zeros(3), 1.0
     every = np.concatenate([h.points for h in holds])
     center = every.mean(axis=0)
     scale = max(float(np.sqrt(((every - center) ** 2).sum(axis=1).mean())), 1e-9)
     rows = []
     for hold in holds:
         arms = np.cross(hold.points - center, hold.directions) / scale
-        rows.append(np.hstack([hold.directions, arms]) / math.sqrt(len(hold.points)))
+        row = np.zeros((len(hold.points), 6 * bodies))
+        row[:, 6 * hold.body : 6 * hold.body + 6] = np.hstack([hold.directions, arms])
+        if hold.against is not None:
+            row[:, 6 * hold.against : 6 * hold.against + 6] -= np.hstack([hold.directions, arms])
+        rows.append(row / math.sqrt(len(hold.points)))
     return _null_space(np.concatenate(rows)), center, scale
 
 
@@ -159,6 +308,29 @@ def free_motions(holds: Sequence[Hold]) -> list[str]:
     if not holds:
         return ["move in any direction and turn about any axis"]
     free, center, scale = null_motions(holds)
+    return _described(free, center, scale, holds)
+
+
+def member_motions(holds: Sequence[Hold], bodies: Sequence[str]) -> list[str]:
+    """The rigid-body motions ``holds`` leave each of the ``bodies`` free (alone, or with others),
+    described: ``"board can slide along (1, 0, 0)"``; empty if they hold them all."""
+    free, center, scale = null_motions(holds, len(bodies))
+    described = []
+    for index, name in enumerate(bodies):
+        left, values, _ = np.linalg.svd(free[6 * index : 6 * index + 6], full_matrices=False)
+        own = left[:, values > MOTION_TOL]
+        if own.shape[1] == 6:
+            described.append(f"{name} can move in any direction and turn about any axis")
+        elif own.shape[1]:
+            on = [h for h in holds if h.body == index and h.against is None and len(h.points)]
+            described.append(f"{name} can {'; '.join(_described(own, center, scale, on))}")
+    return described
+
+
+def _described(
+    free: NDArray[np.float64], center: NDArray[np.float64], scale: float, holds: Sequence[Hold]
+) -> list[str]:
+    """The motions ``free`` of one body (an orthonormal basis, see :func:`null_motions`), described."""
     if not free.shape[1]:
         return []
     sliding = _null_space(free[3:], relative=False)  # the free motions are unit vectors
@@ -240,16 +412,19 @@ def _on_axis(
     return on
 
 
-def mechanism(spec: FemSpec, stls: Sequence[Path], spacing: float) -> str | None:
+def mechanism(spec: FemSpec, stls: Sequence[Path], spacing: float, members: Members | None = None) -> str | None:
     """What the spec's supports leave the part (or bonded check) on the surfaces of ``stls`` (STL
     paths) free to do, as the end of an error message; ``None`` if they hold it (or a support
-    covers nothing, which the mesh reports)."""
-    steps = spec_holds(spec, [read_triangles(path) for path in stls], spacing)
+    covers nothing, which the mesh reports). ``members`` that only press on each other must each be
+    held, by supports or through the contacts."""
+    steps = spec_holds(spec, [read_triangles(path) for path in stls], spacing, members)
     if steps is None:
         return None
     for step, holds in steps.items():
-        motions = free_motions(holds)
+        motions = free_motions(holds) if members is None else member_motions(holds, members.bodies)
         if motions:
             when = " under the screws' preload alone (their seats free along the screw)" if step else ""
+            if members is not None:
+                return f"its supports, contacts and fastenings leave members free to move{when}: {'; '.join(motions)}"
             return f"its supports leave it free to move{when}: it can {'; '.join(motions)}"
     return None

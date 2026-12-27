@@ -12,7 +12,7 @@
 | **Split** | Phase 6 (FEM from the B-rep) is its own RFC: [`fem-from-brep.md`](../fem-from-brep.md) |
 
 > An archived record: it says what was proposed and learned, not how cadder works now. Phases 0–5 are
-> done. Not built from decision 2: the `.native` escape hatch (issue 42 decides it).
+> done. Not built from decision 2: the `.native` escape hatch (decided against, C21).
 
 **Decisions so far** (all but the build-time budget, §8)
 

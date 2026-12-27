@@ -7,6 +7,7 @@ const LABELS: Record<string, string> = {
   size: "Size",
   volume: "Volume",
   material: "Material",
+  materials: "Materials",
   mass: "Mass",
   profile: "Print profile",
   print_profile: "Print profile",
@@ -21,7 +22,9 @@ const LABELS: Record<string, string> = {
 
 export function label(key: string): string {
   const known = LABELS[key];
-  if (known) return known;
+  if (known) {
+    return known;
+  }
   const text = key.replace(/_/g, " ").trim();
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

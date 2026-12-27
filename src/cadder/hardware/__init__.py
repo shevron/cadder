@@ -3,10 +3,11 @@ angle brackets and feet, linear motion, switches, connectors, hinges, rope pulle
 rotary dampers, levelling feet) and metal stock. Dimensions in mm.
 
 Each part is a :class:`~cadder.hardware.model.Hardware` class whose fields are its spec
-(``SocketHeadScrew(5, 42)``, ``Bearing(8, 22, 7, "608")``): ``part.solid()`` is its model and
+(``SocketHeadScrew.iso4762(5, 42)``, ``Bearing(8, 22, 7, "608")``): ``part.solid()`` is its model and
 ``part.handles`` its standard handles, which follow the convention of :mod:`cadder.handles` and
 are listed in each class's docstring. Dimension tables are frozen ``*Spec`` dataclasses with a
-module-level instance (e.g. ``SK10_SPEC``). Models are for fit checks and visuals only; holes
+module-level instance (e.g. ``SK10_SPEC``); a fastener standard's is a dict by thread size (e.g.
+``ISO_4032``). Models are for fit checks and visuals only; holes
 for parts are built from the specs plus the project's print tolerances
 (:class:`cadder.printing.Tolerances`), never by cutting with a model. Values marked ``ASSUMED``
 are catalog numbers awaiting a measurement.
@@ -16,21 +17,23 @@ from cadder.hardware.bearings import B608, B623, B625, LM6UU, LM8UU, LM10UU, Bea
 from cadder.hardware.belts import GT2_SPEC, IDLER_SPEC, PULLEY_SPEC, Gt2Belt, Gt2Idler, Gt2Pulley, steps_per_mm
 from cadder.hardware.electrical import C14_INLET_SPEC, XT60_SPEC, C14Inlet, Xt60Female, xt60_body_section
 from cadder.hardware.fasteners import (
-    M3,
-    M5,
-    M8,
+    COARSE_PITCH,
+    DIN_7984,
+    ISO_4017,
+    ISO_4032,
+    ISO_4762,
+    ISO_7089,
+    ISO_7093,
     STOCK_LENGTHS,
     CountersunkScrew,
     HexBolt,
     HexNut,
-    LargeWasher,
-    LowHeadScrew,
     SocketHeadScrew,
     Spring,
     TNut,
     Washer,
     WoodTNut,
-    metric,
+    by_size,
     stock_length,
     through_nut_length,
 )
@@ -69,17 +72,21 @@ __all__ = [
     "B623",
     "B625",
     "C14_INLET_SPEC",
+    "COARSE_PITCH",
+    "DIN_7984",
     "ECCENTRIC_SPEC",
     "ENDSTOP_SPEC",
     "FT90M_SPEC",
     "GT2_SPEC",
     "IDLER_SPEC",
+    "ISO_4017",
+    "ISO_4032",
+    "ISO_4762",
+    "ISO_7089",
+    "ISO_7093",
     "LM6UU",
     "LM8UU",
     "LM10UU",
-    "M3",
-    "M5",
-    "M8",
     "NEMA17_SPEC",
     "PULLEY_SPEC",
     "SCS10UU_SPEC",
@@ -106,9 +113,7 @@ __all__ = [
     "HexNut",
     "Hinge",
     "HingeLeaf",
-    "LargeWasher",
     "LevelingFoot",
-    "LowHeadScrew",
     "Nema17",
     "RectTube",
     "RotaryDamper",
@@ -131,9 +136,9 @@ __all__ = [
     "Xt60Female",
     "along_x",
     "angle_section",
+    "by_size",
     "flat_bar_section",
     "horn_hole_radii",
-    "metric",
     "rect_tube_section",
     "round_tube_section",
     "steps_per_mm",

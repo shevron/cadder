@@ -1,0 +1,39 @@
+# A new project (`cadder init`) on the newest packages that cadder's pyproject.toml allows. ci.yml tests with
+# the versions in uv.lock, so it doesn't see a release that cadder doesn't work with; a new project gets it at
+# once. Hence the schedule. Not part of ci.yml's "CI result" (CONTRIBUTING.md, "CI").
+name: New project
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - Makefile
+      - src/cadder/scaffold.py
+      - src/cadder/templates/project/**
+      - .github/workflows/new-project.yml
+
+permissions:
+  contents: read
+
+jobs:
+  new-project:
+    name: make test-new-project
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v10.4.2  # publishes no major-version tag
+        with:
+          enable-cache: true
+      # the same system libraries as freecad.yml (OCP and VTK link to GL)
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libglu1-mesa libxcursor1 libxft2 libxinerama1 libxrender1 libgl1 libegl1 libosmesa6
+      - run: make test-new-project

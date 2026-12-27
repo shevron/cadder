@@ -8,9 +8,11 @@ layout). Both kinds give the same accounting in their own unit (mm of length, or
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from itertools import pairwise
 
 from cadder.cutplan.inventory import Leftover, merge, subtract
+from cadder.cutplan.request import CutRequest, CuttingRules
 from cadder.cutplan.spec import BarLength, BarSpec, SheetSize, SheetSpec
 from cadder.miters import NO_MITER, Miter
 from cadder.outlines import Outline
@@ -25,9 +27,8 @@ class PlanOptions:
     effort: int = 100  #: restarts of the search (not a time: the plan must not depend on the machine)
     default_bar_mm: float | None = None  #: the length of bars for bar stock without a spec
     default_sheet_mm: tuple[float, float] | None = None  #: the size (longer side first) of sheets without a spec
-    #: cut sheets in strips only: rip the sheet across its whole length, crosscut each strip, trim to
-    #: width (a table saw with a crosscut sled), instead of any order of cuts through the whole sheet
-    strips: bool = False
+    cutting: CuttingRules = field(default_factory=CuttingRules)  #: which cuts sheets are cut by
+    buy: bool = True  #: buy what the stock on hand doesn't hold (False: those pieces are not cut)
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,14 @@ class Cut:
     angle_deg: float = 0.0
     #: it ends the piece before and starts the next one (their faces are parallel)
     shared: bool = False
+    #: the piece of the bar it divides: where that starts (from the bar's left end), and how long it is
+    piece_start_mm: float = 0.0
+    piece_length_mm: float = 0.0
+
+    @property
+    def offset_mm(self) -> float:
+        """Where the cut is, from the left end of the piece it divides."""
+        return self.at_mm - self.piece_start_mm
 
 
 @dataclass(frozen=True)
@@ -90,7 +99,12 @@ class Bar:
     cuts: tuple[Cut, ...]
     offcut_mm: float  #: what is left after the last cut
     reusable: bool  #: the offcut is long enough to keep
-    from_stock: bool = False  #: a bar already in the workshop (``BarLength.on_hand``), not bought
+    from_stock: bool = False  #: a bar already in the workshop, not bought
+
+    @property
+    def from_the_left(self) -> bool:
+        """The cuts are made from the left end to the right, so that end stays there to measure from."""
+        return all(before.at_mm <= after.at_mm for before, after in pairwise(self.cuts))
 
     @property
     def pieces_mm(self) -> float:
@@ -192,6 +206,12 @@ class SheetCut:
     start_mm: float
     end_mm: float
     region: tuple[float, float, float, float]
+    too_long: bool = False  #: longer than the longest cut the workshop can make (``max_cut_mm``)
+
+    @property
+    def length_mm(self) -> float:
+        """How long the cut is."""
+        return self.end_mm - self.start_mm
 
 
 @dataclass(frozen=True)
@@ -221,7 +241,7 @@ class Sheet:
     placements: tuple[SheetPlacement, ...]
     cuts: tuple[SheetCut, ...]
     offcuts: tuple[Offcut, ...]
-    from_stock: bool = False  #: a sheet already in the workshop (``SheetSize.on_hand``), not bought
+    from_stock: bool = False  #: a sheet already in the workshop, not bought
 
     @property
     def bought_amount(self) -> float:
@@ -331,6 +351,20 @@ class CutPlan:
     problems: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     options: PlanOptions = PlanOptions()
+    request: CutRequest | None = None  #: what was asked, if the plan was made from a request
+
+    @property
+    def uncut(self) -> tuple[PartLine, ...]:
+        """The pieces asked for that are on no board, by part: ``problems`` say why, unless the plan was
+        asked not to buy."""
+        cut = Counter(
+            placement.label
+            for group in self.groups
+            for board, count in group.boards
+            for placement in board.placements
+            for _ in range(count)
+        )
+        return tuple(replace(line, count=left) for line in self.parts if (left := line.count - cut[line.label]))
 
     def purchase(self) -> list[PurchaseLine]:
         """The stock to buy, by stock and size (not what is cut from stock on hand)."""

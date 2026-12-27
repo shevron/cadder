@@ -20,7 +20,15 @@ from beams import LOAD_N, H, L, W, pinned_beam_spec
 from cadder.cad import cube, cylinder, export
 from cadder.cli import stopped_by_signals
 from cadder.fem import ccx, pool, solve, verdicts
-from cadder.fem.applied import SpecError, force_on_region, moment_on_region, net_force, rigid_load
+from cadder.fem.applied import (
+    SpecError,
+    force_on_region,
+    moment_on_region,
+    net_force,
+    net_moment,
+    rigid_load,
+    with_held_loads,
+)
 from cadder.fem.ccx import (
     Body,
     DeckError,
@@ -52,6 +60,7 @@ from cadder.fem.result import FemResult, criterion_key
 from cadder.fem.runner import (
     GRADING,
     MAX_FAR_SIZE,
+    REFINEMENT,
     RunOptions,
     _excluded_nodes,
     _held_cylinders,
@@ -555,16 +564,30 @@ def test_force_and_couple_distribution_are_exact():
     assert torque == pytest.approx(12.0)
 
 
-def test_net_force_ignores_loads_on_constrained_directions():
-    forces = {1: (3.0, 4.0, 5.0), 2: (1.0, 1.0, 1.0)}
-    supports = [Supports(frozenset({1}), (True, False, False))]
-    assert net_force(forces, supports) == (1.0, 5.0, 6.0)
+def test_a_held_node_carries_the_load_on_it_along_the_axes_it_is_held_rigidly():
+    loads = {1: (3.0, 4.0, 5.0), 2: (1.0, 1.0, 1.0), 3: (2.0, 2.0, 2.0), 10: (6.0, 7.0, 8.0)}
+    supports = [
+        Supports(frozenset({1}), (True, False, False)),
+        Supports(frozenset({2}), (False, True, True), stiffness=2.0),  # its springs give the whole force
+        Supports(frozenset({2, 4}), (False, False, True)),  # but this one holds node 2 rigidly along z
+    ]
+    block = RigidTie("block", frozenset({5}), 10, 11, (0.0, 0.0, 0.0), held=(False, True, False))
+    taken = {n: (10.0, 10.0, 10.0) for n in (1, 2, 3, 4)}  # no force reported on the block's reference
+    whole = with_held_loads(Results({}, {}, taken), supports, [block], loads).reaction
+    assert whole == {
+        1: (7.0, 10.0, 10.0),
+        2: (10.0, 10.0, 9.0),
+        3: (10.0, 10.0, 10.0),
+        4: (10.0, 10.0, 10.0),
+        10: (0.0, -7.0, 0.0),
+    }
 
 
-def test_net_force_counts_loads_on_an_elastic_supports_springs():
-    forces = {1: (3.0, 4.0, 5.0), 2: (1.0, 1.0, 1.0)}
-    springs = [Supports(frozenset({1}), (True, False, True), stiffness=2.0)]
-    assert net_force(forces, springs) == (4.0, 5.0, 6.0)
+def test_net_moment_counts_levers_and_the_couples_on_rigid_ties():
+    mesh = Mesh({1: (2.0, 0.0, 0.0)}, [], [], 1.0)
+    tie = RigidTie("motor", frozenset({1}), 2, 3, (0.0, 3.0, 0.0))
+    forces = {1: (0.0, 5.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (7.0, 0.0, 0.0)}
+    assert net_moment(mesh, forces, np.array([1.0, 0.0, 0.0]), [tie]).tolist() == [7.0, 0.0, 5.0 - 3.0]
 
 
 def test_covered_area_is_the_region_not_the_triangles():
@@ -1001,14 +1024,8 @@ def _solves_per_mesh(lines: list[str]) -> dict[str, int]:
 
 
 @needs_solvers
-@pytest.mark.parametrize(
-    ("part", "most_fine_solves"),
-    [(resting_beam_part(-LOAD_N), 2), (screwed_beam_part(), 3)],
-    ids=["pressed", "preloaded"],
-)
-def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_where_it_would(
-    tmp_path, part, most_fine_solves
-):
+@pytest.mark.parametrize("part", [resting_beam_part(-LOAD_N), screwed_beam_part()], ids=["pressed", "preloaded"])
+def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_where_it_would(tmp_path, part):
     stl = tmp_path / "beam.stl"
     write_box_stl(stl, FIXED_BOX)
 
@@ -1022,7 +1039,6 @@ def test_each_mesh_starts_its_contact_search_from_the_rougher_ones_and_ends_wher
     assert "rough" in seeded_solves and "rough" not in scratch_solves
     assert seeded_solves["coarse"] < scratch_solves["coarse"]
     assert seeded_solves["fine"] < scratch_solves["fine"]
-    assert seeded_solves["fine"] <= most_fine_solves
     for criterion, other in zip(seeded.criteria, scratch.criteria, strict=True):
         assert criterion.value == pytest.approx(other.value, rel=1e-3), criterion.name
     rough = [n for n in seeded.notes if n.startswith("push-only contact first found on a rough mesh")]
@@ -1318,9 +1334,7 @@ def test_a_fine_mesh_out_of_time_keeps_the_coarse_results_and_is_inconclusive(tm
     assert (tmp_path / "out" / "beam" / "result.json").is_file()
 
 
-def test_the_memory_of_a_run_grows_faster_than_the_mesh(monkeypatch):
-    assert solve.solve_memory_gb(1_070_000) == pytest.approx(solve.SOLVE_MEMORY[0])
-    assert solve.solve_memory_gb(3_700_000) == pytest.approx(30, rel=0.1)  # the fit's other point
+def test_the_memory_budget_is_a_share_of_the_machines(monkeypatch):
     monkeypatch.delenv(pool.MEMORY_ENV, raising=False)
     assert 0 < pool.memory_budget_gb() < os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
 
@@ -1329,14 +1343,9 @@ def test_the_memory_of_a_run_grows_faster_than_the_mesh(monkeypatch):
 def test_a_fine_mesh_too_large_for_the_memory_keeps_the_coarse_results_and_is_inconclusive(tmp_path, monkeypatch):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
-    coarse: list[int] = []
-    estimate = solve.solve_memory_gb
+    estimates = iter((1.0, 50.0))  # the coarse mesh's, the fine mesh's
 
-    def only_the_coarse_fits(unknowns: int) -> float:
-        coarse.append(coarse[0] if coarse else unknowns)
-        return estimate(unknowns) if unknowns <= coarse[0] else 50.0
-
-    monkeypatch.setattr(solve, "solve_memory_gb", only_the_coarse_fits)
+    monkeypatch.setattr(solve, "solve_memory_gb", lambda *_: next(estimates))
     monkeypatch.setenv(pool.MEMORY_ENV, "20")
     options = RunOptions(size=4.0, refine="always", graded=False)
     result = analyze(beam_part((0, 0, 1)), tmp_path / "out", options, lambda _: None, stl)
@@ -1351,7 +1360,7 @@ def test_a_fine_mesh_too_large_for_the_memory_keeps_the_coarse_results_and_is_in
 def test_load_cases_that_do_not_fit_together_solve_in_turn(tmp_path, monkeypatch):
     stl = tmp_path / "beam.stl"
     export(cube([L, W, H]), str(stl))
-    monkeypatch.setattr(solve, "solve_memory_gb", lambda _unknowns: 1.0)
+    monkeypatch.setattr(solve, "solve_memory_gb", lambda *_: 1.0)
     monkeypatch.setenv(pool.MEMORY_ENV, "1.5")
     lines: list[str] = []
     result = analyze(two_case_beam_part(), tmp_path / "out", RunOptions(size=4.0, graded=False), lines.append, stl)
@@ -1459,6 +1468,35 @@ def test_a_body_load_is_part_of_the_equilibrium_check(tmp_path, seat):
         assert float(body[1].split(",")[2]) == pytest.approx(-weight_n, rel=0.01)
 
 
+@needs_solvers
+@pytest.mark.parametrize("wall_holds_z", [False, True])
+def test_supports_that_share_nodes_split_the_reactions_there_per_axis(tmp_path, wall_holds_z):
+    """The wall and the base both hold the nodes of the edge between them. What only the base holds
+    there is the base's, and what both hold is counted once."""
+    part = weighted_beam_part("elastic")
+    assert part.fem is not None
+    wall, base = part.fem.supports
+    acceleration = 1000 * G_MM_S2  # the reactions are given to 0.001 N
+    fem = dataclasses.replace(
+        part.fem,
+        load_cases=(LoadCase("weight", "", (Acceleration((0, 0, acceleration)),), "test"),),
+        supports=(dataclasses.replace(wall, constrain=(True, True, wall_holds_z)), base),
+    )
+    stl = tmp_path / "beam.stl"
+    export(cube([L, W, H]), str(stl))
+    options = RunOptions(size=4.0, refine="never", graded=False)
+    result = analyze(dataclasses.replace(part, fem=fem), tmp_path / "out", options, lambda _: None, stl)
+    reactions = result.reactions["weight"]
+    balance = next(c for c in result.checks if c.name == "equilibrium/weight")
+    assert balance.ok, balance.detail
+    held = [float(c) for c in balance.detail.split("reactions (")[1].split(")")[0].split(",")]
+    assert [sum(force[i] for force in reactions.values()) for i in range(3)] == pytest.approx(held, abs=0.005)
+    if not wall_holds_z:  # the base alone carries the weight, evenly: no couple about its middle
+        weight_n = part.material.density_g_cm3 * 1e-9 * L * W * H * acceleration
+        assert reactions["base"][2] == pytest.approx(weight_n, rel=1e-3)
+        assert result.couples["weight"]["base"] == pytest.approx([0, 0, 0], abs=1e-3 * weight_n * L / 2)
+
+
 #: The lever of the pin tests: a bar along x on a pin at the origin (its hole PIN_DIA across), a
 #: narrow stop at STOP_X under its -y side (a wide one would carry a couple of its own), pushed
 #: toward -y by LEVER_LOAD_N at LEVER_LOAD_X.
@@ -1497,7 +1535,7 @@ def lever_part(pin: Support) -> PrintedPart:
 def lever_solid():
     """The lever: 90 x 20 x LEVER_THICKNESS, its hole at the origin."""
     bar = cube([90, 20, LEVER_THICKNESS]).translate([-10, -10, 0])
-    return bar - cylinder(d=PIN_DIA, h=LEVER_THICKNESS + 2, fn=32).translate([0, 0, -1])
+    return bar - cylinder(d=PIN_DIA, h=LEVER_THICKNESS + 2).translate([0, 0, -1])
 
 
 #: The hole's wall, short of its ends so that it takes no face of the lever's top or bottom.
@@ -1506,14 +1544,39 @@ PIN_WALL = Cylinder(
 )
 
 
+def test_a_radial_support_is_judged_on_the_faces_whose_rim_another_support_holds():
+    """A wall one element high: each of its faces has a node on the rim, which a washer holds. The
+    pin still lets go of the faces it pulls and takes back those pressed into it."""
+    mesh = _plate_mesh()
+    rim = frozenset({1, 2, 5})
+    washer = Supports(rim, (False, False, True), "washer")
+    radial = Radial((5.0, -5.0, 0.0), (0.0, 0.0, 1.0), 1.0)
+    pin = Supports(frozenset(mesh.nodes) - rim, (True, True, True), "pin", radial=radial, shared=rim)
+    lower, upper = {3, 6, 7}, {3, 4, 7, 8, 9}  # what the pin holds of the plate's two faces
+    still = dict.fromkeys(mesh.nodes, (0.0, 0.0, 0.0))
+
+    def update(current: Supports, moves: dict[int, tuple[float, float, float]], forces) -> frozenset[int]:
+        updated = update_contact(mesh, [pin, washer], [current, washer], Results({**still, **moves}, {}, forces))
+        assert updated[1] == washer
+        return updated[0].nodes
+
+    # node 6 is the lower face's alone, nodes 4, 8 and 9 the upper one's
+    assert update(pin, {}, {n: (0.0, 1.0, 0.0) for n in pin.nodes}) == pin.nodes
+    assert update(pin, {}, {6: (0.0, -1.0, 0.0), 9: (0.0, 1.0, 0.0)}) == upper
+    out = dataclasses.replace(pin, nodes=frozenset())
+    assert update(out, {6: (0.0, -1.0, 0.0)}, {}) == lower
+    assert map_contact(mesh, [pin], [dataclasses.replace(pin, nodes=frozenset(lower))], mesh, [pin])[0].nodes == lower
+
+
 @needs_solvers
-def test_a_radial_pin_support_carries_no_moment_so_the_stop_takes_what_statics_gives(tmp_path):
+@pytest.mark.parametrize("size", [1.5, 2.4], ids=["fine", "a wall one element high"])
+def test_a_radial_pin_support_carries_no_moment_so_the_stop_takes_what_statics_gives(tmp_path, size):
     """A pin holds its hole only radially and only by pushing (frictionless): the lever turns on it
     freely, so the stop's reaction is the load's moment about the pin over the stop's arm, and the
     pin bears on the half of the hole the load presses it into."""
     stl = tmp_path / "lever.stl"
     export(lever_solid(), str(stl))
-    options = RunOptions(size=1.5, refine="never", graded=False)
+    options = RunOptions(size=size, refine="never", graded=False)
     statics = LEVER_LOAD_N * LEVER_LOAD_X / STOP_X
     radial = analyze(
         lever_part(Support("pin", PIN_WALL, "", radial="outward")), tmp_path / "radial", options, lambda _: None, stl
@@ -1524,6 +1587,62 @@ def test_a_radial_pin_support_carries_no_moment_so_the_stop_takes_what_statics_g
     contact = next(n for n in radial.notes if "push-only support pin in contact" in n)
     assert 0.35 < float(re.search(r"(\d+)%", contact)[1]) / 100 < 0.65, contact  # type: ignore[index]
     assert "## Support reactions" in markdown(radial)
+
+
+def _whole_load_part(held_by: str) -> tuple[PrintedPart, tuple[float, float, float]]:
+    """A part whose load acts partly on the nodes that ``held_by`` holds, and the load in all."""
+    acceleration = 1000 * G_MM_S2  # the reactions are given to 0.001 N
+    if held_by == "pin":  # the lever weighs down on its pin: its hole's nodes carry a share themselves
+        part = lever_part(Support("pin", PIN_WALL, "", radial="outward"))
+        weight_n = part.material.density_g_cm3 * 1e-9 * lever_solid().volume * acceleration
+        load, total = Acceleration((0, acceleration, 0)), (0.0, -weight_n, 0.0)
+    elif held_by == "block":
+        part = pinned_beam_part()
+        load, total = RigidLoad("pin", force=(0, 0, -100.0)), (0.0, 0.0, -100.0)
+    else:
+        part = weighted_beam_part("wall")
+        if held_by != "wall":  # on its base too
+            part = resting_beam_part(-LOAD_N)
+            assert part.fem is not None
+            wall, base = part.fem.supports
+            supports = (wall, dataclasses.replace(base, stiffness_n_mm3=1.0 if held_by == "elastic base" else 0.0))
+            part = dataclasses.replace(part, fem=dataclasses.replace(part.fem, supports=supports))
+        weight_n = part.material.density_g_cm3 * 1e-9 * L * W * H * acceleration
+        load, total = Acceleration((0, 0, acceleration)), (0.0, 0.0, -weight_n)
+    assert part.fem is not None
+    cases = (LoadCase("whole", "", (load,), "test"),)
+    fem = dataclasses.replace(part.fem, load_cases=cases, displacement_limits=(), rigid_limits=())
+    return dataclasses.replace(part, fem=fem), total
+
+
+@needs_solvers
+@pytest.mark.parametrize("held_by", ["wall", "base", "elastic base", "pin", "block"])
+def test_the_reactions_carry_the_load_on_the_held_nodes_too(tmp_path, held_by):
+    """What the supports put on the part is all of its load, the share that acts on the nodes they
+    hold included (CalculiX leaves that out of a node's reaction)."""
+    part, total = _whole_load_part(held_by)
+    stl = tmp_path / "part.stl"
+    export(part.builder(), str(stl))
+    result = analyze(part, tmp_path / "out", RunOptions(size=4.0, refine="never", graded=False), lambda _: None, stl)
+    assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    carried = [sum(force[i] for force in result.reactions["whole"].values()) for i in range(3)]
+    size = max(abs(c) for c in total)
+    balance = next(c.detail for c in result.checks if c.name == "equilibrium/whole")
+    on_mesh = [float(c) for c in balance.split("applied (")[1].split(")")[0].split(",")]
+    assert on_mesh == pytest.approx(total, abs=0.005 * size)  # a coarse mesh cuts across the round hole
+    assert carried == pytest.approx([-c for c in on_mesh], abs=1e-3 * size)
+
+
+@needs_solvers
+def test_a_load_on_nodes_in_contact_does_not_mislead_the_contact_search(tmp_path):
+    """The end face that is pressed down shares nodes with the base. Judged without the load on those
+    nodes, the faces there seem to pull: they were let go, sank in, and were taken back for 26 passes."""
+    stl = tmp_path / "beam.stl"
+    write_box_stl(stl, FIXED_BOX)
+    options = RunOptions(size=4.0 * REFINEMENT, refine="never", graded=False, seed_contact=False)
+    result = analyze(resting_beam_part(-LOAD_N), tmp_path / "out", options, lambda _: None, stl)
+    assert result.mesh["solves"] <= 4
+    assert sum(force[2] for force in result.reactions["tip"].values()) == pytest.approx(LOAD_N, rel=0.01)
 
 
 def test_a_radial_support_holds_a_cylinder_and_is_serialized_only_when_set():

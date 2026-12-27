@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **State** | **DRAFT** |
-| **Version** | 0.10 |
+| **Version** | 0.11 |
 | **Created** | 2026-12-07 |
-| **Updated** | 2026-12-22 |
+| **Updated** | 2026-12-27 |
 | **Decisions** | Would add one (§13) to the [decision log](../decisions.md) |
 
 ## 1. Goal
@@ -368,7 +368,7 @@ would need a round trip per contact iteration. The solve is what dominates, and 
 each. So `SolveTask` holds the arguments of `solve_cases`, its result is `Solved`, and one check makes one
 or two tasks (the coarse and the fine mesh). Consequences:
 
-- `solve_cases(spec, mesh, bodies, work, tag, log, solver, bonds, seed, limit_s, cases)` is already a
+- `solve_cases(spec, mesh, bodies, work, tag, log, solver, bonds, seed, limit_s, cases, joints)` is already a
   function of plain data, so the task needs no new structure.
 - The mesh exists *before* the launch, so the estimate (§8) is made from the real node and element count.
 - Refinement stays a local decision: coarse mesh → solve → judge → fine mesh → solve. That is two
@@ -413,13 +413,14 @@ imports the worker's entry point and fails if it loads a package that isn't on t
 there only because `cadder.part` and `cadder.regions` import `cadder.cad`; if phase 0 shows that it matters,
 the solver is made importable without it.
 
-**Memory** starts from the estimate that the local memory pool uses (C14, `solve_memory_gb`): one run
-takes about 1 GB at 120k nodes and 30 GB at 1.2M. A quarter of the machine is kept for Python, the mesh and
-the files. The estimate can be off ([#45](https://github.com/shevron/cadder/issues/45)). The pool also works
-on the node: the worker sets `CADDER_FEM_MEMORY_GB` to the other three quarters, because the default is a
-share of the memory that the operating system reports, which need not be the container's. The pool then
-decides how many load cases are solved at once, as it does locally. A solve on another machine leases nothing
-from the local pool.
+**Memory** starts from the estimate that the local memory pool uses (C14, `solve_memory_gb`), which follows
+the mesh's shape and joints and not only its size: about 3 GB for a part of 100k nodes, and 14 to 31 GB for
+bonded checks of 800k ([measured](../design/fem.md#several-checks-at-once)). A quarter of the machine is
+kept for Python, the mesh and the files. The estimate can be off
+([#45](https://github.com/shevron/cadder/issues/45)). The pool also works on the node: the worker sets
+`CADDER_FEM_MEMORY_GB` to the other three quarters, because the default is a share of the memory that the
+operating system reports, which need not be the container's. The pool then decides how many load cases are
+solved at once, as it does locally. A solve on another machine leases nothing from the local pool.
 
 **Cores** follow the load cases that can run in parallel (`MAX_THREADS = 8`) and the solver's scaling: the
 stock CalculiX (conda-forge's, with the SPOOLES solver) scales only to a few threads. What a big model runs
@@ -594,12 +595,12 @@ Everything specific to Google is in this section, and in one module, `cadder.com
 of its own (`gcp`: `google-auth`; the services are called over REST). Its two backends share credentials,
 the bucket, the service account, the upload and the mount. They differ in how a run is launched and read.
 
-**Cloud Run first, Batch second.** Both keep the promises of §5. Cost does not separate them (an 8 vCPU /
-32 GiB run of 5 minutes is about $0.06 on Cloud Run, and Spot saves cents on minutes of compute), and extra
+**Cloud Run first, Batch second.** Both keep the promises of §5. Cost does not separate them (an 8 vCPU / 32
+GiB run of 5 minutes is about $0.06 on Cloud Run, and Spot saves cents on minutes of compute), and extra
 cores do not help SPOOLES. Cloud Run has less to set up and starts faster: Batch adds the start of a VM
 (tens of seconds to minutes), network and quota. What Cloud Run can't do is more than 32 GiB without a GPU,
-or a GPU with strong double precision. So Batch is for the models that outgrow it, and phase 0's memory per
-unknown says from what size on.
+or a GPU with strong double precision. So Batch is for the models that outgrow it, and the memory estimate
+says which ones, and phase 0 checks it.
 
 | | Cloud Run jobs | Batch (later) |
 |---|---|---|
@@ -645,8 +646,9 @@ equivalent `gcloud` commands; `--yes` for scripts):
   1 day**;
 - a **service account** `cadder-worker`, with object access on that bucket only;
 - one **job** per machine size, `cadder-worker-4c16g` (a typical bracket) and `cadder-worker-8c32g` (fine
-  meshes, bonded checks, many cases). By the estimate of §7.3 one CalculiX run fits up to about 2 M
-  unknowns (3 per node) in the first and 3.2 M in the second. A job *definition* costs nothing when idle;
+  meshes, bonded checks, many cases). With a quarter kept free (§7.3), a CalculiX run may take 12 GB in the first
+  and 24 GB in the second: by the measured meshes, about 300k nodes of a solid part, and most bonded checks up to
+  900k. A job *definition* costs nothing when idle;
   the run id, key and timeout come with each execution. Cloud Run's own retries (3 by default) are off (§10.2).
 
 `doctor` checks the extra, credentials, project and region, enabled APIs (`run`, `storage`), the user's
@@ -841,7 +843,7 @@ It gets the next free ID in the [decision log](../decisions.md) when it is accep
 
 | phase | what | done when |
 |---|---|---|
-| 0 | **Spike, by hand** (no cadder code; it also cancels, deletes, starves and times out a run, §9): a Cloud Run job on `python:3.14-slim`, with the bucket mounted and an ephemeral disk, that installs the environment (§7.3) and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | the start's time, scaling, memory per unknown, price, the speed of mount and disk, the PaStiX gain and the difference from the local results are measured; the machine sizes, the first backend (Cloud Run or Batch) and mount or download are settled, and the threshold is confirmed or brought back to the owner |
+| 0 | **Spike, by hand** (no cadder code; it also cancels, deletes, starves and times out a run, §9): a Cloud Run job on `python:3.14-slim`, with the bucket mounted and an ephemeral disk, that installs the environment (§7.3) and solves a saved `.inp` of the largest real part on 1/2/4/8 vCPU; also a PaStiX-CPU build of CalculiX against SPOOLES on the same deck | the start's time, scaling, memory against the estimate, price, the speed of mount and disk, the PaStiX gain and the difference from the local results are measured; the machine sizes, the first backend (Cloud Run or Batch) and mount or download are settled, and the threshold is confirmed or brought back to the owner |
 | 1 | **Tasks and the local node:** `ComputationTask`, `ComputationNode` with its offers, `LocalNode`, the package, the worker; `SolveTask` and `RunOptions.node` | FEM checks run through `LocalNode` with unchanged results and time; the fixture part gives an equal `Solved` through the package and a worker process; a changed file, a wrong signature and another version are refused |
 | 2 | **The cloud node and the dispatcher, without a cloud:** `CloudNode`, `CloudBackend`, limits, ledger, the settings at their levels and `cadder compute config`; `Dispatcher`, the expected times in the memory pool; a fake backend for tests | tests of the settings (which one wins, limits of several levels at once), of the guard (spent, reserved, worst case, races), of each row of §10.1 (the fake backend can fail in all these ways), of the retry and the cleanup, with Ctrl-C and a killed client, and of the choice: the table of §8.3, and many processes that start at once spread over two nodes |
 | 3 | **Google Cloud Run:** `cadder.compute.google`, the `gcp` extra, `cadder compute …` | the REST layer is tested against a fake HTTP server; `selftest` passes on the owner's account |

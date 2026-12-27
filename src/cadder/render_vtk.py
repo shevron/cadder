@@ -11,7 +11,9 @@ color from every view. Transparent faces (alpha below 1) are blended by depth pe
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,6 +38,19 @@ LIGHT = (-0.3, 0.6, 0.75)
 #: Renders are drawn this many times larger and scaled down, to smooth the edges (depth peeling
 #: does not work with the render window's own multisampling)
 SUPERSAMPLING = 2
+
+
+@dataclass(frozen=True)
+class Edges:
+    """The lines drawn along the parts' sharp edges."""
+
+    color: tuple[float, float, float] = (0.17, 0.17, 0.19)
+    width: float = 2.4  #: pixels of the picture
+    angle: float = 30  #: the angle between two faces from which a line is drawn
+
+
+#: The lines drawn unless told otherwise
+EDGES = Edges()
 
 
 def camera_direction(
@@ -181,13 +196,73 @@ def add_mesh(
     return actors
 
 
+def edge_actor(solid: Solid, edges: Edges) -> vtk.vtkActor:
+    """A line actor for the sharp edges of the solid."""
+    import vtk
+    from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
+
+    points, triangles, _ = scene([solid])
+    poly = vtk.vtkPolyData()
+    vtk_points = vtk.vtkPoints()
+    vtk_points.SetData(numpy_to_vtk(np.ascontiguousarray(points), deep=True))
+    poly.SetPoints(vtk_points)
+    cells = vtk.vtkCellArray()
+    offsets = np.arange(0, 3 * len(triangles) + 1, 3, dtype=np.int64)
+    cells.SetData(numpy_to_vtkIdTypeArray(offsets, deep=True), numpy_to_vtkIdTypeArray(triangles.ravel(), deep=True))
+    poly.SetPolys(cells)
+    merge = vtk.vtkCleanPolyData()
+    merge.SetInputData(poly)
+    merge.SetTolerance(1e-6)
+    found = vtk.vtkFeatureEdges()
+    found.SetInputConnection(merge.GetOutputPort())
+    found.BoundaryEdgesOff()
+    found.NonManifoldEdgesOff()
+    found.ManifoldEdgesOff()
+    found.FeatureEdgesOn()
+    found.SetFeatureAngle(edges.angle)
+    mapper = vtk.vtkPolyDataMapper()
+    mapper.SetInputConnection(found.GetOutputPort())
+    mapper.ScalarVisibilityOff()
+    actor = vtk.vtkActor()
+    actor.SetMapper(mapper)
+    prop = actor.GetProperty()
+    prop.SetColor(*edges.color)
+    prop.SetLineWidth(edges.width * SUPERSAMPLING / 2)
+    prop.SetLighting(False)
+    return actor
+
+
+@contextmanager
+def edges_over_faces() -> Iterator[None]:
+    """Render with faces pushed back and lines pulled forward, so that an edge isn't half hidden
+    in its own faces. VTK has these settings for the whole process: they are put back after."""
+    import vtk
+
+    mode = vtk.vtkMapper.GetResolveCoincidentTopology()
+    polygon = vtk.reference(0.0), vtk.reference(0.0)
+    line = vtk.reference(0.0), vtk.reference(0.0)
+    vtk.vtkMapper.GetResolveCoincidentTopologyPolygonOffsetParameters(*polygon)
+    vtk.vtkMapper.GetResolveCoincidentTopologyLineOffsetParameters(*line)
+    vtk.vtkMapper.SetResolveCoincidentTopologyToPolygonOffset()
+    vtk.vtkMapper.SetResolveCoincidentTopologyPolygonOffsetParameters(1, 1)
+    vtk.vtkMapper.SetResolveCoincidentTopologyLineOffsetParameters(-1, -1)
+    try:
+        yield
+    finally:
+        vtk.vtkMapper.SetResolveCoincidentTopology(mode)
+        vtk.vtkMapper.SetResolveCoincidentTopologyPolygonOffsetParameters(*(float(v) for v in polygon))
+        vtk.vtkMapper.SetResolveCoincidentTopologyLineOffsetParameters(*(float(v) for v in line))
+
+
 def render_png(
     solids: Sequence[Solid],
     path: Path,
     rotation: tuple[float, float, float] = (55, 0, 25),
     size: tuple[int, int] = IMAGE_SIZE,
+    edges: Edges | None = None,
 ) -> None:
-    """Draw ``solids`` (a part, or an assembly's placed parts) seen from ``rotation`` into the PNG ``path``."""
+    """Draw ``solids`` (a part, or an assembly's placed parts) seen from ``rotation`` into the PNG
+    ``path``, with lines along their sharp edges if ``edges`` says how."""
     import vtk
 
     points, triangles, colors = scene(solids)
@@ -198,12 +273,15 @@ def render_png(
 
     lit = shade(points, triangles, colors, np.asarray(camera.GetPosition()), np.asarray(up))
     add_mesh(renderer, points, triangles, lit)
+    if edges is not None:
+        for solid in solids:
+            renderer.AddActor(edge_actor(solid, edges))
     renderer.ResetCameraClippingRange()
-    window.Render()
-
     grab = vtk.vtkWindowToImageFilter()
-    grab.SetInput(window)
-    grab.Update()
+    with edges_over_faces() if edges is not None else nullcontext():
+        window.Render()
+        grab.SetInput(window)
+        grab.Update()  # renders again, so it needs the same settings
     shrink = vtk.vtkImageShrink3D()
     shrink.SetInputConnection(grab.GetOutputPort())
     shrink.SetShrinkFactors(SUPERSAMPLING, SUPERSAMPLING, 1)

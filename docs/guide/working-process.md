@@ -23,7 +23,9 @@ itself is described in [`CONTRIBUTING.md`](../../CONTRIBUTING.md).
 - `make check` and `make test` pass; `cadder stl` regenerates the STLs and `cadder render` the renders.
 - If geometry changed on purpose, review the STLs and renders, and **look at the change from all sides**:
   `cadder render --inspect NAMES` (rear, side and top views as well as the normal one) and open the PNGs.
-  Passing tests don't catch features that look wrong.
+  Passing tests don't catch features that look wrong. For a detail that is small on the whole part (a slot, a
+  gap, the end of a bend), `cadder render NAME --at X,Y,Z --size 20` cuts out the 20 mm cube round that point of
+  the model frame and draws it from every side.
 - [`cadder diff`](diff.md) shows what changed between revisions; changes you didn't intend show up there.
 - Structural parts have their [FEM check](#fem-checks).
 
@@ -58,6 +60,19 @@ It is advice, not a gate.
   recommendation. Don't apply them unasked: a changed part needs its FEM check again.
 - **Record a rejected suggestion** and its reason in the project's decision log, so the next review
   doesn't raise it again.
+
+## Sheet metal parts
+
+A part cut from sheet and bent is reviewed by the **`cadder:sheet-metal-expert`** sub-agent (C22): every new
+or changed one, before its official FEM check and before it is handed over or made. Unlike the design review
+it is a gate: it answers accept, changes required, reject, or needs input (a value is missing).
+
+- **State the values once,** in the project's sheet-metal rules (`docs/sheet-metal.md`, registered as
+  `Project.notes["sheet_metal"]`): material, thickness, inside bend radius, and what differs from the defaults
+  and rules of thumb in the plugin's `claude/reference/sheet-metal.md`.
+- **Iterate:** fix what it requires and send the changes to the same sub-agent. A disagreement left after three
+  rounds goes to the project's owner.
+- **The owner can overrule it;** record the exception and its reason in the decision log.
 
 ## FEM checks
 

@@ -23,7 +23,7 @@ PROJECT = Project(
     assemblies=lambda: ASSEMBLIES,  # name -> Assembly
     root_assembly="machine",  # the registered assembly that is the whole project (its tree: `bom`, studio)
     assembly_checks=lambda: ASSEMBLY_CHECKS,  # name -> AssemblyCheck (FEM across parts)
-    bonded_checks=lambda: BONDED_CHECKS,  # name -> BondedCheck (glued parts in one FEM model)
+    bonded_checks=lambda: BONDED_CHECKS,  # name -> BondedCheck (joined parts in one FEM model)
     freecad_assemblies=lambda: {"Machine": MACHINE},
     drilled_boards=lambda: {"baseboard": BASEBOARD},  # drilling templates
     stock=lambda: STOCK,  # what stock is sold in, for cut plans
@@ -102,7 +102,7 @@ buy ("SHCS M5×42 (ISO 4762)"), and each class's docstring lists its handles.
 
 | Group | Classes |
 |---|---|
-| Screws, nuts, washers | `SocketHeadScrew(5, 42)`, `LowHeadScrew` (DIN 7984), `HexBolt`, `CountersunkScrew`, `HexNut`, `Washer`, `LargeWasher`, `TNut`, `WoodTNut` |
+| Screws, nuts, washers | `SocketHeadScrew`, `HexBolt`, `HexNut`, `Washer`, `CountersunkScrew`, `TNut`, `WoodTNut` |
 | Fixings | `CornerBracket`, `FurnitureFoot`, `LevelingFoot` (a swiveling pad on a threaded stud), `Hinge` (the fixed leaf and pin; `moving_leaf()` is reference geometry, placed with what it is screwed to) |
 | Motion | `Bearing` (`B608`, ...), `Shaft`, `Sk10`, `Scs10uu`, `Gt2Pulley`, `Gt2Idler`, `Gt2Belt`, `SwivelPulley` (for a rope from a changing direction) |
 | Profiles | `VSlot` (SVG profiles), `VWheel`, `EccentricSpacer` |
@@ -111,7 +111,13 @@ buy ("SHCS M5×42 (ISO 4762)"), and each class's docstring lists its handles.
 | Electrical | `C14Inlet`, `Xt60Female`, `EndstopBoard` |
 | Metal stock cut to length | `RectTube`, `RoundTube`, `AngleBar`, `FlatBar` (`material=` is optional): cut parts, on the cut list |
 
-- **Screw lengths** are ones that are sold: `HexBolt.at_least(8, 37.5)`, `stock_length`,
+- **Standard fasteners** come from a class method per standard: `SocketHeadScrew.iso4762(5, 42)`,
+  `SocketHeadScrew.din7984` (low head), `HexBolt.iso4017`, `HexNut.iso4032(4)`, `Washer.iso7089`,
+  `Washer.iso7093` (large). Sizes run from M2 or M3 to M20; the dimensions alone are in the tables
+  (`ISO_4032[4].height`).
+- **Any other fastener** is made from its dimensions: `HexNut(7, across_flats=11, height=5.5)`. The bill of
+  materials names it by them.
+- **Screw lengths** are ones that are sold: `HexBolt.iso4017(8, stock_length(37.5))`,
   `through_nut_length`.
 - **Stock sections** (`rect_tube_section`, ..., extruded by `along_x`) are for a project's own cut and
   welded parts.
@@ -176,7 +182,7 @@ Optional features are extras of the cadder dependency: `cadder[diff,fem,studio]`
 
 | Extra | For | Also needs |
 |---|---|---|
-| `diff` | The [design diff](diff.md) | `make studio` once, for the HTML report |
+| `diff` | The [design diff](diff.md); installs nothing more, kept for the projects that name it | `make studio` once, for the HTML report |
 | `docs` | [Booklets](booklet.md), and the arrows and letters `cadder.illustrate` draws into PNGs | Pango, for the PDF |
 | `fem` | [FEM checks](fem.md) | CalculiX: `cadder fem-setup` |
 | `photo` | [Measuring from photos](photo.md) | |
@@ -192,6 +198,7 @@ cadder's repository is a Claude Code plugin marketplace with one plugin, `cadder
 |---|---|
 | `cadder:fem-analyst` | A sub-agent: an independent FEM check of one or several parts (C6) |
 | `cadder:design-reviewer` | A sub-agent: advice on simpler and cheaper designs (C16) |
+| `cadder:sheet-metal-expert` | A sub-agent: a manufacturability review of cut-and-bent sheet metal parts (C22) |
 | `cadder-project` | A skill: how to work in a cadder project |
 
 A project enables it in its committed `.claude/settings.json`, which `cadder init` writes:

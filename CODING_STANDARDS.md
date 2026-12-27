@@ -8,7 +8,7 @@ process of a project is in [its guide](docs/guide/working-process.md), cadder's 
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 **Contents:** 1 Language and style · 2 Code structure and design · 3 Type annotations ·
-4 Comments and docblocks · 5 CAD conventions · 6 2D sketches · 7 Testing
+4 Comments and docblocks · 5 CAD conventions · 6 2D sketches · 7 Testing · 8 Client-side code
 
 ---
 
@@ -32,7 +32,7 @@ process of a project is in [its guide](docs/guide/working-process.md), cadder's 
   the constant's own name. One or two letters are fine only in a very narrow scope
   (comprehensions, short loops, temporaries) or where the short name is the convention, such
   as coordinate letters (`x`, `y`, `z`, `u`, `v`). The wider the scope, the more descriptive
-  the name. Allowed abbreviations: names set by a library (such as OpenSCAD's `fn`),
+  the name. Allowed abbreviations: names set by a library (such as OpenSCAD's `r` and `h`),
   `min`, `max`, `id`, `dia` (diameter), `tol` (tolerance), `rect` (rectangle) and unit
   suffixes (`_mm`, `_mpa`, `_g`, `_deg`). Names that belong to a file format or external
   interface (CPSK, TOML keys, `--json` output, the CLI) keep their spelling.
@@ -206,7 +206,7 @@ building blocks are in [Setting up a project](docs/guide/project-setup.md#buildi
   `PartKind.CUT` (stock cut to length; `cadder.hardware` stock for a plain piece), `SHEET` (cut
   from sheet; give its `stock`, e.g. "Plywood 18 mm"), `PURCHASED`, or `REFERENCE` for existing
   geometry modeled for context, such as a wall (C11).
-- Hardware is parts: `cadder.hardware` classes (`SocketHeadScrew(5, 20).solid()`), never
+- Hardware is parts: `cadder.hardware` classes (`SocketHeadScrew.iso4762(5, 20).solid()`), never
   functions returning bare solids. Code works with parts and reaches solids through
   `part.solid()`; don't set attributes on a part's solid (it is cached).
 - Assemblies in the project's `assemblies/` package are registered in its `ASSEMBLIES` as
@@ -246,9 +246,8 @@ building blocks are in [Setting up a project](docs/guide/project-setup.md#buildi
 - Each part module starts with a docstring: purpose, required hardware (with
   quantities), print settings (material, layer height, infill, orientation). A part defined as a
   `PrintedPart` names its print profile instead of repeating the settings.
-- Circles are exact: **don't pass `fn=`** (deprecated and ignored above 8).
-  The one exception is a regular polygon, `fn` up to 8: `cylinder(d=across_corners, h=t, fn=6)` is a
-  hex nut.
+- Circles are exact: there is no facet count to set. A regular polygon or prism is a `circle` or
+  `cylinder` with `sides`: `cylinder(d=across_corners, h=thickness, sides=6)` is a hex nut.
 - 3D booleans and hulls are computed on meshes; their exact B-rep is built only for STEP
   export, the FreeCAD export and the FEM export. So a `cadder.cad.BooleanError`, which means
   OpenCASCADE cannot compute a boolean, appears in `cadder step`, `cadder freecad` and
@@ -323,3 +322,90 @@ fixture when several checks measure it: its mesh is extracted once per solid obj
 
 Run with `make test`. Assemblies are fit-check models: when a connection test fails
 because a model is too crude (a missing nut or bushing), fix the model.
+
+## 8. Client-side code
+
+The front end of cadder studio and of the diff report (`studio-app/`): TypeScript, Lit, Web Awesome and
+three.js. The baseline is the [Google TypeScript Style Guide](https://google.github.io/styleguide/tsguide.html);
+for components, [Lit's documentation](https://lit.dev/docs/). The rules below add to them, and win where they
+differ. The rules above on spelling, names, comments, import cycles and shadowed names hold here too.
+
+New code follows this section, and code that you change is moved toward it. Older code doesn't all follow it
+yet. `make studio-check` runs Prettier, [Oxlint](https://oxc.rs/docs/guide/usage/linter) and the type checks;
+CI runs it too. The rules are in `studio-app/.oxlintrc.jsonc`; what no rule there covers is checked in review.
+
+An exception from a lint rule is written where it applies, with its reason:
+`// oxlint-disable-next-line RULE -- reason`. One that is no longer needed is an error.
+
+### Formatting
+
+- [Prettier](https://prettier.io) formats TypeScript, JavaScript, CSS, HTML and JSON, with its defaults except
+  the line length of 119 (`studio-app/.prettierrc.json`). Run `make studio-format`; don't format by hand.
+- `// prettier-ignore` only where the layout carries meaning, such as a matrix, with the reason.
+
+### Functions and closures
+
+Flat is better than nested, as in Python (§2). A named function says what it does, can be read on its own and
+shows up by name in a stack trace.
+
+- **Write functions as named declarations** at module level, or as methods: `function save() {...}`, not
+  `const save = () => {...}`.
+- **An inline arrow function is short glue:** a single expression with no logic of its own, such as
+  `items.filter((item) => item.visible)`. One that branches or takes several steps gets a name.
+- **Nest a function only if it needs the variables around it,** and keep it to 8 lines. Otherwise move it to
+  module level and pass it what it needs.
+- **At most two levels of nested callbacks.**
+- **Don't use closures as hidden objects.** Functions that share changing state are the methods of a class.
+- **Event handlers are named methods:** `@click=${this.onSave}`, which Lit binds to the component. In a template
+  that a plain function returns, pass a named function. A one-line arrow is fine where it only passes an
+  argument, such as the item of a list: `@click=${() => this.select(item)}`.
+
+```ts
+// no: the steps are hidden in an anonymous function, inside another
+button.addEventListener("click", () => {
+  fetchParts().then((parts) => {
+    const visible = parts.filter((part) => !part.hidden);
+    store.show(visible);
+  });
+});
+
+// yes
+async function showVisibleParts(): Promise<void> {
+  const parts = await fetchParts();
+  store.show(parts.filter((part) => !part.hidden));
+}
+
+button.addEventListener("click", showVisibleParts);
+```
+
+### Types
+
+- `tsc` passes in strict mode (part of `make studio-check`). Module-level functions and methods declare their return
+  type.
+- No `any`: use `unknown` and narrow it.
+- No non-null assertion (`!`): handle the missing value, or throw an error that says what is missing.
+- `as` doesn't check anything. Don't use it to give data from outside (the server, the address, storage) a type
+  that nothing has verified.
+- A `switch` over a union handles every member, so that adding one is a compile error where it is not handled.
+- Named exports only. Exception: a tool's configuration file whose tool reads the default export.
+
+### Control flow and state
+
+- `async`/`await`, not chains of `.then()`. Every promise is awaited or its failure handled; mark one that is
+  deliberately left alone with `void`.
+- No nested ternaries. Always use braces, also around a single statement. Return early instead of nesting.
+- `for...of` for side effects, not `forEach`. `map` and `filter` for building a list; `reduce` only for a plain
+  sum or the like.
+- Don't reassign parameters, and don't export variables that change.
+
+### Components
+
+- `render()` reads state and never changes it.
+- Data goes down as properties and comes up as events.
+- A listener or observer added outside the component (`window`, `document`) in `connectedCallback` is removed in
+  `disconnectedCallback`.
+
+### Size
+
+Signs that code should be split, not targets to fill: 60 lines in a function, 500 in a file, 4 parameters,
+3 levels of nested blocks, a cyclomatic complexity of 12.

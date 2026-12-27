@@ -42,8 +42,12 @@ Instance                  a component used in an assembly: its name there and it
 ### Hardware
 
 `cadder.hardware` classes are frozen dataclasses whose fields are the spec
-(`SocketHeadScrew(5, 20)`). Their geometry, handles and BOM identity all come from the fields. No
+(`SocketHeadScrew.iso4762(5, 20)`). Their geometry, handles and BOM identity all come from the fields. No
 function returns a bare solid of a bought part.
+
+A fastener's fields are its actual dimensions, so any can be made; a class method per standard
+(`HexNut.iso4032(4)`) reads them from that standard's table. `standard` is a field too: a fastener that
+follows one is named by it on the bill of materials, any other by its dimensions.
 
 ## Handles
 
@@ -142,4 +146,4 @@ from data to an assembly: Python is the only source.
 
 A part's FEM check holds its neighbors rigid. Two things in `cadder.assembly` cover what that misses:
 `AssemblyCheck` adds up the deflections of several parts and the play between them, and `BondedCheck`
-solves glued parts in one model ([`fem.md`](fem.md)).
+solves joined parts (glued, or pressing on each other) in one model ([`fem.md`](fem.md)).

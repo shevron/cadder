@@ -1,5 +1,6 @@
 """STL cleaning for the mesher: mesh booleans leave slivers that gmsh and CalculiX choke on."""
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ MIN_DOUBLE_AREA = 1e-4
 #: How far (mm) :func:`collapse_needles` may move the surface. Larger tolerances let gmsh fail
 #: again on some parts (0.02 mm did on a tangent fillet of 32 facets).
 COLLAPSE_TOL = 1e-3
+#: Facets that meet at less than this angle (degrees) are one flat face.
+FLUSH_DEG = 1.0
 
 _VERTEX = re.compile(r"vertex\s+(\S+)\s+(\S+)\s+(\S+)")
 
@@ -166,6 +169,70 @@ def read_triangles(source: Path) -> tuple[NDArray[np.float64], NDArray[np.int64]
     corners = np.array(_VERTEX.findall(source.read_text()), dtype=np.float64)
     points, index = np.unique(corners, axis=0, return_inverse=True)
     return points, index.reshape(-1, 3).astype(np.int64)
+
+
+def enclosed_volume(points: NDArray[np.float64], triangles: NDArray[np.int64]) -> float:
+    """The volume inside a closed surface (:func:`read_triangles`)."""
+    a, b, c = (points[triangles[:, i]] for i in range(3))
+    return abs(float(np.einsum("ij,ij->", a, np.cross(b, c)))) / 6
+
+
+def _facet_normals(points: NDArray[np.float64], triangles: NDArray[np.int64]) -> NDArray[np.float64]:
+    """The unit normal of each triangle."""
+    corners = points[triangles]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return np.asarray(normals / np.linalg.norm(normals, axis=1, keepdims=True), dtype=np.float64)
+
+
+def _shared_edges(triangles: NDArray[np.int64]) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """The edges between two triangles: their two vertices, and their two triangles (indices)."""
+    edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
+    order = np.lexsort((edges[:, 1], edges[:, 0]))
+    edges, facets = edges[order], np.tile(np.arange(len(triangles)), 3)[order]
+    shared = np.flatnonzero((edges[:-1] == edges[1:]).all(axis=1))
+    return edges[shared], np.stack([facets[shared], facets[shared + 1]], axis=1)
+
+
+def longest_wall_facet(points: NDArray[np.float64], triangles: NDArray[np.int64], angle_deg: float) -> float:
+    """The longest edge between two facets of a smooth curved wall: facets that meet at an angle
+    below ``angle_deg`` but are not flush. It is a tube's length, as its facets run from end to end;
+    0 on a part with flat faces only."""
+    normals = _facet_normals(points, triangles)
+    edges, facets = _shared_edges(triangles)
+    cosines = np.einsum("ij,ij->i", normals[facets[:, 0]], normals[facets[:, 1]])
+    angles = np.degrees(np.arccos(np.clip(cosines, -1, 1)))
+    curved = edges[(angles > FLUSH_DEG) & (angles < angle_deg)]
+    return float(np.linalg.norm(points[curved[:, 0]] - points[curved[:, 1]], axis=1).max(initial=0))
+
+
+def wall_patches(
+    points: NDArray[np.float64], triangles: NDArray[np.int64], angle_deg: float, patch_angle_deg: float
+) -> list[int]:
+    """The patch (from 0) of each triangle: connected triangles that meet at less than ``angle_deg``
+    and face within ``patch_angle_deg`` of the patch's first one. A flat face is one patch; a round
+    wall is several strips."""
+    normals = _facet_normals(points, triangles)
+    smooth = math.cos(math.radians(angle_deg))
+    alike = math.cos(math.radians(patch_angle_deg))
+    neighbors: list[list[int]] = [[] for _ in triangles]
+    for one, other in _shared_edges(triangles)[1].tolist():
+        if normals[one] @ normals[other] > smooth:
+            neighbors[one].append(other)
+            neighbors[other].append(one)
+    patches = [-1] * len(triangles)
+    count = 0
+    for first in range(len(triangles)):
+        if patches[first] >= 0:
+            continue
+        patches[first] = count
+        stack = [first]
+        while stack:
+            for facet in neighbors[stack.pop()]:
+                if patches[facet] < 0 and normals[facet] @ normals[first] > alike:
+                    patches[facet] = count
+                    stack.append(facet)
+        count += 1
+    return patches
 
 
 def collapse_needles(source: Path, dest: Path, tolerance: float = COLLAPSE_TOL) -> CleanStl:

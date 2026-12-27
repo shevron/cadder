@@ -1,0 +1,4 @@
+# Commits that only format code, for git blame to skip (CONTRIBUTING.md, "Workflow")
+
+# Studio: format the front end with Prettier
+22fe81109eb9f860a431d3b6085a046c609c7f65

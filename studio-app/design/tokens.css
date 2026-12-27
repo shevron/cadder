@@ -44,7 +44,7 @@
   --diff-before: #57617a;
   --on-diff: #ffffff;
   --diff-context: #7d8799;
-  --scrim: rgba(24,32,45,0.45);
+  --scrim: rgba(24, 32, 45, 0.45);
   --model-printed: #e8902a;
   --model-cut: #c8a878;
   --model-sheet: #b8a070;
@@ -61,10 +61,10 @@
   --joint-fixed: #7a7a7a;
   --joint-revolute: #2a9d8f;
   --joint-slider: #d1495b;
-  --shadow-segment: 0 1px 2px rgba(24,32,45,0.12);
-  --shadow-card: 0 4px 16px rgba(24,32,45,0.08);
-  --shadow-pop: 0 8px 28px rgba(24,32,45,0.18);
-  --shadow-dock: 0 6px 20px rgba(24,32,45,0.25);
+  --shadow-segment: 0 1px 2px rgba(24, 32, 45, 0.12);
+  --shadow-card: 0 4px 16px rgba(24, 32, 45, 0.08);
+  --shadow-pop: 0 8px 28px rgba(24, 32, 45, 0.18);
+  --shadow-dock: 0 6px 20px rgba(24, 32, 45, 0.25);
 }
 
 [data-theme="dark"] {
@@ -110,7 +110,7 @@
   --diff-before: #a5aec0;
   --on-diff: #0b1220;
   --diff-context: #7a8498;
-  --scrim: rgba(0,0,0,0.6);
+  --scrim: rgba(0, 0, 0, 0.6);
   --model-printed: #e8902a;
   --model-cut: #c8a878;
   --model-sheet: #b8a070;
@@ -127,10 +127,10 @@
   --joint-fixed: #7a7a7a;
   --joint-revolute: #2a9d8f;
   --joint-slider: #d1495b;
-  --shadow-segment: 0 1px 2px rgba(0,0,0,0.4);
-  --shadow-card: 0 4px 16px rgba(0,0,0,0.4);
-  --shadow-pop: 0 8px 28px rgba(0,0,0,0.55);
-  --shadow-dock: 0 6px 20px rgba(0,0,0,0.5);
+  --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.4);
+  --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.55);
+  --shadow-dock: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -177,7 +177,7 @@
     --diff-before: #a5aec0;
     --on-diff: #0b1220;
     --diff-context: #7a8498;
-    --scrim: rgba(0,0,0,0.6);
+    --scrim: rgba(0, 0, 0, 0.6);
     --model-printed: #e8902a;
     --model-cut: #c8a878;
     --model-sheet: #b8a070;
@@ -194,10 +194,10 @@
     --joint-fixed: #7a7a7a;
     --joint-revolute: #2a9d8f;
     --joint-slider: #d1495b;
-    --shadow-segment: 0 1px 2px rgba(0,0,0,0.4);
-    --shadow-card: 0 4px 16px rgba(0,0,0,0.4);
-    --shadow-pop: 0 8px 28px rgba(0,0,0,0.55);
-    --shadow-dock: 0 6px 20px rgba(0,0,0,0.5);
+    --shadow-segment: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.4);
+    --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.55);
+    --shadow-dock: 0 6px 20px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -265,10 +265,46 @@
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
-.eyebrow { font-family: var(--font-sans); font-size: 0.6875rem; line-height: 1rem; font-weight: 600; letter-spacing: 0.06em; }
-.caption { font-family: var(--font-sans); font-size: 0.75rem; line-height: 1rem; font-weight: 400; }
-.body { font-family: var(--font-sans); font-size: 0.8125rem; line-height: 1.125rem; font-weight: 400; }
-.body-strong { font-family: var(--font-sans); font-size: 0.8125rem; line-height: 1.125rem; font-weight: 600; }
-.title { font-family: var(--font-sans); font-size: 1rem; line-height: 1.375rem; font-weight: 600; }
-.heading { font-family: var(--font-sans); font-size: 1.125rem; line-height: 1.5rem; font-weight: 600; }
-.mono { font-family: var(--font-mono); font-size: 0.75rem; line-height: 1rem; font-weight: 400; }
+.eyebrow {
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 400;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 400;
+}
+.body-strong {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 600;
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+}
+.heading {
+  font-family: var(--font-sans);
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 400;
+}

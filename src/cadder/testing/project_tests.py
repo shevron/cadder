@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from cadder.assembly import Assembly, AssemblyCheck, BondedCheck
-from cadder.assembly.bonded import covering_checks
+from cadder.assembly.bonded import covering_checks, joint_labels
 from cadder.bom import bom
 from cadder.cad import union
 from cadder.layout import pack
@@ -177,10 +177,10 @@ def test_bonded_check_members_are_registered_and_bonds_touch_both(
         assert parts.get(part.name) == part, f"{part.name} is not the registered part"
     json.dumps(bonded.to_dict())
     placed = _placed(bonded)
-    for bond in bonded.bonds:
+    for bond, label in zip(bonded.bonds, joint_labels(bonded.bonds), strict=True):
         for member in (bond.first, bond.second):
             shared = shared_volumes(placed[member], [bond.region.solid()])[0]
-            assert shared > OVERLAP, f"bond {bond.first}-{bond.second}: {member}"
+            assert shared > OVERLAP, f"bond {label}: {member}"
 
 
 def test_bonded_region_touches_a_member(bonded: BondedCheck, bonded_region: Region) -> None:

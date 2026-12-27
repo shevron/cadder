@@ -11,7 +11,7 @@ import textwrap
 from collections.abc import Callable, Mapping, Sequence
 
 from cadder.cutplan.model import Bar, CutPlan, GroupPlan, Sheet
-from cadder.cutplan.report import kerf_text, leftover_text, mm, shares, sheet_steps
+from cadder.cutplan.report import kerf_text, leftover_text, mm, shares, sheet_steps, uncut_text
 from cadder.drawing import SvgDrawing, pdf_bytes, stroke
 from cadder.miters import Miter, describe
 from cadder.outlines import Outline
@@ -129,7 +129,11 @@ def _summary_pages(plan: CutPlan, width: float, height: float) -> list[SvgDrawin
             sheet.text(_MARGIN, top, leftover_text(kept))
             top += 5
         top += 4
-    for heading, items in (("Problems", plan.problems), ("Notes", plan.notes)):
+    for heading, items in (
+        ("Not cut", [uncut_text(line) for line in plan.uncut]),
+        ("Problems", plan.problems),
+        ("Notes", plan.notes),
+    ):
         if items:
             sheet.text(_MARGIN, top, heading, 4.5)
             top += 6
@@ -221,14 +225,18 @@ def _bar_pages(group: GroupPlan, width: float, height: float) -> list[SvgDrawing
 
 
 def _cuts_text(bar: Bar) -> list[str]:
-    """Where to cut, from the left end, as lines of text: ``"1: 780 · 2: 1 563 ..."``."""
+    """Where to cut, from the left end, as lines of text: ``"1: 780   2: 1563 ..."``; if they are not made
+    from the left, each from the end of the piece it divides: ``"2: 780 of the 1497"``."""
     if not bar.cuts:
         return ["No cut: the piece is the whole bar"]
     words = []
     for cut in bar.cuts:
         notes = [*([f"{cut.angle_deg:g}°"] if cut.angle_deg else []), *(["shared"] if cut.shared else [])]
-        words.append(f"{cut.number}: {mm(cut.at_mm)}" + (f" ({', '.join(notes)})" if notes else ""))
+        at = mm(cut.at_mm) if bar.from_the_left else f"{mm(cut.offset_mm)} of the {mm(cut.piece_length_mm)}"
+        words.append(f"{cut.number}: {at}" + (f" ({', '.join(notes)})" if notes else ""))
     lines = ["Cut at (mm from the left end, on the waste side of the mark): "]
+    if not bar.from_the_left:
+        lines = ["Cut in this order (mm from the left end of the piece named, on the waste side of the mark): "]
     if any(cut.shared for cut in bar.cuts):
         lines = [
             "A shared cut ends a piece and starts the next (parallel faces): mark the long point of the first.",
@@ -271,7 +279,7 @@ def draw_bar(drawing: SvgDrawing, left: float, top_y: float, bar: Bar, count: in
         if angles and x1 - x0 >= 18:
             drawing.text(middle, strip_bottom + 5.5, angles, anchor="middle", size=_SMALL)
     previous = -1e9
-    for cut in bar.cuts:
+    for cut in sorted(bar.cuts, key=lambda each: each.at_mm):
         x = left + scale * cut.at_mm
         drawing.line(x, strip_bottom - 1, x, strip_top + 2, _CUT_COLOR, 0.3)
         if x - previous >= 5:  # numbers that would overlap are left to the list below
@@ -370,6 +378,11 @@ def _sheet_pages(group: GroupPlan, width: float, height: float, shapes: Mapping[
         lines = [
             "Rip: along the sheet's long side. Crosscut: across it.",
             "Each cut divides the piece named; measure from its edge.",
+            *(
+                ["A thick line is a cut that is longer than the saw can make."]
+                if any(c.too_long for c in board.cuts)
+                else []
+            ),
             *([f"First square off {mm(board.trim_mm)} mm from every edge (dashed line)."] if board.trim_mm else []),
             *(
                 [
@@ -469,11 +482,12 @@ def draw_sheet(
             drawing.line(middle_x + 5, arrow_y, middle_x + 3.5, arrow_y + 0.9, "#777", 0.2)
             drawing.line(middle_x + 5, arrow_y, middle_x + 3.5, arrow_y - 0.9, "#777", 0.2)
     for cut in sheet.cuts:
+        thickness = 0.8 if cut.too_long else 0.3
         if cut.axis == "x":
-            drawing.line(at_x(cut.at_mm), at_y(cut.start_mm), at_x(cut.at_mm), at_y(cut.end_mm), _CUT_COLOR, 0.3)
+            drawing.line(at_x(cut.at_mm), at_y(cut.start_mm), at_x(cut.at_mm), at_y(cut.end_mm), _CUT_COLOR, thickness)
             drawing.text(at_x(cut.at_mm) + 0.8, at_y(cut.end_mm) - 2.8, str(cut.number), size=_SMALL)
         else:
-            drawing.line(at_x(cut.start_mm), at_y(cut.at_mm), at_x(cut.end_mm), at_y(cut.at_mm), _CUT_COLOR, 0.3)
+            drawing.line(at_x(cut.start_mm), at_y(cut.at_mm), at_x(cut.end_mm), at_y(cut.at_mm), _CUT_COLOR, thickness)
             drawing.text(at_x(cut.start_mm) + 0.8, at_y(cut.at_mm) + 0.8, str(cut.number), size=_SMALL)
 
 

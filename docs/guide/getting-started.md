@@ -52,6 +52,22 @@ cadder fem bracket --viz            # does the part hold its load?
 cadder diff                         # what changed since the last commit
 ```
 
+### Exporting files
+
+`cadder export [NAMES] --format stl,step` writes parts and assemblies in one or more formats into `export/`:
+
+| Format | Of | File |
+|---|---|---|
+| `stl` | Parts | A mesh, in the position it is printed in, with its lowest corner at the origin |
+| `step` | Parts and assemblies | Exact geometry |
+| `bom` | Assemblies | The bill of materials as CSV |
+
+Without names it exports the assemblies and the parts the project makes, each in those of the formats that fit it:
+STL is for printed parts. A part given by name is written as STL whatever its kind. `cadder stl` and
+`cadder step` do one format each, into `stl/` and `step/`.
+
+### The studio
+
 To see it in 3D, build the studio's page once and start it:
 
 ```bash

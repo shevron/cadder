@@ -19,7 +19,7 @@ UP: Vec3 = (0, 0, 1)
 
 @dataclass(frozen=True)
 class Hardware(PurchasedPart):
-    """A vendor part whose fields are its spec: ``SocketHeadScrew(5, 42)``.
+    """A vendor part whose fields are its spec: ``Bearing(8, 22, 7)``.
 
     A subclass gives its fields and the three bill-of-materials hooks: :meth:`bom_name` (what to
     buy: "ISO 4762 SHCS M5x16"), :meth:`bom_description` and :meth:`ipn_parts` (the IPN's

@@ -35,7 +35,11 @@ function readPalette(): Palette {
     viewport: token("--viewport"),
     selection: token("--model-selection"),
     outline: token("--model-selection-edge"),
-    lights: { sky: token("--scene-light-sky"), ground: token("--scene-light-ground"), key: token("--scene-light-key") },
+    lights: {
+      sky: token("--scene-light-sky"),
+      ground: token("--scene-light-ground"),
+      key: token("--scene-light-key"),
+    },
     edges: token("--ink"),
     check: token("--accent"), // a connection that is only checked, not made
     kinds: {
@@ -62,7 +66,10 @@ function tintedMaterial(material: THREE.MeshStandardMaterial, tint: { value: THR
     shader.uniforms.uTint = tint;
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\nuniform vec3 uTint;`)
-      .replace("#include <color_fragment>", `#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uTint, ${SELECTION_TINT.toFixed(2)});`);
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, uTint, ${SELECTION_TINT.toFixed(2)});`,
+      );
   };
   material.customProgramCacheKey = () => "cadder-selected";
 }
@@ -92,13 +99,19 @@ function outlineGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   const position = geometry.getAttribute("position") as THREE.BufferAttribute;
   const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
   const sums = new Map<string, THREE.Vector3>();
-  const key = (i: number) => `${Math.round(position.getX(i) * 1000)},${Math.round(position.getY(i) * 1000)},${Math.round(position.getZ(i) * 1000)}`;
+  const key = (i: number) =>
+    `${Math.round(position.getX(i) * 1000)},${Math.round(position.getY(i) * 1000)},${Math.round(position.getZ(i) * 1000)}`;
   for (let i = 0; i < position.count; i++) {
     const sum = sums.get(key(i)) ?? new THREE.Vector3();
     sums.set(key(i), sum.add(new THREE.Vector3(normal.getX(i), normal.getY(i), normal.getZ(i))));
   }
   const smooth = new Float32Array(position.count * 3);
-  for (let i = 0; i < position.count; i++) sums.get(key(i))!.normalize().toArray(smooth, i * 3);
+  for (let i = 0; i < position.count; i++) {
+    sums
+      .get(key(i))!
+      .normalize()
+      .toArray(smooth, i * 3);
+  }
   const hull = new THREE.BufferGeometry();
   hull.setAttribute("position", position);
   hull.setAttribute("smoothNormal", new THREE.BufferAttribute(smooth, 3));
@@ -124,10 +137,22 @@ export interface PickEvent {
 function matrix4(rows: Matrix): THREE.Matrix4 {
   const m = new THREE.Matrix4();
   m.set(
-    rows[0][0], rows[0][1], rows[0][2], rows[0][3],
-    rows[1][0], rows[1][1], rows[1][2], rows[1][3],
-    rows[2][0], rows[2][1], rows[2][2], rows[2][3],
-    0, 0, 0, 1,
+    rows[0][0],
+    rows[0][1],
+    rows[0][2],
+    rows[0][3],
+    rows[1][0],
+    rows[1][1],
+    rows[1][2],
+    rows[1][3],
+    rows[2][0],
+    rows[2][1],
+    rows[2][2],
+    rows[2][3],
+    0,
+    0,
+    0,
+    1,
   );
   return m;
 }
@@ -150,7 +175,11 @@ export class Viewer {
   private readonly sky = new THREE.HemisphereLight(palette.lights.sky, palette.lights.ground, 1.6);
   private readonly sun = new THREE.DirectionalLight(palette.lights.key, 1.6);
   private readonly outlineGeometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
-  private readonly edgeMaterial = new THREE.LineBasicMaterial({ color: palette.edges, transparent: true, opacity: 0.45 });
+  private readonly edgeMaterial = new THREE.LineBasicMaterial({
+    color: palette.edges,
+    transparent: true,
+    opacity: 0.45,
+  });
   private readonly meshData = new Map<string, Promise<MeshData>>();
   private readonly geometries = new Map<string, THREE.BufferGeometry>();
   private readonly edgeGeometries = new Map<THREE.BufferGeometry, THREE.EdgesGeometry>();
@@ -175,6 +204,8 @@ export class Viewer {
   private overlayToken = 0;
   onPick: (event: PickEvent | null) => void = () => {};
   onProgress: (loaded: number, total: number) => void = () => {};
+  /** Every mesh of the scene was fetched, or failed. */
+  onLoaded: (scene: SceneData) => void = () => {};
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -229,8 +260,12 @@ export class Viewer {
     this.sky.groundColor.set(palette.lights.ground);
     this.sun.color.set(palette.lights.key);
     this.edgeMaterial.color.set(palette.edges);
-    if (JSON.stringify(palette.kinds) !== kinds) this.setScene(this.data); // the parts' own colors
-    else this.updateOverlay();
+    if (JSON.stringify(palette.kinds) !== kinds) {
+      // the parts' own colors
+      this.setScene(this.data);
+    } else {
+      this.updateOverlay();
+    }
   }
 
   /** Where the part handles for the overlay come from (the store's part information). */
@@ -269,6 +304,11 @@ export class Viewer {
         }),
       );
     }
+    void Promise.allSettled(pending).then(() => {
+      if (this.data === data) {
+        this.onLoaded(data);
+      }
+    });
     this.applyStyles();
     this.updateOverlay();
     if (fit || !sameScene || !this.fitted) {
@@ -291,7 +331,9 @@ export class Viewer {
 
   /** Hide the parts at these node paths (a new set for every change). */
   setHidden(paths: ReadonlySet<string>): void {
-    if (paths === this.hidden) return;
+    if (paths === this.hidden) {
+      return;
+    }
     this.hidden = paths;
     this.applyStyles();
     this.updateOverlay();
@@ -300,7 +342,11 @@ export class Viewer {
   setOptions(options: Partial<ViewOptions>): void {
     const before = this.options;
     this.options = { ...this.options, ...options };
-    if (before.edges !== this.options.edges) for (const mesh of this.meshes.values()) this.applyEdges(mesh);
+    if (before.edges !== this.options.edges) {
+      for (const mesh of this.meshes.values()) {
+        this.applyEdges(mesh);
+      }
+    }
     this.applySection();
     this.applyStyles();
     if (before.showHandles !== this.options.showHandles || before.showConnections !== this.options.showConnections) {
@@ -318,7 +364,9 @@ export class Viewer {
   setInsets(left: number, right: number, top = 0): void {
     this.insets = [left, right, top];
     this.applyView();
-    if (this.untouched) this.fit();
+    if (this.untouched) {
+      this.fit();
+    }
   }
 
   /** Where the axis helper is drawn (its top left corner, in CSS pixels) and how big; hidden on a phone. */
@@ -334,8 +382,11 @@ export class Viewer {
   private applyView(): void {
     const [left, right, top] = this.insets;
     const { clientWidth: width, clientHeight: height } = this.host;
-    if (!width || !height || (!left && !right && !top)) this.camera.clearViewOffset();
-    else this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
+    if (!width || !height || (!left && !right && !top)) {
+      this.camera.clearViewOffset();
+    } else {
+      this.camera.setViewOffset(width, height, (right - left) / 2, -top / 2, width, height);
+    }
     this.camera.updateProjectionMatrix();
   }
 
@@ -349,15 +400,33 @@ export class Viewer {
   /** Point the camera at the selection (or everything), leaving out what is not drawn. */
   fit(): void {
     const box = new THREE.Box3();
-    for (const mesh of this.selectedMeshes()) if (mesh.visible) box.expandByObject(mesh);
-    if (box.isEmpty()) for (const mesh of this.meshes.values()) if (mesh.visible) box.expandByObject(mesh);
-    if (box.isEmpty()) box.setFromObject(this.model);
-    if (box.isEmpty()) return;
+    for (const mesh of this.selectedMeshes()) {
+      if (mesh.visible) {
+        box.expandByObject(mesh);
+      }
+    }
+    if (box.isEmpty()) {
+      for (const mesh of this.meshes.values()) {
+        if (mesh.visible) {
+          box.expandByObject(mesh);
+        }
+      }
+    }
+    if (box.isEmpty()) {
+      box.setFromObject(this.model);
+    }
+    if (box.isEmpty()) {
+      return;
+    }
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
-    if (direction.lengthSq() === 0) direction.set(0.5, -0.7, 0.5).normalize();
+    if (direction.lengthSq() === 0) {
+      direction.set(0.5, -0.7, 0.5).normalize();
+    }
     // the narrower of the vertical and horizontal fields of view (a tall view is narrow)
-    const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()));
+    const halfFov = Math.atan(
+      Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * Math.min(1, this.freeAspect()),
+    );
     const distance = (sphere.radius / Math.sin(halfFov)) * 1.1;
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
@@ -372,7 +441,9 @@ export class Viewer {
   private geometry(partId: string, color: string | null, fallback: string): Promise<THREE.BufferGeometry> {
     const key = `${partId}|${color ?? ""}|${fallback}`;
     const known = this.geometries.get(key);
-    if (known) return Promise.resolve(known);
+    if (known) {
+      return Promise.resolve(known);
+    }
     let data = this.meshData.get(partId);
     if (!data) {
       data = api.mesh(partId);
@@ -389,17 +460,23 @@ export class Viewer {
   /** Forget the cached meshes (the sources changed). */
   clearCache(): void {
     this.meshData.clear();
-    for (const geometry of this.geometries.values()) geometry.dispose();
+    for (const geometry of this.geometries.values()) {
+      geometry.dispose();
+    }
     this.geometries.clear();
     this.edgeGeometries.clear();
-    for (const hull of this.outlineGeometries.values()) hull.dispose();
+    for (const hull of this.outlineGeometries.values()) {
+      hull.dispose();
+    }
     this.outlineGeometries.clear();
   }
 
   /** A mesh's children: its edge lines when "Edges" is on, and the selected parts' outline. */
   private applyEdges(mesh: THREE.Mesh): void {
     mesh.clear();
-    if (!mesh.geometry.getAttribute("position")) return;
+    if (!mesh.geometry.getAttribute("position")) {
+      return;
+    }
     if (this.options.edges) {
       let edges = this.edgeGeometries.get(mesh.geometry);
       if (!edges) {
@@ -424,13 +501,21 @@ export class Viewer {
 
   private selectedMeshes(): THREE.Mesh[] {
     const found: THREE.Mesh[] = [];
-    for (const [path, mesh] of this.meshes) if (this.isSelected(path)) found.push(mesh);
+    for (const [path, mesh] of this.meshes) {
+      if (this.isSelected(path)) {
+        found.push(mesh);
+      }
+    }
     return found;
   }
 
   private isSelected(path: string): boolean {
-    if (this.highlight.size) return this.highlight.has(path);
-    if (!this.selection) return false;
+    if (this.highlight.size) {
+      return this.highlight.has(path);
+    }
+    if (!this.selection) {
+      return false;
+    }
     return path === this.selection || path.startsWith(this.selection + "/");
   }
 
@@ -440,11 +525,8 @@ export class Viewer {
       const selected = this.isSelected(path);
       mesh.visible = !this.hidden.has(path) && !(this.options.isolate && anySelected && !selected);
       this.applyEdges(mesh);
-      mesh.material = selected
-        ? this.materials.selected
-        : this.options.ghost && anySelected
-          ? this.materials.ghost
-          : this.materials.normal;
+      const others = this.options.ghost && anySelected ? this.materials.ghost : this.materials.normal;
+      mesh.material = selected ? this.materials.selected : others;
     }
   }
 
@@ -466,23 +548,36 @@ export class Viewer {
 
   private updateOverlay(): void {
     const current = ++this.overlayToken;
-    for (const child of [...this.overlay.children]) removeLabels(child);
+    for (const child of this.overlay.children) {
+      removeLabels(child);
+    }
     this.overlay.clear();
     const data = this.data;
-    if (!data) return;
+    if (!data) {
+      return;
+    }
     const node = findNode(data.root, this.selection);
-    if (node && [...walkParts(node)].every((part) => this.hidden.has(part.path))) return; // nothing to mark
+    if (node && [...walkParts(node)].every((part) => this.hidden.has(part.path))) {
+      // nothing to mark
+      return;
+    }
     const size = this.markerSize();
     if (this.options.showConnections && node && (this.selection !== "" || node.kind === "part")) {
       for (const connection of data.connections) {
-        if (touches(connection, this.selection)) this.overlay.add(connectionMarker(connection, size));
+        if (touches(connection, this.selection)) {
+          this.overlay.add(connectionMarker(connection, size));
+        }
       }
     }
     if (this.options.showHandles && node?.kind === "part" && node.part) {
       const placement = matrix4(node.placement);
       void this.handlesFor(node.part).then((handles) => {
-        if (current !== this.overlayToken) return;
-        for (const found of handles) this.overlay.add(handleMarker(found, placement, size));
+        if (current !== this.overlayToken) {
+          return;
+        }
+        for (const found of handles) {
+          this.overlay.add(handleMarker(found, placement, size));
+        }
       });
     }
   }
@@ -490,8 +585,14 @@ export class Viewer {
   private markerSize(): number {
     const node = this.data ? findNode(this.data.root, this.selection) : null;
     const box = new THREE.Box3();
-    if (node) for (const mesh of this.selectedMeshes()) box.expandByObject(mesh);
-    if (box.isEmpty()) box.setFromObject(this.model);
+    if (node) {
+      for (const mesh of this.selectedMeshes()) {
+        box.expandByObject(mesh);
+      }
+    }
+    if (box.isEmpty()) {
+      box.setFromObject(this.model);
+    }
     const size = box.isEmpty() ? 50 : box.getSize(new THREE.Vector3()).length();
     return THREE.MathUtils.clamp(size * 0.08, 2, 40);
   }
@@ -501,16 +602,22 @@ export class Viewer {
   private down: { x: number; y: number } | null = null;
 
   private pointerDown(event: PointerEvent): void {
-    if (this.helper.animating) return;
+    if (this.helper.animating) {
+      return;
+    }
     this.down = { x: event.clientX, y: event.clientY };
   }
 
   private pointerUp(event: PointerEvent): void {
     const down = this.down;
     this.down = null;
-    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4 || event.button !== 0) return;
+    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4 || event.button !== 0) {
+      return;
+    }
     const rect = this.renderer.domElement.getBoundingClientRect();
-    if (this.axis.visible && this.helper.handleClick(event)) return;
+    if (this.axis.visible && this.helper.handleClick(event)) {
+      return;
+    }
     const pointer = new THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
@@ -535,16 +642,22 @@ export class Viewer {
     this.outlinePx.value.set((2 * OUTLINE_PX) / width, (2 * OUTLINE_PX) / height);
     this.camera.aspect = width / height;
     this.applyView();
-    if (this.untouched) this.fit();
+    if (this.untouched) {
+      this.fit();
+    }
   }
 
   private render(): void {
     const delta = this.clock.getDelta();
-    if (this.helper.animating) this.helper.update(delta);
+    if (this.helper.animating) {
+      this.helper.update(delta);
+    }
     this.controls.update();
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    if (this.axis.visible) this.helper.render(this.renderer);
+    if (this.axis.visible) {
+      this.helper.render(this.renderer);
+    }
     this.labels.render(this.scene, this.camera);
   }
 }
@@ -556,13 +669,13 @@ function buildGeometry(mesh: MeshData, color: string | null, fallback: string): 
   const positions = new Float32Array(triangles * 9);
   const colors = new Float32Array(triangles * 9);
   const base = new THREE.Color(color ?? fallback);
-  const palette: THREE.Color[] = [];
+  const shades: THREE.Color[] = [];
   for (let i = 0; i < mesh.palette.length / 4; i++) {
     const r = mesh.palette[i * 4];
-    palette.push(color !== null || r < 0 ? base : new THREE.Color(r, mesh.palette[i * 4 + 1], mesh.palette[i * 4 + 2]));
+    shades.push(color !== null || r < 0 ? base : new THREE.Color(r, mesh.palette[i * 4 + 1], mesh.palette[i * 4 + 2]));
   }
   for (let t = 0; t < triangles; t++) {
-    const shade = palette[mesh.faceColors[t]] ?? base;
+    const shade = shades[mesh.faceColors[t]] ?? base;
     for (let k = 0; k < 3; k++) {
       const v = mesh.indices[t * 3 + k];
       positions.set(mesh.positions.subarray(v * 3, v * 3 + 3), (t * 3 + k) * 3);
@@ -578,14 +691,22 @@ function buildGeometry(mesh: MeshData, color: string | null, fallback: string): 
 }
 
 function* walkParts(node: NodeData): Generator<NodeData> {
-  if (node.kind === "part" && node.part) yield node;
-  for (const child of node.children ?? []) yield* walkParts(child);
+  if (node.kind === "part" && node.part) {
+    yield node;
+  }
+  for (const child of node.children ?? []) {
+    yield* walkParts(child);
+  }
 }
 
 function findNode(root: NodeData, path: string): NodeData | null {
-  if (root.path === path) return root;
+  if (root.path === path) {
+    return root;
+  }
   for (const child of root.children ?? []) {
-    if (path === child.path || path.startsWith(child.path + "/")) return findNode(child, path);
+    if (path === child.path || path.startsWith(child.path + "/")) {
+      return findNode(child, path);
+    }
   }
   return null;
 }
@@ -605,7 +726,9 @@ function label(text: string, className: string): CSS2DObject {
 
 function removeLabels(object: THREE.Object3D): void {
   object.traverse((child) => {
-    if (child instanceof CSS2DObject) child.element.remove();
+    if (child instanceof CSS2DObject) {
+      child.element.remove();
+    }
   });
 }
 

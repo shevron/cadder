@@ -8,10 +8,9 @@ import "./wa-theme.css";
 import "./style.css";
 import "./ui.css";
 import "./shell.css";
-import "./changes";
 import "./theme";
 
-import type { CadderChanges } from "./changes";
+import { CadderChanges } from "./changes";
 import { type DiffData, DiffStore, revisionName } from "./diff";
 
 function embedded(): DiffData | null {
@@ -23,11 +22,13 @@ function embedded(): DiffData | null {
 }
 
 const data = embedded();
-if (data) document.title = `Design diff: ${revisionName(data.a)} → ${revisionName(data.b)}`;
+if (data) {
+  document.title = `Design diff: ${revisionName(data.a)} → ${revisionName(data.b)}`;
+}
 const header = document.createElement("header");
 header.className = "topbar";
 header.innerHTML = `<span class="brand">cadder</span><span class="project">design diff</span>`;
-const changes = document.createElement("cadder-changes") as CadderChanges;
+const changes = new CadderChanges();
 changes.className = "workspace";
 changes.store = new DiffStore(data);
 document.body.append(header, changes);

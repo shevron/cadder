@@ -1,5 +1,6 @@
 """Print plates: packing, the plate meshes and STLs, the zip and the ``plates`` command."""
 
+import dataclasses
 import io
 import struct
 import zipfile
@@ -8,6 +9,7 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
+from cadder.assembly import Assembly
 from cadder.cli import make_app
 from cadder.layout import (
     Layout,
@@ -24,6 +26,7 @@ from cadder.layout import (
 from cadder.project import load_project
 
 PROJECT = load_project("demo.project:PROJECT")
+PLATE = PROJECT.parts()["plate"]
 
 
 def _gaps_ok(layout: Layout) -> bool:
@@ -133,3 +136,13 @@ def test_plates_command_writes_plates(tmp_path):
     result = CliRunner().invoke(make_app(PROJECT), ["plates", "slide", "--bed", "5x5", "--out", str(tmp_path)])
     assert result.exit_code == 1 and "Too big" in result.output
     assert not (tmp_path / "plate_1.stl").exists()  # the old plates are gone
+
+
+def test_plates_command_without_printed_parts_writes_nothing(tmp_path):
+    bare = Assembly(name="bare", description="Only a plate cut from sheet", define=lambda asm: asm.ground(PLATE))
+    project = dataclasses.replace(PROJECT, assemblies=lambda: {"bare": bare})
+    out = tmp_path / "plates"
+    result = CliRunner().invoke(make_app(project), ["plates", "bare", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    assert "no printed parts" in result.output
+    assert not out.exists()

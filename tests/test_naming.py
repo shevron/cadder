@@ -1,6 +1,7 @@
 """Names, descriptions and IPNs of parts in a bill of materials."""
 
 import csv
+import dataclasses
 import io
 
 import pytest
@@ -34,15 +35,15 @@ def test_an_ipn_is_ascii_segments():
 
 
 def test_standard_parts_generate_their_name_description_and_ipn():
-    screw = SocketHeadScrew(5, 16, "A2").bom_entry()
+    screw = SocketHeadScrew.iso4762(5, 16, "A2").bom_entry()
     assert screw.name == "ISO 4762 SHCS M5x16 A2"
     assert screw.description == "ISO 4762 socket-head cap screw, M5x16 mm, A2 stainless steel"
     assert screw.ipn == "COTS-FAST-SHCS-ISO4762-M5x16-A2"
-    plain = SocketHeadScrew(5, 16).bom_entry()  # no grade: left out everywhere
+    plain = SocketHeadScrew.iso4762(5, 16).bom_entry()  # no grade: left out everywhere
     assert (plain.name, plain.ipn) == ("ISO 4762 SHCS M5x16", "COTS-FAST-SHCS-ISO4762-M5x16")
-    assert SocketHeadScrew(5, 16, "A2") != SocketHeadScrew(5, 16)
-    assert HexNut(3).bom_entry().ipn == "COTS-FAST-NUT-ISO4032-M3"
-    assert Washer(5).bom_entry().ipn == "COTS-FAST-WSH-ISO7089-M5"
+    assert SocketHeadScrew.iso4762(5, 16, "A2") != SocketHeadScrew.iso4762(5, 16)
+    assert HexNut.iso4032(3).bom_entry().ipn == "COTS-FAST-NUT-ISO4032-M3"
+    assert Washer.iso7089(5).bom_entry().ipn == "COTS-FAST-WSH-ISO7089-M5"
     assert TNut(5).bom_entry().ipn == "COTS-FAST-TNUT-VSLOT20-M5"
     assert B608.bom_entry().ipn == "COTS-BRNG-608"
     assert Nema17().bom_entry().ipn == "COTS-MOTR-NEMA17-L39.2"
@@ -76,8 +77,9 @@ def test_a_one_off_part_gives_its_own_strings_and_they_win_over_the_generated_on
     assert (entry.name, entry.description, entry.ipn, entry.mpn) == ("Pen M2x8", "Pin", "COTS-FAST-PEN", "A-1")
     bare = PurchasedPart(name="psu", description="Supply", builder=lambda: cube(1)).bom_entry()
     assert (bare.name, bare.ipn) == ("PSU", "VEND-PSU")
-    assert SocketHeadScrew(3, 8, bom=BomInfo(ipn="X-1")).bom_entry().ipn == "X-1"
-    assert SocketHeadScrew(3, 8, bom=BomInfo(name="Mine")).name == "Mine"
+    screw = SocketHeadScrew.iso4762(3, 8)
+    assert dataclasses.replace(screw, bom=BomInfo(ipn="X-1")).bom_entry().ipn == "X-1"
+    assert dataclasses.replace(screw, bom=BomInfo(name="Mine")).name == "Mine"
 
 
 def test_a_mirrored_part_has_its_own_ipn():

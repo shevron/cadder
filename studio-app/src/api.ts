@@ -21,6 +21,7 @@ export interface PartLabel {
   kind: PartKind;
   description: string;
   fields: Record<string, unknown>;
+  downloads: DownloadFormat[];
 }
 
 /** A bill of materials (cadder.bom.Bom.to_dict): the assembly's parts with sub-assemblies included. */
@@ -59,10 +60,9 @@ export interface ProjectData {
   root_assembly: string | null; // the assembly that is the whole project, if the project names it
   assembly_trees: AssemblyTreeData[]; // the assemblies no other one holds, as trees (the root's first)
   settings: { bed_mm: [number, number]; height_mm: number | null };
-  downloads: { part: DownloadFormat[]; assembly: DownloadFormat[] };
 }
 
-/** A file format the server offers (cadder.studio.downloads). */
+/** A file format the server offers for a part or an assembly (cadder.formats). */
 export interface DownloadFormat {
   key: string;
   label: string;
@@ -79,6 +79,7 @@ export interface NodeData {
   color?: string | null;
   description?: string;
   part?: string;
+  downloads?: DownloadFormat[]; // an assembly's (a part's are in its label)
   children?: NodeData[];
 }
 
@@ -130,11 +131,18 @@ export interface PartInfo extends PartLabel {
   source: { module: string | null; file: string | null; line: number | null } | null;
   handles: HandleData[];
   registered: boolean;
-  stl: boolean;
   material?: string;
   mass_g?: number;
   profile?: string;
   build_direction?: number[];
+}
+
+/** An assembly's size, mass and materials (scene.assembly_info); reference geometry doesn't count. */
+export interface AssemblyInfo {
+  bbox: [number[], number[]] | null; // in the assembly's own frame (null: no geometry)
+  mass_g: number | null; // of the parts whose density is known (null: there are none)
+  unweighed: number; // how many parts have no known density
+  materials: string[];
 }
 
 /** A part on a print plate: its footprint's corner at x, y on the bed (mm), turned 90° or not. */
@@ -228,10 +236,15 @@ export class ApiError extends Error {
   }
 }
 
+/** What went wrong, in words: a caught value's message. */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function request(url: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(url, init);
   if (!response.ok) {
-    let detail = response.statusText;
+    let detail: unknown = response.statusText;
     try {
       detail = (await response.json()).detail ?? detail;
     } catch {
@@ -242,7 +255,8 @@ async function request(url: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
-async function json<T>(url: string, init?: RequestInit): Promise<T> {
+/** The JSON answer of the server at `url`; an ApiError if it fails. */
+export async function json<T>(url: string, init?: RequestInit): Promise<T> {
   return (await request(url, init)).json() as Promise<T>;
 }
 
@@ -250,10 +264,16 @@ export const api = {
   project: () => json<ProjectData>("api/project"),
   assembly: (name: string, values: Record<string, number>) =>
     json<SceneData>(`api/assembly/${encodeURIComponent(name)}?values=${encodeURIComponent(JSON.stringify(values))}`),
+  assemblyInfo: (name: string, values: Record<string, number>, path: string) =>
+    json<AssemblyInfo>(
+      `api/assembly/${encodeURIComponent(name)}/info?${new URLSearchParams({ values: JSON.stringify(values), path })}`,
+    ),
   part: (id: string) => json<PartInfo>(`api/part/${encodeURIComponent(id)}`),
-  mesh: async (id: string) => decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
+  mesh: async (id: string) =>
+    decodeMesh(await (await request(`api/part/${encodeURIComponent(id)}/mesh`)).arrayBuffer()),
   plates: (query: PlatesQuery) => json<PlatesData>(platesUrl(query, "plates")),
-  fem: (id: string, geometry: boolean) => json<FemState>(`api/part/${encodeURIComponent(id)}/fem?geometry=${geometry}`),
+  fem: (id: string, geometry: boolean) =>
+    json<FemState>(`api/part/${encodeURIComponent(id)}/fem?geometry=${geometry}`),
   femJob: () => json<FemJobData>("api/fem"),
   startFem: (name: string) => json<FemJobData>(`api/fem/${encodeURIComponent(name)}`, { method: "POST" }),
   status: () => json<StatusData>("api/status"),
@@ -270,7 +290,8 @@ export async function fetchFile(url: string): Promise<{ name: string; blob: Blob
 }
 
 /** Where to download a part as a file of the format `key`. */
-export const partDownloadUrl = (id: string, key: string) => `api/part/${encodeURIComponent(id)}/download/${encodeURIComponent(key)}`;
+export const partDownloadUrl = (id: string, key: string) =>
+  `api/part/${encodeURIComponent(id)}/download/${encodeURIComponent(key)}`;
 
 /** A file of a part's official FEM result (a picture, report.md); `version` busts the cache. */
 export const femFileUrl = (name: string, path: string, version = "") =>
@@ -283,7 +304,9 @@ export function platesUrl(query: PlatesQuery, file: "plates" | "plates.zip"): st
     bed: query.bed.join("x"),
     gap: String(query.gap),
   });
-  if (query.height !== null) search.set("height", String(query.height));
+  if (query.height !== null) {
+    search.set("height", String(query.height));
+  }
   return `api/assembly/${encodeURIComponent(query.name)}/${file}?${search}`;
 }
 
@@ -304,7 +327,9 @@ export interface MeshData {
 /** Decode the server's binary mesh (scene.mesh_bytes). */
 export function decodeMesh(buffer: ArrayBuffer): MeshData {
   const magic = new TextDecoder().decode(new Uint8Array(buffer, 0, 4));
-  if (magic !== "CDM1") throw new Error(`not a cadder mesh (${magic})`);
+  if (magic !== "CDM1") {
+    throw new Error(`not a cadder mesh (${magic})`);
+  }
   const [vertices, triangles, colors] = new Uint32Array(buffer, 4, 3);
   let offset = 16;
   const positions = new Float32Array(buffer, offset, vertices * 3);

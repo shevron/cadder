@@ -14,6 +14,7 @@ change them (`Project.outputs`), and most commands take `--out`.
 | [`check`](#check) | Run the design checks and print the project's key numbers. |
 | [`stl`](#stl) | Export the printed parts to STL, into stl/. |
 | [`step`](#step) | Export parts and assemblies to STEP, into step/. |
+| [`export`](#export) | Export parts and assemblies in one or more formats, into export/. |
 | [`render`](#render) | Render parts and assemblies to PNG, into renders/. |
 | [`part`](#part) | Show a part's print profile, material and FEM properties. |
 | [`fem`](#fem) | FEM check of parts, bonded checks and assembly checks (needs the fem extra and `fem-setup`). |
@@ -71,6 +72,22 @@ The files have exact surfaces, names, face colors and placements, and one shape 
 | `--out <path>` | Output folder. |  |
 | `--print-frame`, `--no-print-frame` | Export parts as they are printed (default: their model frame). |  |
 
+## `export`
+
+```text
+cadder export [OPTIONS] [names]...
+```
+
+Export parts and assemblies in one or more formats, into export/.
+
+Without names, everything is written in those of the formats that fit it: an STL only for printed parts. A part given by name is written in any format a part has. These are the files of the studio's Download menu.
+
+| Argument or option | What it does | Default |
+|---|---|---|
+| `names...` | Part or assembly names (default: the assemblies and the made parts). |  |
+| `--format <str>` | Formats, separated by commas: stl, step, bom (assemblies only). |  |
+| `--out <path>` | Output folder. |  |
+
 ## `render`
 
 ```text
@@ -84,6 +101,8 @@ Render parts and assemblies to PNG, into renders/.
 | `names...` | Part or assembly names (default: all). |  |
 | `--out <path>` | Output folder. |  |
 | `--inspect`, `--no-inspect` | Render all views (iso, rear iso, front, rear, left, right, top) to renders/inspect/. |  |
+| `--at X,Y,Z` | Close-ups of the spot round this point of one part or assembly (mm, in its model frame), cut out and with its edges drawn, in all views to renders/inspect/. Repeat it for more spots. |  |
+| `--size <float>` | Side of the cube that --at shows, in mm (default: 30). |  |
 
 ## `part`
 
@@ -208,7 +227,7 @@ cadder plates [OPTIONS] {assembly}
 
 Lay out an assembly's printed parts on print beds: one STL per plate and parts.txt.
 
-Each material and print profile gets plates of its own. The files go into plates/\<assembly\>/. Exits with 1 if a part doesn't fit the printer.
+Each material and print profile gets plates of its own. The files go into plates/\<assembly\>/. Exits with 1 if a part doesn't fit the printer. Writes nothing for an assembly without printed parts.
 
 Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 
@@ -240,26 +259,34 @@ Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 ## `cutplan`
 
 ```text
-cadder cutplan [OPTIONS] {assembly}
+cadder cutplan [OPTIONS] [assembly]
 ```
 
 Plan how to cut an assembly's parts from stock: what to buy and how to cut it.
 
-Bars cut to length and rectangles cut from sheet (by cuts through the whole sheet, in an order the plan gives). Writes \<assembly\>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/. The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file, which the plan cuts first. With an inventory, \<assembly\>.inventory.toml is the inventory after the plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
+Bars cut to length and rectangles cut from sheet (by cuts through the whole sheet, in an order the plan gives). Writes \<assembly\>.pdf (drawings to print), .txt, .csv (what to buy) and .json into cutplan/. --part and --done plan some of the parts, into \<assembly\>-partial.\*. The stock a project buys is in Project.stock; leftovers from earlier jobs are in its inventory file, which the plan cuts first, by priority; --stock adds more for one plan. With an inventory, \<assembly\>.inventory.toml is the inventory after the plan (--update-inventory writes it over the inventory file). Exits with 1 if some part could not be planned.
 
 Guide: [`bom-and-cut-plans.md`](../guide/bom-and-cut-plans.md).
 
 | Argument or option | What it does | Default |
 |---|---|---|
-| `assembly` | The assembly whose cut parts to plan. |  |
+| `assembly` | The assembly whose cut parts to plan (optional with --request). |  |
+| `--part PART[=COUNT]` | Cut only this part, by IPN or name (repeat for more; no count: all the assembly has). |  |
+| `--done PART[=COUNT]` | Leave out this part, which is cut already (repeat for more). |  |
+| `--request FILE` | Read the request from a JSON file (-: stdin); other options override it. |  |
+| `--name <str>` | Name of the plan and its files (default: ASSEMBLY, or ASSEMBLY-partial for some parts). |  |
 | `--out <path>` | Output folder. |  |
 | `--paper <str>` | Paper of the PDF: a4, a3 or letter (landscape). | `a4` |
 | `--kerf <float>` | The saw's kerf in mm, for all stock (default: each stock's). |  |
-| `--seed <int>` | Seed of the search: the same seed gives the same plan. | `0` |
-| `--effort <int>` | Restarts of the search (more: slower, maybe fewer bars). | `100` |
+| `--seed <int>` | Seed of the search: the same seed gives the same plan (default: 0). |  |
+| `--effort <int>` | Restarts of the search (more: slower, maybe fewer bars; default: 100). |  |
 | `--default-bar <float>` | Length (mm) of bars for stock that Project.stock does not list. |  |
 | `--default-sheet <str>` | Size (LENGTHxWIDTH, mm) of sheets for stock that Project.stock does not list. |  |
-| `--strips`, `--no-strips` | Cut sheets in strips: rip across the sheet, crosscut each strip, trim to width. |  |
+| `--layout LAYOUT` | How sheets are cut: free (any cuts through the whole piece), rip-first (rip the whole sheet, crosscut each strip, trim) or crosscut-first (crosscut the whole sheet, rip each section, trim) (default: Project.cutting, or free). |  |
+| `--order ORDER` | Which cut of a sheet or bar comes first: edge (the pieces come off one by one) or middle-out (halve it, then each half) (default: Project.cutting, or edge). |  |
+| `--max-cut <float>` | The longest cut of a sheet (mm) the saw can make; 0: any (default: Project.cutting). |  |
+| `--stock STOCK=SIZE[*COUNT]` | Stock on hand for this plan, cut first and in the order given: 'Plywood 18 mm=900x800' (along the grain first), or a bar's length (repeat for more). |  |
+| `--buy`, `--no-buy` | Buy what the stock on hand doesn't hold, or list those pieces as not cut. |  |
 | `--inventory <path>` | Leftover stock to cut first (default: Project.inventory). |  |
 | `--update-inventory`, `--no-update-inventory` | Write the inventory as it is after this plan (less what it uses, plus the offcuts it keeps). |  |
 | `--json` | Print the plan as JSON and write nothing. |  |

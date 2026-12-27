@@ -14,7 +14,7 @@ from cadder.part import Part, PartKind, PrintedPart, PurchasedPart
 from demo.materials import LIBRARY, PROFILE
 
 HOLE_X = (5, 15)  #: the sled's and the cover's screw holes, along x
-SCREW = SocketHeadScrew(3, 8)  #: through the 2 mm cover, 6 mm into the sled
+SCREW = SocketHeadScrew.iso4762(3, 8)  #: through the 2 mm cover, 6 mm into the sled
 
 
 def _printed(**fields: object) -> PrintedPart:

@@ -20,34 +20,32 @@ def _check_sizes(what: str, kerf_mm: float, trim_mm: float, min_offcut_mm: float
 
 @dataclass(frozen=True)
 class SheetSize:
-    """A size a sheet is sold in; ``on_hand`` sheets of it are already in the workshop. ``length_mm`` is
-    along the grain (usually the longer side: a leftover may be wider than it is long)."""
+    """A size a sheet is sold in. ``length_mm`` is along the grain (usually the longer side: a leftover
+    may be wider than it is long)."""
 
     length_mm: float
     width_mm: float
     price: float | None = None
-    on_hand: int = 0
 
     def __post_init__(self) -> None:
         if self.length_mm <= 0 or self.width_mm <= 0:
             raise ValueError(f"sheet {self.length_mm:g} × {self.width_mm:g}: sizes must be larger than 0")
-        if self.on_hand < 0 or (self.price is not None and self.price < 0):
-            raise ValueError(f"sheet {self.length_mm:g} × {self.width_mm:g}: price and on_hand can't be negative")
+        if self.price is not None and self.price < 0:
+            raise ValueError(f"sheet {self.length_mm:g} × {self.width_mm:g}: the price can't be negative")
 
 
 @dataclass(frozen=True)
 class BarLength:
-    """A length a bar is sold in; ``on_hand`` bars of it are already in the workshop."""
+    """A length a bar is sold in."""
 
     length_mm: float
     price: float | None = None
-    on_hand: int = 0
 
     def __post_init__(self) -> None:
         if self.length_mm <= 0:
             raise ValueError(f"bar {self.length_mm:g}: the length must be larger than 0")
-        if self.on_hand < 0 or (self.price is not None and self.price < 0):
-            raise ValueError(f"bar {self.length_mm:g}: price and on_hand can't be negative")
+        if self.price is not None and self.price < 0:
+            raise ValueError(f"bar {self.length_mm:g}: the price can't be negative")
 
 
 @dataclass(frozen=True)

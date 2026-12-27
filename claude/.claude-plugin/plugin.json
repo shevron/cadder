@@ -1,6 +1,6 @@
 {
   "name": "cadder",
-  "description": "Sub-agents and skills for CAD projects built on cadder: the independent FEM analyst (fem-analyst), an advisory design reviewer (design-reviewer) and a guide to working in a cadder project (cadder-project)",
+  "description": "Sub-agents and skills for CAD projects built on cadder: the independent FEM analyst (fem-analyst), an advisory design reviewer (design-reviewer), a sheet metal reviewer (sheet-metal-expert) and a guide to working in a cadder project (cadder-project)",
   "homepage": "https://github.com/shevron/cadder",
   "repository": "https://github.com/shevron/cadder",
   "license": "LGPL-3.0-or-later",

@@ -7,7 +7,7 @@ import { storedLayout, type LayoutState } from "./layout";
 import { applyTheme, storedTheme, type Theme } from "./theme";
 import {
   api,
-  ApiError,
+  errorText,
   fetchFile,
   type FemJobData,
   type FemState,
@@ -37,7 +37,18 @@ export interface Settings {
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
-const DEFAULT_SETTINGS: Settings = { bedMm: null, heightMm: null, gapMm: 5, showHandles: true, showConnections: true, edges: false, ghost: false, listHardware: true, theme: "system", ui: storedLayout() };
+const DEFAULT_SETTINGS: Settings = {
+  bedMm: null,
+  heightMm: null,
+  gapMm: 5,
+  showHandles: true,
+  showConnections: true,
+  edges: false,
+  ghost: false,
+  listHardware: true,
+  theme: "system",
+  ui: storedLayout(),
+};
 
 /** Whether a node's parts are drawn: all of them, some, or none. */
 export type Visibility = "shown" | "partly" | "hidden";
@@ -74,6 +85,8 @@ export class Store extends EventTarget {
   femPicture: { name: string; path: string; version: string; pictures: string[] } | null = null;
   /** The hidden parts' node paths by assembly: kept while the page is open, replaced on every change. */
   private hiddenParts = new Map<string, ReadonlySet<string>>();
+  /** By assembly, what the last "show only" hid and what was hidden before it. */
+  private beforeOnly = new Map<string, { only: ReadonlySet<string>; before: ReadonlySet<string> }>();
   private femLoading = new Set<string>();
   private femPolling = false;
   private femEpoch = 0; // counts clearFem(): an answer asked for before is dropped
@@ -100,7 +113,9 @@ export class Store extends EventTarget {
     await this.fromHash();
     void this.pollFem();
     const root = this.project.assembly_trees[0]?.assembly; // the root assembly, or the first top-level one
-    if (this.view.type === "none" && root) this.show({ type: "assembly", name: root });
+    if (this.view.type === "none" && root) {
+      this.show({ type: "assembly", name: root });
+    }
     window.setInterval(() => void this.poll(), 2000);
   }
 
@@ -111,8 +126,9 @@ export class Store extends EventTarget {
 
   select(path: string): void {
     this.highlight = new Set();
-    if (this.view.type === "assembly") this.writeHash(this.view, this.values, path);
-    else {
+    if (this.view.type === "assembly") {
+      this.writeHash(this.view, this.values, path);
+    } else {
       this.selection = path;
       this.downloadError = null;
       this.changed();
@@ -126,49 +142,104 @@ export class Store extends EventTarget {
 
   /** How many of the scene's parts are hidden. */
   hiddenCount(): number {
-    return this.scene && this.hidden.size ? partPaths(this.scene.root).filter((path) => this.hidden.has(path)).length : 0;
+    return this.scene && this.hidden.size
+      ? partPaths(this.scene.root).filter((path) => this.hidden.has(path)).length
+      : 0;
   }
 
   visibility(node: NodeData): Visibility {
-    if (!this.hidden.size) return "shown";
+    if (!this.hidden.size) {
+      return "shown";
+    }
     const paths = partPaths(node);
     const hidden = paths.filter((path) => this.hidden.has(path)).length;
-    return hidden === 0 ? "shown" : hidden === paths.length ? "hidden" : "partly";
+    if (hidden === 0) {
+      return "shown";
+    }
+    return hidden === paths.length ? "hidden" : "partly";
   }
 
   /** Hide a node's parts in the 3D view; show them if they are all hidden. */
   toggleHidden(node: NodeData): void {
-    if (this.view.type !== "assembly") return;
+    if (this.view.type !== "assembly") {
+      return;
+    }
     const hidden = new Set(this.hidden);
     const show = this.visibility(node) === "hidden";
     for (const path of partPaths(node)) {
-      if (show) hidden.delete(path);
-      else hidden.add(path);
+      if (show) {
+        hidden.delete(path);
+      } else {
+        hidden.add(path);
+      }
     }
     this.hiddenParts.set(this.view.name, hidden);
     this.changed();
   }
 
+  /** Whether a node's parts are drawn and no others are. */
+  isOnlyShown(node: NodeData): boolean {
+    if (!this.scene) {
+      return false;
+    }
+    const own = new Set(partPaths(node));
+    return partPaths(this.scene.root).every((path) => this.hidden.has(path) !== own.has(path));
+  }
+
+  /** Show only a node's parts in the 3D view. If that is what is shown, go back to what was hidden
+   * before, or show everything if the parts were hidden one by one. */
+  toggleOnly(node: NodeData): void {
+    if (this.view.type !== "assembly" || !this.scene) {
+      return;
+    }
+    const name = this.view.name;
+    const last = this.beforeOnly.get(name);
+    // going from one node to another keeps what was hidden before the first; any other change since doesn't
+    const before = last?.only === this.hidden ? last.before : null;
+    if (this.isOnlyShown(node)) {
+      this.hiddenParts.set(name, before ?? NONE_HIDDEN);
+      this.beforeOnly.delete(name);
+    } else {
+      const own = new Set(partPaths(node));
+      const only = new Set(partPaths(this.scene.root).filter((path) => !own.has(path)));
+      this.beforeOnly.set(name, { only, before: before ?? this.hidden });
+      this.hiddenParts.set(name, only);
+    }
+    this.changed();
+  }
+
   /** Show every part of the assembly shown again. */
   showAll(): void {
-    if (this.view.type === "assembly") this.hiddenParts.delete(this.view.name);
+    if (this.view.type === "assembly") {
+      this.hiddenParts.delete(this.view.name);
+    }
     this.changed();
   }
 
   highlightPart(partId: string | null): void {
     this.highlight = new Set();
     if (partId && this.scene) {
-      for (const node of walk(this.scene.root)) if (node.part === partId) this.highlight.add(node.path);
+      for (const node of walk(this.scene.root)) {
+        if (node.part === partId) {
+          this.highlight.add(node.path);
+        }
+      }
     }
     this.changed();
   }
 
   setValue(name: string, value: number): void {
-    if (this.view.type !== "assembly") return;
+    if (this.view.type !== "assembly") {
+      return;
+    }
     this.values = { ...this.values, [name]: value };
     this.writeHash(this.view, this.values, this.selection, true);
-    if (this.inFlight) this.dirty = true; // a drag: build the latest value when this one is done
-    else void this.loadScene();
+    if (this.inFlight) {
+      // a drag: build the latest value when this one is done
+      this.dirty = true;
+    } else {
+      void this.loadScene();
+    }
   }
 
   updateSettings(changes: Partial<Settings>): void {
@@ -191,8 +262,14 @@ export class Store extends EventTarget {
 
   /** The current scene's node at a path ("" is the root). */
   nodeAt(path: string): NodeData | null {
-    if (!this.scene) return null;
-    for (const node of walk(this.scene.root)) if (node.path === path) return node;
+    if (!this.scene) {
+      return null;
+    }
+    for (const node of walk(this.scene.root)) {
+      if (node.path === path) {
+        return node;
+      }
+    }
     return null;
   }
 
@@ -208,8 +285,16 @@ export class Store extends EventTarget {
 
   /** What the shown assembly's plates are made with (null: no assembly shown). */
   platesQuery(): PlatesQuery | null {
-    if (this.view.type !== "assembly") return null;
-    return { name: this.view.name, values: this.values, bed: this.bed(), height: this.height(), gap: this.settings.gapMm };
+    if (this.view.type !== "assembly") {
+      return null;
+    }
+    return {
+      name: this.view.name,
+      values: this.values,
+      bed: this.bed(),
+      height: this.height(),
+      gap: this.settings.gapMm,
+    };
   }
 
   /** The plates, if they were laid out for what is shown now. */
@@ -221,22 +306,30 @@ export class Store extends EventTarget {
   /** Lay out the shown assembly's printed parts on print beds. */
   async loadPlates(): Promise<void> {
     const query = this.platesQuery();
-    if (!query) return;
+    if (!query) {
+      return;
+    }
     const key = JSON.stringify(query);
     this.plates = { query: key, data: null, error: null };
     this.changed();
     try {
       const data = await api.plates(query);
-      if (this.plates?.query === key) this.plates = { query: key, data, error: null };
+      if (this.plates?.query === key) {
+        this.plates = { query: key, data, error: null };
+      }
     } catch (error) {
-      if (this.plates?.query === key) this.plates = { query: key, data: null, error: String((error as Error).message ?? error) };
+      if (this.plates?.query === key) {
+        this.plates = { query: key, data: null, error: errorText(error) };
+      }
     }
     this.changed();
   }
 
   /** Fetch a file and have the browser save it. Fetched, not linked: making it can take a while and fail. */
   async download(url: string): Promise<void> {
-    if (this.downloading.has(url)) return;
+    if (this.downloading.has(url)) {
+      return;
+    }
     this.downloading.add(url);
     this.downloadError = null;
     this.changed();
@@ -248,7 +341,7 @@ export class Store extends EventTarget {
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 60_000); // the browser may still be reading it
     } catch (error) {
-      this.downloadError = `The download failed:\n${error instanceof Error ? error.message : String(error)}`;
+      this.downloadError = `The download failed:\n${errorText(error)}`;
     } finally {
       this.downloading.delete(url);
       this.changed();
@@ -257,7 +350,9 @@ export class Store extends EventTarget {
 
   async partInfo(id: string): Promise<PartInfo> {
     const known = this.parts.get(id);
-    if (known) return known;
+    if (known) {
+      return known;
+    }
     const info = await api.part(id);
     this.parts.set(id, info);
     return info;
@@ -266,7 +361,10 @@ export class Store extends EventTarget {
   /** The part's FEM state, or null while it loads (asked for on first use). */
   femState(id: string): FemState | { error: string } | null {
     const known = this.fem.get(id) ?? null;
-    if (!this.femLoading.has(id) && (!known || ("geometry_checked" in known && !known.geometry_checked && !known.geometry_error))) {
+    if (
+      !this.femLoading.has(id) &&
+      (!known || ("geometry_checked" in known && !known.geometry_checked && !known.geometry_error))
+    ) {
       void this.loadFem(id, known !== null);
     }
     return known;
@@ -278,9 +376,13 @@ export class Store extends EventTarget {
     const epoch = this.femEpoch;
     try {
       const state = await api.fem(id, geometry);
-      if (epoch === this.femEpoch) this.fem.set(id, state);
+      if (epoch === this.femEpoch) {
+        this.fem.set(id, state);
+      }
     } catch (error) {
-      if (epoch === this.femEpoch) this.fem.set(id, { error: error instanceof Error ? error.message : String(error) });
+      if (epoch === this.femEpoch) {
+        this.fem.set(id, { error: errorText(error) });
+      }
     } finally {
       this.femLoading.delete(id);
       this.changed();
@@ -304,7 +406,7 @@ export class Store extends EventTarget {
     try {
       this.femJob = await api.startFem(name);
     } catch (error) {
-      this.femJob = { state: "finished", part: name, code: null, output: [String((error as Error).message ?? error)] };
+      this.femJob = { state: "finished", part: name, code: null, output: [errorText(error)] };
     }
     this.changed();
     void this.pollFem();
@@ -312,16 +414,22 @@ export class Store extends EventTarget {
 
   /** Follow the running FEM check; when it ends, ask for the FEM states again. */
   private async pollFem(): Promise<void> {
-    if (this.femPolling) return;
+    if (this.femPolling) {
+      return;
+    }
     this.femPolling = true;
     try {
       for (;;) {
         const job = await api.femJob();
         const ended = this.femJob.state === "running" && job.state !== "running";
         this.femJob = job;
-        if (ended) this.clearFem();
+        if (ended) {
+          this.clearFem();
+        }
         this.changed();
-        if (job.state !== "running") return;
+        if (job.state !== "running") {
+          return;
+        }
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
       }
     } catch {
@@ -392,26 +500,43 @@ export class Store extends EventTarget {
     let hash = "#/";
     if (view.type === "assembly") {
       hash += `assembly/${encodeURIComponent(view.name)}`;
-      if (selection) hash += "/" + selection.split("/").map(encodeURIComponent).join("/");
+      if (selection) {
+        hash += "/" + selection.split("/").map(encodeURIComponent).join("/");
+      }
       const query = new URLSearchParams(Object.entries(values).map(([k, v]) => [k, String(v)])).toString();
-      if (query) hash += `?${query}`;
-    } else if (view.type === "part") hash += `part/${encodeURIComponent(view.id)}`;
-    if (hash === window.location.hash) return;
+      if (query) {
+        hash += `?${query}`;
+      }
+    } else if (view.type === "part") {
+      hash += `part/${encodeURIComponent(view.id)}`;
+    }
+    if (hash === window.location.hash) {
+      return;
+    }
     if (replace) {
       history.replaceState(null, "", hash);
       this.selection = selection;
       this.changed();
-    } else window.location.hash = hash;
+    } else {
+      window.location.hash = hash;
+    }
   }
 
   private async fromHash(): Promise<void> {
     const [route, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
     const [type, name, ...rest] = route.split("/").map(decodeURIComponent);
     let view: View = { type: "none" };
-    if (type === "assembly" && name) view = { type: "assembly", name };
-    else if (type === "part" && name) view = { type: "part", id: name };
+    if (type === "assembly" && name) {
+      view = { type: "assembly", name };
+    } else if (type === "part" && name) {
+      view = { type: "part", id: name };
+    }
     const values: Record<string, number> = {};
-    for (const [k, v] of new URLSearchParams(query)) if (Number.isFinite(Number(v))) values[k] = Number(v);
+    for (const [k, v] of new URLSearchParams(query)) {
+      if (Number.isFinite(Number(v))) {
+        values[k] = Number(v);
+      }
+    }
     const sameView = JSON.stringify(view) === JSON.stringify(this.view);
     const sameValues = JSON.stringify(values) === JSON.stringify(this.values);
     this.view = view;
@@ -419,9 +544,13 @@ export class Store extends EventTarget {
     this.selection = rest.join("/");
     this.highlight = new Set();
     this.downloadError = null;
-    if (!sameView) this.scene = null;
+    if (!sameView) {
+      this.scene = null;
+    }
     this.changed();
-    if (!sameView || !sameValues) await this.loadScene();
+    if (!sameView || !sameValues) {
+      await this.loadScene();
+    }
   }
 
   /** Fetch the current view's scene (the latest request wins). */
@@ -433,13 +562,20 @@ export class Store extends EventTarget {
     this.changed();
     try {
       let scene: SceneData | null = null;
-      if (view.type === "assembly") scene = await api.assembly(view.name, this.values);
-      else if (view.type === "part") scene = partScene(await this.partInfo(view.id));
-      if (id !== this.requestId) return;
+      if (view.type === "assembly") {
+        scene = await api.assembly(view.name, this.values);
+      } else if (view.type === "part") {
+        scene = partScene(await this.partInfo(view.id));
+      }
+      if (id !== this.requestId) {
+        return;
+      }
       this.scene = scene;
       this.error = null;
     } catch (error) {
-      if (id !== this.requestId) return;
+      if (id !== this.requestId) {
+        return;
+      }
       this.fail(error);
     } finally {
       if (id === this.requestId) {
@@ -455,7 +591,7 @@ export class Store extends EventTarget {
   }
 
   private fail(error: unknown): void {
-    this.error = error instanceof ApiError || error instanceof Error ? error.message : String(error);
+    this.error = errorText(error);
     this.loading = false;
     this.changed();
   }
@@ -491,7 +627,9 @@ function partScene(info: PartInfo): SceneData {
 
 export function* walk(node: NodeData): Generator<NodeData> {
   yield node;
-  for (const child of node.children ?? []) yield* walk(child);
+  for (const child of node.children ?? []) {
+    yield* walk(child);
+  }
 }
 
 /** The paths of the parts in a node (its own, if it is a part). */
@@ -507,7 +645,12 @@ export function parentPath(path: string): string {
 
 function loadSettings(): Settings {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"), theme: storedTheme(), ui: storedLayout() };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"),
+      theme: storedTheme(),
+      ui: storedLayout(),
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

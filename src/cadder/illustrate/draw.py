@@ -1,8 +1,7 @@
 """Drawing pieces with VTK: cadder's shading, the parts' sharp edges, a transparent background."""
 
 import math
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -12,10 +11,14 @@ from cadder.illustrate.annotate import Arrow, ArrowStyle, Letter, LetterStyle, f
 from cadder.illustrate.framing import best_view
 from cadder.illustrate.picture import Picture
 from cadder.render_vtk import (
+    EDGES,
     IMAGE_SIZE,
     SUPERSAMPLING,
+    Edges,
     add_mesh,
     aim_camera,
+    edge_actor,
+    edges_over_faces,
     offscreen_window,
     scene,
     shade,
@@ -24,18 +27,8 @@ from cadder.render_vtk import (
 if TYPE_CHECKING:
     import vtk
 
-    from cadder.cad import Solid
     from cadder.illustrate.scene import Piece
     from cadder.types import Vec3
-
-
-@dataclass(frozen=True)
-class Edges:
-    """The lines drawn along the parts' sharp edges."""
-
-    color: tuple[float, float, float] = (0.17, 0.17, 0.19)
-    width: float = 2.4  #: pixels of the picture
-    angle: float = 30  #: the angle between two faces from which a line is drawn
 
 
 @dataclass(frozen=True)
@@ -73,7 +66,7 @@ def render(
     tilt: float = 8,
     arrows: Sequence[Arrow] = (),
     letters: Sequence[Letter] = (),
-    edges: Edges | None = Edges(),
+    edges: Edges | None = EDGES,
     arrow_style: ArrowStyle | None = None,
     letter_style: LetterStyle | None = None,
     crop: bool = True,
@@ -112,9 +105,9 @@ def render(
     add_mesh(renderer, points, triangles, shade(points, triangles, colors, camera.position, np.asarray(up)))
     if edges is not None:
         for solid in solids:
-            renderer.AddActor(_edge_actor(solid, edges))
+            renderer.AddActor(edge_actor(solid, edges))
     renderer.ResetCameraClippingRange()
-    with _edges_over_faces():
+    with edges_over_faces():
         window.Render()
         pixels = _shrunk(window)  # grabbing renders again, so it needs the same settings
     window.Finalize()
@@ -129,28 +122,6 @@ def render(
         letter_look,
     )
     return picture.cropped() if crop else picture
-
-
-@contextmanager
-def _edges_over_faces() -> Iterator[None]:
-    """Render with faces pushed back and lines pulled forward, so that an edge isn't half hidden
-    in its own faces. VTK has these settings for the whole process: they are put back after."""
-    import vtk
-
-    mode = vtk.vtkMapper.GetResolveCoincidentTopology()
-    polygon = vtk.reference(0.0), vtk.reference(0.0)
-    line = vtk.reference(0.0), vtk.reference(0.0)
-    vtk.vtkMapper.GetResolveCoincidentTopologyPolygonOffsetParameters(*polygon)
-    vtk.vtkMapper.GetResolveCoincidentTopologyLineOffsetParameters(*line)
-    vtk.vtkMapper.SetResolveCoincidentTopologyToPolygonOffset()
-    vtk.vtkMapper.SetResolveCoincidentTopologyPolygonOffsetParameters(1, 1)
-    vtk.vtkMapper.SetResolveCoincidentTopologyLineOffsetParameters(-1, -1)
-    try:
-        yield
-    finally:
-        vtk.vtkMapper.SetResolveCoincidentTopology(mode)
-        vtk.vtkMapper.SetResolveCoincidentTopologyPolygonOffsetParameters(*(float(v) for v in polygon))
-        vtk.vtkMapper.SetResolveCoincidentTopologyLineOffsetParameters(*(float(v) for v in line))
 
 
 def _camera(renderer: vtk.vtkRenderer, size: tuple[int, int]) -> _Camera:
@@ -183,39 +154,3 @@ def _shrunk(window: vtk.vtkRenderWindow) -> np.ndarray:
     alpha = mean[..., 3:]
     color = np.divide(mean[..., :3] * 255, alpha, out=np.zeros_like(mean[..., :3]), where=alpha > 0)
     return np.concatenate([np.minimum(color, 255), alpha], axis=2).round().astype(np.uint8)
-
-
-def _edge_actor(solid: Solid, edges: Edges) -> vtk.vtkActor:
-    """A line actor for the sharp edges of the solid."""
-    import vtk
-    from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
-
-    points, triangles, _ = scene([solid])
-    poly = vtk.vtkPolyData()
-    vtk_points = vtk.vtkPoints()
-    vtk_points.SetData(numpy_to_vtk(np.ascontiguousarray(points), deep=True))
-    poly.SetPoints(vtk_points)
-    cells = vtk.vtkCellArray()
-    offsets = np.arange(0, 3 * len(triangles) + 1, 3, dtype=np.int64)
-    cells.SetData(numpy_to_vtkIdTypeArray(offsets, deep=True), numpy_to_vtkIdTypeArray(triangles.ravel(), deep=True))
-    poly.SetPolys(cells)
-    merge = vtk.vtkCleanPolyData()
-    merge.SetInputData(poly)
-    merge.SetTolerance(1e-6)
-    found = vtk.vtkFeatureEdges()
-    found.SetInputConnection(merge.GetOutputPort())
-    found.BoundaryEdgesOff()
-    found.NonManifoldEdgesOff()
-    found.ManifoldEdgesOff()
-    found.FeatureEdgesOn()
-    found.SetFeatureAngle(edges.angle)
-    mapper = vtk.vtkPolyDataMapper()
-    mapper.SetInputConnection(found.GetOutputPort())
-    mapper.ScalarVisibilityOff()
-    actor = vtk.vtkActor()
-    actor.SetMapper(mapper)
-    prop = actor.GetProperty()
-    prop.SetColor(*edges.color)
-    prop.SetLineWidth(edges.width * SUPERSAMPLING / 2)
-    prop.SetLighting(False)
-    return actor

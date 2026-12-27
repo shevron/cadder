@@ -32,7 +32,7 @@ def area_and_bounds(svg: str, tmp_path: Path) -> tuple[float, list[float], list[
     """Net area and bounding box of an SVG profile as ``load_sketch`` imports it."""
     path = tmp_path / "sketch.svg"
     path.write_text(svg)
-    outlines = load_sketch(path, fn=720).mesh()
+    outlines = load_sketch(path).mesh()
     area = sum(
         (a[0] * b[1] - b[0] * a[1]) / 2
         for outline in outlines
