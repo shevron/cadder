@@ -33,6 +33,7 @@ from cadder.fem.ccx import (
     write_input,
 )
 from cadder.fem.contact import fastening_forces, map_gaps, usable_joints
+from cadder.fem.memory import solve_memory_gb
 from cadder.fem.mesh import Mesh, TriFace
 from cadder.fem.mobility import Hold, free_motions, member_motions, null_motions
 from cadder.part import FemSpec, LoadCase, force_axis, push_axis
@@ -49,10 +50,6 @@ PULL_TOL, PRESS_TOL = 1e-3, 1e-3
 DRIVE_TOL = 1e-6
 #: Longest wait (s) on the load cases solving in parallel before an interrupt (Ctrl-C) is seen.
 WAIT_SLICE_S = 0.5
-#: Memory (GB) one run of CalculiX's direct solver (SPOOLES) takes: ``GB · (unknowns / AT) ^
-#: EXPONENT``, fitted to C3D10 meshes of a bonded check (macOS arm64, 2026-12): ~5 GB at 1.07 M
-#: unknowns, ~30 GB at 3.7 M (its factor fills in faster than the mesh grows)
-SOLVE_MEMORY = (5.0, 1.07e6, 1.43)
 Forces = dict[int, Vec3]
 
 
@@ -107,12 +104,6 @@ def _stop_all[T](futures: Sequence[Future[T]], stop: threading.Event) -> None:
     stop.set()
     for future in futures:
         future.cancel()
-
-
-def solve_memory_gb(unknowns: int) -> float:
-    """Memory (GB) one CalculiX run on ``unknowns`` unknowns is estimated to take (:data:`SOLVE_MEMORY`)."""
-    gb, at, exponent = SOLVE_MEMORY
-    return float(gb * (unknowns / at) ** exponent)
 
 
 @dataclass(frozen=True)
@@ -699,7 +690,7 @@ def solve_cases(
         else:
             bases.append(case.name)
 
-    need = solve_memory_gb(unknowns)
+    need = solve_memory_gb(mesh, bonds, joints)
     with pool.acquire(need, need * len(bases), f"{tag}", log, unknowns) as lease:
         settle_solves, settle_cpu, start, clamped, notes = 0, 0.0, None, None, []
         if preload:
