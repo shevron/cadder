@@ -1,5 +1,6 @@
 """The order of the cuts: every cut divides a piece that is there, and middle-out halves the stock first."""
 
+import functools
 import json
 import random
 
@@ -23,6 +24,7 @@ from cadder.cutplan import (
 )
 from cadder.cutplan.inventory import Leftover
 from cadder.cutplan.model import Bar, Sheet, SheetCut
+from cadder.cutplan.sheets import Box, CutRules, cut_tree, pack_sheets
 from cadder.miters import Miter
 from cadder.part import CutPiece
 
@@ -144,12 +146,66 @@ def test_the_piece_cut_off_is_cut_up_before_more_is_cut_off_the_sheet():
     assert second.region[2] == pytest.approx(first.offset_mm)
 
 
+@pytest.mark.parametrize("from_stock", [False, True])
+def test_repeated_pieces_lie_alike_and_take_the_fewest_cuts(from_stock):
+    catalog = {PLY: SheetSpec((SheetSize(2350, 375),))}
+    rows = [CutRow("long", CutPiece(PLY, "", 760, 175), 4), CutRow("short", CutPiece(PLY, "", 375, 175), 4)]
+    options = PlanOptions(cutting=CuttingRules(max_cut_mm=1400))
+    hand = [Leftover(PLY, 2350, 375)] if from_stock else []
+    sheet = _boards(plan(rows, catalog, options, inventory=hand))[0]
+    assert isinstance(sheet, Sheet) and sheet.from_stock == from_stock
+    assert len(sheet.cuts) == 10 and not any(cut.too_long for cut in sheet.cuts)
+    # two blocks alike, each with its long pieces at one end of both rows, not staggered
+    lengths = {
+        p.length_mm: sorted(q.x_mm for q in sheet.placements if q.length_mm == p.length_mm) for p in sheet.placements
+    }
+    for places in lengths.values():
+        assert places[0] == places[1] and places[2] == places[3] == pytest.approx(places[0] + 1138 + 3)
+
+
+@functools.cache
+def _fewest_cuts(region: tuple[int, int, int, int], boxes: tuple[Box, ...], longest: int) -> tuple[int, int]:
+    """(cuts too long, cuts) of the best way to cut a region up, trying every one."""
+    if not boxes or (len(boxes) == 1 and boxes[0].rect == region):
+        return 0, 0
+    x, y, width, height = region
+    found = []
+    for at in range(x + 1, x + width):
+        if not any(box.x < at < box.x + box.width for box in boxes):
+            low = _fewest_cuts((x, y, at - x, height), tuple(b for b in boxes if b.x < at), longest)
+            high = _fewest_cuts((at, y, x + width - at, height), tuple(b for b in boxes if b.x >= at), longest)
+            found.append(((height > longest) + low[0] + high[0], 1 + low[1] + high[1]))
+    for at in range(y + 1, y + height):
+        if not any(box.y < at < box.y + box.height for box in boxes):
+            low = _fewest_cuts((x, y, width, at - y), tuple(b for b in boxes if b.y < at), longest)
+            high = _fewest_cuts((x, at, width, y + height - at), tuple(b for b in boxes if b.y >= at), longest)
+            found.append(((width > longest) + low[0] + high[0], 1 + low[1] + high[1]))
+    return min(found)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_a_sheet_is_cut_with_as_few_cuts_as_any_order_takes(seed):
+    generator = random.Random(seed)
+    for _ in range(100):
+        width, height = generator.randrange(6, 14), generator.randrange(6, 14)
+        items = [
+            (generator.randrange(1, width // 2 + 2), generator.randrange(1, height // 2 + 2), False)
+            for _ in range(generator.randrange(2, 8))
+        ]
+        rules = CutRules(longest=generator.choice([None, width // 2, width - 2]))
+        for sheet in pack_sheets(items, (width, height), effort=2, seed=seed):
+            region = (0, 0, width, height)
+            cuts, _ = cut_tree(region, sheet.boxes, rules)
+            longest = rules.longest or max(width, height)
+            assert (rules.long_cuts(cuts), len(cuts)) == _fewest_cuts(region, tuple(sheet.boxes), longest)
+
+
 def test_pieces_of_one_width_are_trimmed_by_one_cut():
     catalog = {PLY: SheetSpec((SheetSize(824, 375),), grain=True)}
     rows = [CutRow("a", CutPiece(PLY, "", 375, 175), 4)]
     sheet = _boards(plan(rows, catalog))[0]
     assert isinstance(sheet, Sheet)
-    assert len(sheet.cuts) == 6  # two rips, and two crosscuts of each strip
+    assert len(sheet.cuts) == 5  # one trim to width for all, two crosscuts, and a rip of each pair
 
 
 def test_middle_out_halves_a_sheet_first():

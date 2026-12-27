@@ -99,6 +99,9 @@ It writes into `cutplan/`:
   give a size for a quick look.
 - **The same input gives the same plan.** `--effort` searches longer, `--seed` elsewhere.
 
+A sheet's layout is chosen for the fewest cuts, and of layouts with as many, the one whose pieces lie alike, in
+identical rows and blocks, so that the saw is set anew less often.
+
 ### The order of the cuts
 
 Make the cuts of a sheet in the order they are numbered. A piece that is cut off is cut up before the next cut of the

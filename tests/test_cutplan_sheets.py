@@ -148,8 +148,10 @@ def test_grain_keeps_every_piece_along_the_sheet_and_without_it_pieces_may_turn(
     across = [CutRow("slat", CutPiece(STOCK, "", 900, 100, lengthwise=False), 30)]
     cross = plan(across, {STOCK: SheetSpec((SHEET,), grain=True)})
     assert all(p.length_mm == 100 and p.width_mm == 900 for sheet, _ in _sheets(cross) for p in sheet.placements)
-    free = plan(across, {STOCK: SheetSpec((SHEET,), grain=False)})
-    assert any(p.turned for sheet, _ in _sheets(free) for p in sheet.placements) or free.groups[0].board_count <= 1
+    fewer = [CutRow("slat", CutPiece(STOCK, "", 900, 100, lengthwise=False), 28)]  # on one sheet only if some turn
+    free = plan(fewer, {STOCK: SheetSpec((SHEET,), grain=False)})
+    assert free.groups[0].board_count == 1
+    assert any(p.turned for sheet, _ in _sheets(free) for p in sheet.placements)
 
 
 def test_the_kerf_decides_whether_four_quarters_fit_one_sheet():
