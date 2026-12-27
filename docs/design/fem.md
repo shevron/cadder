@@ -243,6 +243,7 @@ conda-forge, without conda (C5). FreeCAD's copies are the last resort.
 
 ## Open proposals
 
-[Meshing the exact geometry](../rfc/fem-from-brep.md) would remove the STL steps and the ties;
-[a third mesh](../rfc/fem-third-mesh.md) is deferred.
-[Load cases that accept permanent bending](../rfc/fem-permanent-bending.md) are accepted, but not built yet.
+Accepted, but not built yet: [meshing the exact geometry](../rfc/fem-from-brep.md), which would remove the STL
+steps and the ties, and [load cases that accept permanent bending](../rfc/fem-permanent-bending.md). A draft proposes
+[searching for contact in cadder](../rfc/fem-contact-factorization.md), which would make checks with push-only
+supports faster. [A third mesh](../rfc/fem-third-mesh.md) is deferred.
