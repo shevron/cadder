@@ -99,6 +99,11 @@ It writes into `cutplan/`:
   give a size for a quick look.
 - **The same input gives the same plan.** `--effort` searches longer, `--seed` elsewhere.
 
+### The order of the cuts
+
+Make the cuts of a sheet in the order they are numbered. A piece that is cut off is cut up before the next cut of the
+rest (of the two pieces a cut leaves, the smaller first), so only one piece at a time is in work.
+
 ### Cuts that suit the workshop
 
 A 2400 mm rip is hard with a short track saw. Say what the workshop can do, once for the project:
