@@ -3,10 +3,13 @@
 Several ``cadder fem`` processes may run at once (one per part, the way to use several cores),
 so recording is a locked read-modify-write and the file is replaced atomically: no run loses
 another's verdict, and a reader never sees a half-written file.
+
+An entry's ``spec`` is the :func:`data_hash` of what was checked; :func:`is_current` compares them.
 """
 
 import contextlib
 import hashlib
+import json
 import os
 import tempfile
 import tomllib
@@ -19,6 +22,38 @@ except ImportError:  # pragma: no cover - Windows: no lock (run the checks one a
     fcntl = None  # type: ignore[assignment]
 
 HEADER = "# Last FEM verdict per part (written by the `fem` command)."
+
+#: Numbers are rounded to this many decimals before hashing, so that the last digits of a matrix
+#: product don't count.
+_HASH_DECIMALS = 9
+
+
+def data_hash(data: object) -> str:
+    """Hash of JSON-ready data by its values: equal numbers count as equal however they are written
+    (``484`` and ``484.0``, ``0.0`` and ``-0.0``)."""
+    return _text_hash(_uniform(data))
+
+
+def is_current(recorded: str | None, data: object) -> bool:
+    """Whether the hash ``recorded`` in an entry is that of ``data``. Entries made before numbers
+    were hashed by value have the hash of the text; they stay current while the text is the same."""
+    return recorded in (data_hash(data), _text_hash(data))
+
+
+def _text_hash(data: object) -> str:
+    """Hash of the data's JSON text."""
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _uniform(data: object) -> object:
+    """``data`` with every number a rounded float, and no negative zeros."""
+    if isinstance(data, dict):
+        return {key: _uniform(value) for key, value in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [_uniform(value) for value in data]
+    if isinstance(data, (int, float)) and not isinstance(data, bool):
+        return round(float(data), _HASH_DECIMALS) + 0.0  # -0.0 + 0.0 is 0.0
+    return data
 
 
 def read(path: Path | None) -> dict[str, dict[str, str]]:

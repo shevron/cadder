@@ -24,7 +24,7 @@ from cadder.fem.applied import SpecError
 from cadder.fem.ccx import read_dat_displacements, read_frd, write_input
 from cadder.fem.evaluate import von_mises
 from cadder.fem.mesh import FineBox, Mesh, SizeField, TriFace, quadratic_mesh, read_msh
-from cadder.fem.report import markdown, status_lines
+from cadder.fem.report import markdown, spec_hash, status_lines
 from cadder.fem.result import FemResult
 from cadder.fem.runner import RunOptions, analyze, run_checks
 from cadder.handles import handle
@@ -373,6 +373,23 @@ def test_a_bond_without_a_distance_keeps_its_hashed_data():
     assert any("(elements of 0.5 mm beside it)" in line for line in sized.describe())
     with pytest.raises(ValueError, match="mesh_size_mm must be > 0"):
         with_mesh_size(welded_pad(None), 0)
+
+
+def upper_layer_at(placement: Sequence[Sequence[float]]) -> BondedCheck:
+    """The glued beam with its upper layer placed by a matrix."""
+    check = glued_beam()
+    lower, upper = check.members
+    return dataclasses.replace(check, members=(lower, dataclasses.replace(upper, placement=placement)))
+
+
+def test_the_spec_hash_depends_on_where_a_member_is_not_on_how_its_placement_is_written():
+    def placement(x: float, zero: float = 0) -> list[list[float]]:
+        return [[1, zero, zero, x], [zero, 1, zero, 130], [zero, zero, 1, 430], [0, 0, 0, 1]]
+
+    recorded = spec_hash(upper_layer_at(placement(484)))
+    for same in (placement(484.0, 0.0), placement(484, -0.0), placement(484 + 1e-12, -1e-17)):
+        assert spec_hash(upper_layer_at(same)) == recorded
+    assert spec_hash(upper_layer_at(placement(484.001))) != recorded
 
 
 def test_bonds_between_the_same_members_are_told_apart():

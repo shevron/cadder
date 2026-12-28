@@ -168,6 +168,11 @@ PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when
 everything else the check depends on. If either differs from the part as it is now, the verdict is
 **stale**. Results themselves (`fem/results/`) are git-ignored.
 
+The second hash is of the values, not of how they are written (`verdicts.data_hash`): every number counts as a
+float rounded to 1e-9, and `-0.0` as `0.0`. So a member of a bonded check that is placed another way, at the
+same place, keeps its verdict. Verdicts recorded before this have the hash of the text, which is accepted too
+(`verdicts.is_current`) while the spec's text is unchanged; the next official run records the new one.
+
 | Run | Result goes to | Records a verdict |
 |---|---|---|
 | `cadder fem NAME` | `fem/results/NAME/` | Yes |

@@ -23,17 +23,13 @@ from cadder.project import Project
 def spec_hash(target: MaterialPart | BondedCheck) -> str:
     """Hash of everything the check depends on besides geometry (a part's properties; a bonded
     check's definition with its members' parts)."""
-    return _data_hash(target.to_dict())
-
-
-def _data_hash(data: object) -> str:
-    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+    return verdict_file.data_hash(target.to_dict())
 
 
 def stored_spec_hash(folder: Path) -> str | None:
     """Hash of the spec a result in ``folder`` was computed from (its ``part.json``), or ``None``."""
     path = folder / "part.json"
-    return _data_hash(json.loads(path.read_text())) if path.is_file() else None
+    return verdict_file.data_hash(json.loads(path.read_text())) if path.is_file() else None
 
 
 def file_hash(path: Path) -> str:
@@ -143,7 +139,7 @@ def geometry_hash(folder: Path, target: MaterialPart | BondedCheck) -> str:
 
 def _parts_hash(hashes: Mapping[str, str]) -> str:
     """One hash of several parts' geometry hashes."""
-    return _data_hash(dict(sorted(hashes.items())))
+    return verdict_file.data_hash(dict(sorted(hashes.items())))
 
 
 def update_verdicts(path: Path, target: MaterialPart | BondedCheck, result: FemResult, geometry: str) -> None:
@@ -186,7 +182,7 @@ def status_lines(
     for name in names:
         match parts.get(name):
             case MaterialPart() as part if part.unchecked_state() is None:
-                state = _state(recorded.get(name), spec_hash(part), partial(geometry, name), check_geometry)
+                state = _state(recorded.get(name), part, partial(geometry, name), check_geometry)
             case MaterialPart() as part if part.fem is None and part.structural and name in covered:
                 state = f"checked in bonded check {', '.join(covered[name])}"
             case part:
@@ -194,7 +190,7 @@ def status_lines(
         lines.append(f"{name:<28} {state}")
     for name, check in bonded.items():
         current = partial(_bonded_geometry, check, geometry)
-        state = _state(recorded.get(name), spec_hash(check), current, check_geometry)
+        state = _state(recorded.get(name), check, current, check_geometry)
         lines.append(f"{'bonded ' + name:<28} {state}")
     return lines
 
@@ -204,12 +200,17 @@ def _bonded_geometry(check: BondedCheck, geometry: Callable[[str], str]) -> str:
     return _parts_hash({part.name: geometry(part.name) for part in check.parts()})
 
 
-def _state(entry: Mapping[str, str] | None, spec: str, geometry: Callable[[], str], check_geometry: bool) -> str:
+def _state(
+    entry: Mapping[str, str] | None,
+    target: MaterialPart | BondedCheck,
+    geometry: Callable[[], str],
+    check_geometry: bool,
+) -> str:
     """A check's state from its verdicts entry: never checked, its verdict, or stale (and why)."""
     if entry is None:
         return "never checked"
     stale = []
-    if entry.get("spec") != spec:
+    if not verdict_file.is_current(entry.get("spec"), target.to_dict()):
         stale.append("spec")
     if check_geometry and entry.get("geometry") != geometry():
         stale.append("geometry")
@@ -249,16 +250,15 @@ def fem_state(part: Part, parts: Mapping[str, Part], verdicts: Path, results: Pa
     }
     if unchecked is not None or not isinstance(target, MaterialPart):
         return state
-    current = spec_hash(target)
     entry = _recorded(verdicts).get(target.name)
     if entry is not None:
         state["verdict"] = {
             "verdict": entry.get("verdict", ""),
             "date": entry.get("date", ""),
             "geometry": entry.get("geometry"),
-            "stale": [] if entry.get("spec") == current else ["spec"],
+            "stale": [] if verdict_file.is_current(entry.get("spec"), target.to_dict()) else ["spec"],
         }
-    state["result"] = _result_state(results / target.name, current)
+    state["result"] = _result_state(results / target.name, spec_hash(target))
     return state
 
 
@@ -267,10 +267,9 @@ def _result_state(folder: Path, current_spec: str) -> dict[str, object] | None:
     if not (folder / "result.json").is_file():
         return None
     data: dict[str, object] = json.loads((folder / "result.json").read_text())
-    spec_file, stl = folder / "part.json", folder / "part.stl"
-    spec = _data_hash(json.loads(spec_file.read_text())) if spec_file.is_file() else None
+    stl = folder / "part.stl"
     data["geometry"] = file_hash(stl) if stl.is_file() else None
-    data["stale"] = [] if spec == current_spec else ["spec"]
+    data["stale"] = [] if stored_spec_hash(folder) == current_spec else ["spec"]
     data["report"] = (folder / "report.md").is_file()
     return data
 
@@ -362,9 +361,8 @@ def project_summaries(
 def _result_stale(folder: Path, target: MaterialPart | BondedCheck, geometry: Callable[[], str] | None) -> list[str]:
     """What changed since the result in ``folder`` was made: its ``"spec"`` and, if ``geometry``
     (the current geometry hash) is given, the ``"geometry"``."""
-    spec_file = folder / "part.json"
     stale = []
-    if not spec_file.is_file() or _data_hash(json.loads(spec_file.read_text())) != spec_hash(target):
+    if stored_spec_hash(folder) != spec_hash(target):
         stale.append("spec")
     if geometry is not None:
         try:
