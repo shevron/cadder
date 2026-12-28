@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **State** | **ACCEPTED** |
-| **Version** | 1.0 |
+| **Version** | 2.0 |
 | **Created** | 2026-12-24 |
-| **Updated** | 2026-12-24 |
+| **Updated** | 2026-12-28 |
 | **Decisions** | Builds on C4, C9 and C15 ([`decisions.md`](../decisions.md)) |
 | **Issues** | [#20](https://github.com/shevron/cadder/issues/20) |
 
@@ -148,8 +148,14 @@ with every measurement is unreadable, and choosing the useful ones needs the aut
 
 ### 7. PNG in the studio
 
-The Download menu gets a PNG of **what is shown now**: the camera, hidden parts and section as they are. The page
-makes it from its own canvas. This answers "from what perspective" for pictures; `cadder render` keeps its fixed views.
+The Download menu gets a PNG of **what is shown now**: the camera, hidden parts and section as they are. This answers
+"from what perspective" for pictures; `cadder render` keeps its fixed views.
+
+**Python draws it,** from what the page says its view shows, with the code of `cadder render` and of the pictures of
+instructions (decision 7). It can be cropped to the model with a margin, have a transparent background and a higher
+resolution than the screen, by settings in the studio and as `--crop`, `--transparent` and `--scale` of
+`cadder render`. The marks of the selection, handles and connections are left out, and the light is that of the
+renders, not the screen's.
 
 ## What the trials showed
 
@@ -177,7 +183,7 @@ it. PDF uses `SvgDrawing` and `pdf_bytes` of `cadder.drawing`, as the cut plans 
 | 4 | DXF and SVG outlines of sheet parts | S to M | Pockets and countersinks | 2 |
 | 5 | Projected views and drawings with overall size (step A) | L | Sheet layout | 2 |
 | 6 | Holes and declared measurements (steps B, C) | L | Label placement; the interface | 5 |
-| 7 | PNG of the current view in the studio | XS to S | Low | |
+| 7 | PNG of the current view in the studio, and one drawing code for all pictures | M | Low | |
 
 XS is a few lines, S one module or less, M a module with its own design questions, L several modules.
 
@@ -193,7 +199,8 @@ fits anywhere.
 
 ## Decided
 
-By the owner, on 2026-12-24, who then accepted the RFC.
+By the owner, on 2026-12-24, who then accepted the RFC. Decision 7 is of 2026-12-28 (version 2.0): version 1.0 had
+the page make the PNG from its own canvas.
 
 | | Question | Decision |
 |---|---|---|
@@ -203,3 +210,4 @@ By the owner, on 2026-12-24, who then accepted the RFC.
 | 4 | `left` and `right` of `cadder render --inspect` | Swapped, to match the drawings. It changes what those two files show |
 | 5 | Default format of print plates | 3MF. STL by a setting in the studio and an argument of `cadder plates` |
 | 6 | Pockets and countersinks in a DXF | A warning only for now, to keep the work on DXF small |
+| 7 | Who draws the studio's PNG | Python, sharing its code with `cadder render`, instead of the page's canvas |

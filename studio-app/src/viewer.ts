@@ -129,6 +129,18 @@ export interface ViewOptions {
   section: { axis: Axis; position: number } | null; // keeps the side below position
 }
 
+/** What the view shows, for the server to draw it as a picture (cadder.studio.picture.ViewPicture). */
+export interface ViewLook {
+  camera: { position: number[]; target: number[]; up: number[]; view_angle: number; target_at: [number, number] };
+  size: [number, number]; // CSS pixels
+  background: string;
+  kinds: Record<PartKind, string>;
+  edges: string | null; // their color, if they are shown
+  section: { axis: Axis; position: number } | null;
+  hidden: string[]; // paths of the parts that aren't drawn
+  ghosts: string[]; // paths of the faded parts
+}
+
 export interface PickEvent {
   path: string;
   climb: boolean; // the user asked for the parent (alt-click)
@@ -357,6 +369,29 @@ export class Viewer {
   /** The bounding box of the whole scene (for the section's range). */
   bounds(): THREE.Box3 {
     return new THREE.Box3().setFromObject(this.model);
+  }
+
+  /** What the view shows now. The selection's marks (tint, outline, handles, connections) are not in it. */
+  look(): ViewLook {
+    const [left, right, top] = this.insets;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const meshes = [...this.meshes];
+    return {
+      camera: {
+        position: this.camera.position.toArray(),
+        target: this.controls.target.toArray(),
+        up: this.camera.up.toArray(),
+        view_angle: this.camera.fov,
+        target_at: [(left - right) / width, -top / height], // as applyView() shifts it
+      },
+      size: [width, height],
+      background: palette.viewport,
+      kinds: palette.kinds,
+      edges: this.options.edges ? palette.edges : null,
+      section: this.options.section,
+      hidden: meshes.filter(([, mesh]) => !mesh.visible).map(([path]) => path),
+      ghosts: meshes.filter(([, mesh]) => mesh.material === this.materials.ghost).map(([path]) => path),
+    };
   }
 
   /** The free area of the view: pixels at its left and right edges covered by floating panels.

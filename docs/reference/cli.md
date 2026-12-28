@@ -103,6 +103,9 @@ Render parts and assemblies to PNG, into renders/.
 | `--inspect`, `--no-inspect` | Render all views (iso, rear iso, front, rear, left, right, top) to renders/inspect/. |  |
 | `--at X,Y,Z` | Close-ups of the spot round this point of one part or assembly (mm, in its model frame), cut out and with its edges drawn, in all views to renders/inspect/. Repeat it for more spots. |  |
 | `--size <float>` | Side of the cube that --at shows, in mm (default: 30). |  |
+| `--transparent` | No background. |  |
+| `--crop` | Cut the pictures down to what they show, and a small margin. |  |
+| `--scale <float range>` | Size of the pictures: 1 is 1600 x 1200 pixels before --crop. | `1` |
 
 ## `part`
 

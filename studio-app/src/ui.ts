@@ -69,20 +69,22 @@ export interface DownloadItem {
   label: string;
   hint: string; // what the file holds
   url: string;
+  body?: () => object; // what to send for it, if it is made from more than its address
 }
 
 /** The Download button and its menu of file formats; `loading` while one of them is made. */
 export function downloadMenu(
   items: DownloadItem[],
   loading: boolean,
-  onSelect: (url: string) => void,
+  onSelect: (item: DownloadItem) => void,
 ): TemplateResult {
-  return html`<wa-dropdown
-    class="ui-download"
-    size="small"
-    placement="top-start"
-    @wa-select=${(e: CustomEvent<{ item: { value: string } }>) => onSelect(e.detail.item.value)}
-  >
+  const chosen = (event: CustomEvent<{ item: { value: string } }>): void => {
+    const found = items.find((item) => item.url === event.detail.item.value);
+    if (found) {
+      onSelect(found);
+    }
+  };
+  return html`<wa-dropdown class="ui-download" size="small" placement="top-start" @wa-select=${chosen}>
     <wa-button
       slot="trigger"
       class="ui-button secondary"

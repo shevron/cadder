@@ -1,6 +1,7 @@
 """cadder studio's server and scene encoding, on the demo project (the worker is a real
 subprocess)."""
 
+import io
 import json
 import shutil
 import struct
@@ -10,11 +11,13 @@ import time
 from pathlib import Path
 from urllib.parse import unquote
 
+import numpy as np
 import pytest
 
 pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from cadder.cad._occt_step import read_step
 from cadder.project import load_project
@@ -356,3 +359,76 @@ def test_sub_assembly_as_step(client, tmp_path):
 def test_a_file_name_that_a_header_cannot_hold_is_encoded(name):
     header = _download(b"", name, "model/step").headers["content-disposition"]
     assert unquote(header.removeprefix("attachment; filename*=UTF-8''")) == name
+
+
+VIEW = {
+    "camera": {"position": [50, -300, 20], "target": [50, 0, 20], "up": [0, 0, 1], "view_angle": 35},
+    "size": [400, 300],
+    "background": "#102030",
+    "kinds": {"printed": "#ff0000", "purchased": "#00ff00"},
+}
+CLEAR = {"transparent": True}
+
+
+def _picture(client, view, url="/api/assembly/slide/picture", **params):
+    response = client.post(url, json=VIEW | view, params=params)
+    assert response.status_code == 200, response.text
+    return Image.open(io.BytesIO(response.content)), response.headers["content-disposition"]
+
+
+def _visible(client, view, **params):
+    return np.asarray(_picture(client, {"options": CLEAR} | view, **params)[0])[..., 3] > 0
+
+
+def _columns(shown):
+    return np.flatnonzero(shown.any(axis=0))
+
+
+def test_the_view_as_png_has_the_page_s_background_and_colors(client):
+    picture, header = _picture(client, {})
+    assert 'filename="slide.png"' in header
+    assert picture.size == (400, 300) and picture.getpixel((2, 2)) == (16, 32, 48)
+    image = np.asarray(picture.convert("RGB"), dtype=int)
+    assert (image[..., 1] > 150).any()  # the bought rail
+
+
+def test_the_view_as_png_can_be_larger_cropped_and_transparent(client):
+    picture, _ = _picture(client, {"options": {"transparent": True, "crop": True, "scale": 2}})
+    columns = _columns(_visible(client, {}))
+    assert picture.mode == "RGBA" and picture.getpixel((0, 0))[3] == 0
+    assert picture.width == pytest.approx(2 * len(columns), rel=0.1)
+
+
+def test_the_view_as_png_follows_the_parameters_and_leaves_out_hidden_parts(client):
+    paths = [n["path"] for n in _walk(client.get("/api/assembly/slide").json()["root"]) if n["kind"] == "part"]
+    rail = {"hidden": [path for path in paths if path != "rail"]}
+    sled = {"hidden": ["rail"]}
+    everything = _visible(client, {})
+    assert (everything == (_visible(client, rail) | _visible(client, sled))).mean() > 0.995
+    near, far = (_columns(_visible(client, sled, values=json.dumps({"position": at}))) for at in (20, 60))
+    assert far[0] - near[0] == far[-1] - near[-1] > 10
+    response = client.post("/api/assembly/slide/picture", json=VIEW | {"hidden": paths})
+    assert response.status_code == 404 and "shows no part" in response.text
+
+
+def test_the_view_as_png_is_cut_at_the_section_and_fades_the_ghosts(client):
+    cut = _visible(client, {"section": {"axis": "x", "position": 50}})
+    columns = _columns(cut)
+    assert abs(columns[-1] - 200) <= 6 and columns[0] == _columns(_visible(client, {}))[0]
+    ghost, _ = _picture(client, {"options": CLEAR, "ghosts": ["rail"], "hidden": ["sled/sled"]})
+    alphas = np.asarray(ghost)[..., 3]
+    assert ((alphas > 0) & (alphas < 200)).sum() > 100
+
+
+def test_a_part_as_png_of_its_view(client):
+    plate = _part_id(client, "plate")
+    picture, header = _picture(client, {"edges": "#ffffff"}, f"/api/part/{plate}/picture")
+    assert 'filename="plate.png"' in header and len(picture.getcolors(100_000)) > 1
+    assert client.post("/api/part/nope/picture", json=VIEW).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"size": [0, 10]}, {"background": "red"}, {"options": {"scale": 0}}, {"section": {"axis": "w"}}]
+)
+def test_a_view_that_makes_no_sense_is_refused(client, wrong):
+    assert client.post("/api/assembly/slide/picture", json=VIEW | wrong).status_code == 422

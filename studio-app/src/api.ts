@@ -280,13 +280,27 @@ export const api = {
   reload: () => json<StatusData>("api/reload", { method: "POST" }),
 };
 
-/** A file of the server and the name to save it under (its Content-Disposition). */
-export async function fetchFile(url: string): Promise<{ name: string; blob: Blob }> {
-  const response = await request(url);
+/** A file of the server and the name to save it under (its Content-Disposition); with a `body`, what it is made from. */
+export async function fetchFile(url: string, body?: object): Promise<{ name: string; blob: Blob }> {
+  const response = await request(url, body && postJson(body));
   const header = response.headers.get("Content-Disposition") ?? "";
   const encoded = /filename\*=UTF-8''([^;]+)/.exec(header)?.[1];
   const name = encoded ? decodeURIComponent(encoded) : /filename="([^"]*)"/.exec(header)?.[1];
   return { name: name ?? "download", blob: await response.blob() };
+}
+
+function postJson(body: object): RequestInit {
+  return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+/** Where to ask for a PNG of a part's 3D view (POST what it shows). */
+export function partPictureUrl(id: string): string {
+  return `api/part/${encodeURIComponent(id)}/picture`;
+}
+
+/** Where to ask for a PNG of an assembly's 3D view (POST what it shows). */
+export function assemblyPictureUrl(name: string, values: Record<string, number>): string {
+  return `api/assembly/${encodeURIComponent(name)}/picture?${new URLSearchParams({ values: JSON.stringify(values) })}`;
 }
 
 /** Where to download a part as a file of the format `key`. */

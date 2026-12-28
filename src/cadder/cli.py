@@ -379,20 +379,30 @@ def _render_command(
     size: Annotated[
         float | None, typer.Option(help=f"Side of the cube that --at shows, in mm (default: {CLOSE_UP_SIZE:g}).")
     ] = None,
+    transparent: Annotated[bool, typer.Option("--transparent", help="No background.")] = False,
+    crop: Annotated[
+        bool, typer.Option("--crop", help="Cut the pictures down to what they show, and a small margin.")
+    ] = False,
+    scale: Annotated[
+        float, typer.Option(min=0.1, max=4, help="Size of the pictures: 1 is 1600 x 1200 pixels before --crop.")
+    ] = 1,
 ) -> None:
     """Render parts and assemblies to PNG, into renders/."""
+    from cadder.render_vtk import ImageOptions  # loads numpy
+
     project: Project = ctx.obj
+    options = ImageOptions(transparent, crop, scale)
     if at:
         if not names or len(names) != 1:
             raise typer.BadParameter("--at takes a point of one part or assembly: name it")
         if size is not None and not (size > 0 and math.isfinite(size)):
             raise typer.BadParameter("--size must be above 0")
         points = [_point(text) for text in at]
-        render_close_ups(project, names[0], points, size or CLOSE_UP_SIZE, out, log=typer.echo)
+        render_close_ups(project, names[0], points, size or CLOSE_UP_SIZE, out, options, log=typer.echo)
         return
     if size is not None:
         raise typer.BadParameter("--size goes with --at")
-    render_pngs(project, names, out, inspect, log=typer.echo)
+    render_pngs(project, names, out, inspect, options, log=typer.echo)
 
 
 def _part_command(

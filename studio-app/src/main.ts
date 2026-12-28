@@ -39,7 +39,8 @@ import {
   segmented,
   slider,
 } from "./ui";
-import { parentPath, Store, type Theme } from "./store";
+import { defaultPicture, pictureItem, renderPictureSettings } from "./picture";
+import { DEFAULT_PICTURE, parentPath, Store, type Theme } from "./store";
 import "./theme";
 import { type Badges, renderTree, type TreeState } from "./tree";
 import { type Axis, Viewer } from "./viewer";
@@ -351,7 +352,12 @@ class CadderStudio extends LitElement {
     const treeFolded = layout.state.treeCollapsed && !narrow;
     const infoFolded = layout.state.infoCollapsed && !narrow;
     const toggles = columnToggles(layout);
-    const info = renderInfo(store, this.partInfo, this.assemblyDetails);
+    const info = renderInfo(
+      store,
+      this.partInfo,
+      this.assemblyDetails,
+      this.viewer && pictureItem(store, this.viewer),
+    );
     return html`
       <div class="workspace browse" ?hidden=${this.tab === "changes"}>
         <div id="view" class="view"></div>
@@ -722,6 +728,8 @@ class CadderStudio extends LitElement {
             })}
           </div>
           <p class="muted hint">Between parts on a print plate. Kept in this browser.</p>
+          ${group("Pictures (PNG)", () => store.updateSettings({ picture: DEFAULT_PICTURE }), "Reset", defaultPicture(store.settings.picture))}
+          ${renderPictureSettings(store)}
         </div>
       </wa-popover>
     `;

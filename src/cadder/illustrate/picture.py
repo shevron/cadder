@@ -9,7 +9,7 @@ import numpy as np
 
 from cadder.illustrate import annotate
 from cadder.illustrate.annotate import ArrowStyle, FlatArrow, FlatLetter, LetterStyle
-from cadder.illustrate.framing import MARGIN, content_box
+from cadder.pixels import MARGIN, content_box, png_bytes, with_margin
 from cadder.types import Vec3
 
 
@@ -53,10 +53,8 @@ class Picture:
             return self
         left, top = (min(box[i] for box in boxes) for i in (0, 1))
         right, bottom = (max(box[i] for box in boxes) for i in (2, 3))
-        pad = int(margin * max(right - left, bottom - top))
-        width, height = self.size
-        x0, y0 = max(math.floor(left) - pad, 0), max(math.floor(top) - pad, 0)
-        x1, y1 = min(math.ceil(right) + pad, width), min(math.ceil(bottom) + pad, height)
+        box = math.floor(left), math.floor(top), math.ceil(right), math.ceil(bottom)
+        x0, y0, x1, y1 = with_margin(box, self.size, margin)
         return Picture(
             self.pixels[y0:y1, x0:x1].copy(),
             self.view,
@@ -72,11 +70,11 @@ class Picture:
 
     def save(self, path: Path) -> None:
         """Write the picture, annotations drawn in, as a transparent PNG."""
-        path.write_bytes(annotate.png_bytes(self.flattened()))
+        path.write_bytes(png_bytes(self.flattened()))
 
     def svg(self, href: str | None = None) -> str:
         """The picture as SVG, the annotations as vectors a stylesheet can restyle. ``href`` is
         where the render's PNG is (without annotations); by default it is embedded."""
         if href is None:
-            href = "data:image/png;base64," + base64.b64encode(annotate.png_bytes(self.pixels)).decode()
+            href = "data:image/png;base64," + base64.b64encode(png_bytes(self.pixels)).decode()
         return annotate.svg(self.size, href, self.arrows, self.letters, self.arrow_style, self.letter_style)

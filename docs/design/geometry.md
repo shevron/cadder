@@ -82,7 +82,9 @@ diff and the FEM geometry hashes rely on it.
   colors and placements. Equal parts share one shape. Two things can't share: a mirror image, since a
   STEP placement can't mirror, and a repainted instance, since a color belongs to the shape.
   `read_step` reads a file back, for the tests.
-- **Renders** (`cadder.render_vtk`): meshes drawn off screen with VTK, from OpenSCAD's camera angles.
+- **Renders** (`cadder.render_vtk`): meshes drawn off screen with VTK. One function, `draw`, does it for
+  `cadder render` (from OpenSCAD's camera angles), the pictures of instructions and the studio's PNG of its view.
+  It always draws on a transparent background; `cadder.pixels` then crops, or puts a background behind.
   cadder shades the faces itself, so that a color looks the same from every side. A close-up
   (`cadder render --at`) is the solid's intersection with a cube, not a clipped surface: a cut face is
   closed, so sheet doesn't look hollow and no gap shows that isn't there.

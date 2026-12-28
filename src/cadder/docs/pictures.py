@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 import cadder.illustrate
+import cadder.pixels
 import cadder.render_vtk
 from cadder.docs.model import Models, contacts, is_hardware, under, units, way_out
 from cadder.illustrate import (
@@ -40,7 +41,7 @@ from cadder.illustrate import (
     render,
     select,
 )
-from cadder.illustrate.annotate import png_bytes
+from cadder.pixels import png_bytes
 from cadder.project import Project, load_project
 from cadder.render_vtk import scene as meshed
 from cadder.types import Vec3
@@ -308,7 +309,8 @@ def _renderer_fingerprint() -> str:
     """A hash of the code that draws, so that a changed renderer draws again."""
     sources = sorted(Path(cadder.illustrate.__file__).parent.glob("*.py"))
     digest = hashlib.sha256()
-    for source in [*sources, Path(cadder.render_vtk.__file__), Path(__file__), Path(__file__).with_name("model.py")]:
+    drawing = [Path(cadder.render_vtk.__file__), Path(cadder.pixels.__file__)]
+    for source in [*sources, *drawing, Path(__file__), Path(__file__).with_name("model.py")]:
         digest.update(source.read_bytes())
     return digest.hexdigest()
 

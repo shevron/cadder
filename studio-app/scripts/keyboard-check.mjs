@@ -307,8 +307,10 @@ await press("Enter");
 await sleep(1500);
 const inPopover = await area();
 check("settings opens by Enter and focus moves in", inPopover === "popover", inPopover + " " + (await desc()));
-const rg = await ev("[...document.querySelectorAll('.settings [role=radio]')].filter(e=>e.tabIndex===0).length");
-check("appearance radiogroup: one tab stop", rg === 1, `${rg}`);
+const rg = await ev(
+  "[...document.querySelectorAll('.settings [role=radiogroup]')].map(g=>[...g.querySelectorAll('[role=radio]')].filter(e=>e.tabIndex===0).length).join()",
+);
+check("settings radiogroups: one tab stop each", rg === "1,1", rg);
 await ev("document.querySelector('.settings [role=radio][tabindex=\"0\"]').focus()");
 await press("ArrowRight");
 const th = await ev("document.documentElement.dataset.theme");
@@ -359,6 +361,8 @@ for (const [w, h, name] of [
   check(`download menu: it is in view, over the panel (${name})`, await until(inView));
   await press("ArrowDown");
   check(`download menu: ArrowDown moves (${name})`, await until(onItem("STEP")), await desc());
+  await press("ArrowDown");
+  check(`download menu: the view's PNG comes last (${name})`, await until(onItem("PNG")), await desc());
   await press("Escape");
   check(
     `download menu: Esc closes and returns focus (${name})`,

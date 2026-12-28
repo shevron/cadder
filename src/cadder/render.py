@@ -14,6 +14,7 @@ from cadder.types import Vec3
 
 if TYPE_CHECKING:
     from cadder.cad import Solid
+    from cadder.render_vtk import ImageOptions
 
 #: Inspection views: name → camera rotation (x, y, z in degrees, OpenSCAD's convention; the
 #: camera frames the whole model). The first is the normal view.
@@ -74,13 +75,14 @@ def render_pngs(
     names: Iterable[str] | None = None,
     out_dir: Path | None = None,
     inspect: bool = False,
+    options: ImageOptions | None = None,
     log: Callable[[str], None] = print,
 ) -> list[Path]:
     """Render parts and assemblies to PNG with VTK.
 
     One normal view per name (``<renders>/<name>.png``), or with ``inspect`` every view of
     ``INSPECT_VIEWS`` (``<renders>/inspect/<name>_<view>.png``) for checking a change from
-    all sides.
+    all sides. ``options``: a transparent background, cropped, larger.
     """
     from cadder.render_vtk import render_png  # noqa: PLC0415 - loads numpy, and the CLI imports this module
 
@@ -98,7 +100,7 @@ def render_pngs(
         solids = [parts[name].print_solid()] if name in parts else assemblies[name].solids()
         for view, rotation in views.items():
             path = out_dir / (f"{name}_{view}.png" if view else f"{name}.png")
-            render_png(solids, path, rotation or INSPECT_VIEWS["iso"])
+            render_png(solids, path, rotation or INSPECT_VIEWS["iso"], options=options)
             log(f"wrote {shown(project, path)}")
             written.append(path)
     return written
@@ -130,6 +132,7 @@ def render_close_ups(
     points: Iterable[Vec3],
     size: float = CLOSE_UP_SIZE,
     out_dir: Path | None = None,
+    options: ImageOptions | None = None,
     log: Callable[[str], None] = print,
 ) -> list[Path]:
     """Render what is within a cube of side ``size`` round each of ``points`` of a part or
@@ -163,7 +166,7 @@ def render_close_ups(
     for label, pieces in close_ups.items():
         for view, rotation in INSPECT_VIEWS.items():
             path = out_dir / f"{name}_at_{label}_{view}.png"
-            render_png(pieces, path, rotation, edges=EDGES)
+            render_png(pieces, path, rotation, edges=EDGES, options=options)
             log(f"wrote {shown(project, path)}")
             written.append(path)
     return written
