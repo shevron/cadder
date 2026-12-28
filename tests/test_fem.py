@@ -2,6 +2,7 @@
 
 import _thread
 import dataclasses
+import hashlib
 import json
 import math
 import multiprocessing
@@ -17,6 +18,7 @@ import pytest
 from demo.project import LIBRARY
 
 from beams import LOAD_N, H, L, W, pinned_beam_spec
+from cadder.assembly import AssemblyCheck, AssemblyLimit, AssemblyTerm
 from cadder.cad import cube, cylinder, export
 from cadder.cli import stopped_by_signals
 from cadder.fem import ccx, pool, solve, verdicts
@@ -29,6 +31,7 @@ from cadder.fem.applied import (
     rigid_load,
     with_held_loads,
 )
+from cadder.fem.assembly import AssemblyResult, assembly_status_lines, update_verdicts
 from cadder.fem.ccx import (
     Body,
     DeckError,
@@ -741,6 +744,36 @@ def test_status_lines_flag_stale_and_missing_checks(tmp_path):
     verdicts_file.write_text(entry.replace(spec_hash(part), "old"))
     assert "STALE (spec changed" in status_lines(["beam"], {"beam": part}, verdicts_file, False)[0]
     assert "no material or FEM data" in status_lines(["other"], {}, verdicts_file, False)[0]
+
+
+def test_equal_data_has_one_hash_however_its_numbers_are_written():
+    assert verdicts.data_hash([484, -0.0]) == verdicts.data_hash([484.0, 0.0])
+    assert verdicts.data_hash({"at": (1, 2)}) == verdicts.data_hash({"at": [1.0, 2 + 1e-12]})
+    assert verdicts.data_hash([484]) != verdicts.data_hash([484.001])
+    assert verdicts.data_hash([True, None, "1"]) != verdicts.data_hash([1, None, "1"])
+
+
+def test_a_verdict_recorded_with_the_hash_of_the_text_stays_fresh_until_its_spec_changes(tmp_path):
+    part, verdicts_file = beam_part((0, 0, 1)), tmp_path / "verdicts.toml"
+    text_hash = hashlib.sha256(json.dumps(part.to_dict(), sort_keys=True).encode()).hexdigest()[:16]
+    assert text_hash != spec_hash(part)
+    verdicts.record(verdicts_file, "beam", {"verdict": "PASS", "date": "2026-01-01", "spec": text_hash})
+    changed = dataclasses.replace(part, description="changed")
+    for current, stale in ((part, []), (changed, ["spec"])):
+        parts = {"beam": current}
+        assert ("STALE" in status_lines(["beam"], parts, verdicts_file, False)[0]) == bool(stale)
+        assert fem_state(current, parts, verdicts_file, tmp_path)["verdict"]["stale"] == stale
+
+
+def test_an_assembly_verdict_is_stale_when_a_limit_changes_not_when_it_is_written_differently(tmp_path):
+    def check(limit_mm: float) -> AssemblyCheck:
+        play = AssemblyTerm("play", rigid_mm=0.1)
+        return AssemblyCheck("stack", "", ("beam",), (AssemblyLimit("sag", limit_mm, (play,)),))
+
+    parts, verdicts_file = {"beam": beam_part((0, 0, 1))}, tmp_path / "verdicts.toml"
+    update_verdicts(verdicts_file, check(1), parts, AssemblyResult("stack", Status.PASS))
+    assert "PASS (" in assembly_status_lines({"stack": check(1.0)}, parts, verdicts_file)[0]
+    assert "STALE" in assembly_status_lines({"stack": check(1.001)}, parts, verdicts_file)[0]
 
 
 def _result_folder(folder, part, stl_text="solid beam"):

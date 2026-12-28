@@ -295,7 +295,8 @@ cases of one part in parallel too. To run named parts in parallel, start one `ca
 `fem/results/NAME/` (git-ignored: `report.md`, `result.json`, `part.json`, `final.msh`,
 `final_<case>.inp/.frd`, `viz/` with `--viz`) and updates `fem/verdicts.toml` (committed: last
 verdict, date, a hash of the cleaned STL and a hash of the part properties; if either hash
-changes the verdict is stale and the check must be repeated). The STL is OpenCASCADE's tessellation written with 9 significant
+changes the verdict is stale and the check must be repeated; how a number is written, `484` or `484.0`,
+doesn't count). The STL is OpenCASCADE's tessellation written with 9 significant
 digits: identical on every run and in every process on one machine (tested), but not verified
 across operating systems or OpenCASCADE builds, where a recorded verdict may read as stale and the
 check must be repeated. **Diagnostic runs** (a finer mesh,

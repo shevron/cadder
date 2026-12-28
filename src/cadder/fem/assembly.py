@@ -6,7 +6,6 @@ geometry each result belongs to). See :class:`cadder.assembly.AssemblyCheck`.
 """
 
 import datetime
-import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -157,12 +156,11 @@ def _recorded(path: Path | None) -> dict[str, dict[str, str]]:
     return verdict_file.read(path)
 
 
-def spec_hash(assembly: AssemblyCheck, parts: Mapping[str, MaterialPart], verdicts: Path) -> str:
-    """Hash of the assembly's definition and of the member verdicts it was computed from."""
+def _hashed_data(assembly: AssemblyCheck, parts: Mapping[str, MaterialPart], verdicts: Path) -> list[object]:
+    """What an assembly's verdict depends on: its definition and its members' verdicts."""
     recorded = _recorded(verdicts)
     members = {m: recorded.get(_base(parts, m), {}) for m in assembly.members}
-    text = json.dumps([assembly.to_dict(), members], sort_keys=True)
-    return hashlib.sha256(text.encode()).hexdigest()[:16]
+    return [assembly.to_dict(), members]
 
 
 def update_verdicts(
@@ -172,7 +170,7 @@ def update_verdicts(
     entry = {
         "verdict": result.status.value,
         "date": datetime.date.today().isoformat(),
-        "spec": spec_hash(assembly, parts, path),
+        "spec": verdict_file.data_hash(_hashed_data(assembly, parts, path)),
     }
     verdict_file.record(path, assembly.name, entry)
 
@@ -212,7 +210,7 @@ def assembly_status_lines(
         entry = recorded.get(name)
         if entry is None:
             state = "never checked"
-        elif entry.get("spec") != spec_hash(assembly, parts, verdicts):
+        elif not verdict_file.is_current(entry.get("spec"), _hashed_data(assembly, parts, verdicts)):
             state = f"STALE (a member or the assembly changed since {entry['date']}; was {entry['verdict']})"
         else:
             state = f"{entry['verdict']} ({entry['date']})"
