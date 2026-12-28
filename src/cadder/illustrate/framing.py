@@ -1,4 +1,4 @@
-"""How a picture is framed: cropped to what it shows, and turned to show it large.
+"""How a picture is framed: turned to show what it shows large.
 
 A picture is shown as large as fits its place on a page, keeping its aspect, so its scale is set
 by its width or its height, whichever is tighter. :func:`best_view` picks, among views a few
@@ -8,21 +8,9 @@ only the place's aspect (width / height) matters.
 
 import numpy as np
 
+from cadder.pixels import MARGIN
 from cadder.render_vtk import camera_direction
 from cadder.types import Vec3
-
-#: Of the larger side of the content: what a cropped picture keeps round it
-MARGIN = 0.025
-#: Alpha above which a pixel is part of the content
-VISIBLE = 4
-
-
-def content_box(pixels: np.ndarray) -> tuple[int, int, int, int] | None:
-    """(left, top, right, bottom) of the RGBA image's visible pixels, ``None`` if there are none."""
-    rows, columns = np.nonzero(pixels[:, :, 3] > VISIBLE)
-    if not len(rows):
-        return None
-    return int(columns.min()), int(rows.min()), int(columns.max()) + 1, int(rows.max()) + 1
 
 
 def fit_scale(points: np.ndarray, view: Vec3, aspect: float) -> float:

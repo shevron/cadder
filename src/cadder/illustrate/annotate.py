@@ -8,7 +8,6 @@ restyle the SVG by the classes ``arrow`` and ``letter``; WeasyPrint takes its at
 Sizes are shares of the image's height as rendered, so they stay when the picture is cropped.
 """
 
-import io
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -228,24 +227,6 @@ def draw(
     # Pillow's "RGBa" (premultiplied) keeps the outlines' color where the layer is transparent
     smooth = layer.convert("RGBa").resize(image.size, Image.Resampling.LANCZOS).convert("RGBA")
     return np.asarray(Image.alpha_composite(image, smooth))
-
-
-def png_bytes(pixels: np.ndarray) -> bytes:
-    """The RGBA ``pixels`` as a PNG file's content."""
-    import vtk
-    from vtk.util.numpy_support import numpy_to_vtk
-
-    data = vtk.vtkImageData()
-    data.SetDimensions(pixels.shape[1], pixels.shape[0], 1)
-    scalars = numpy_to_vtk(np.ascontiguousarray(pixels[::-1]).reshape(-1, 4), deep=True)
-    data.GetPointData().SetScalars(scalars)
-    writer = vtk.vtkPNGWriter()
-    writer.SetInputData(data)
-    writer.SetWriteToMemory(True)
-    writer.Write()
-    with io.BytesIO() as out:
-        out.write(memoryview(writer.GetResult()))
-        return out.getvalue()
 
 
 def svg(

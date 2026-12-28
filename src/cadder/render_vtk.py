@@ -6,6 +6,10 @@ rz)`` is a view tilted ``rx`` degrees from looking straight down (0: from the to
 side), with the camera turned ``rz`` degrees counterclockwise about z (0: from the front, i.e. from -y;
 90: from +x). The distance is chosen to show the whole scene. VTK is the ``occt`` extra's.
 
+:func:`draw` is the one place that draws: ``cadder render``, the pictures of
+:mod:`cadder.illustrate` and the studio's PNG of its view differ only in the camera and the look they
+give it. :func:`image` makes a PNG of what it draws.
+
 Faces are shaded here (:func:`shade`), not by VTK's lights, so that each stays close to its own
 color from every view. Transparent faces (alpha below 1) are blended by depth peeling.
 """
@@ -13,21 +17,24 @@ color from every view. Transparent faces (alpha below 1) are blended by depth pe
 import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from cadder.pixels import cropped, on_background, png_bytes
+
 if TYPE_CHECKING:
     import vtk
 
     from cadder.cad import Solid
+    from cadder.types import Vec3
 
 #: Image size, background (OpenSCAD's "Tomorrow" color scheme) and field of view (degrees)
 IMAGE_SIZE = (1600, 1200)
 BACKGROUND = (248 / 255, 248 / 255, 248 / 255)
-VIEW_ANGLE = 22.5
+VIEW_ANGLE = 30.0
 #: What OpenSCAD paints faces nobody colored
 UNCOLORED = (0.9764705896377563, 0.843137264251709, 0.1725490242242813, 1.0)
 #: The share of its color every face shows, what the light adds to it (up to the whole color), and
@@ -38,6 +45,8 @@ LIGHT = (-0.3, 0.6, 0.75)
 #: Renders are drawn this many times larger and scaled down, to smooth the edges (depth peeling
 #: does not work with the render window's own multisampling)
 SUPERSAMPLING = 2
+#: The largest image drawn (pixels, before it is cropped): larger ones need gigabytes of graphics memory
+MAX_PIXELS = 32_000_000
 
 
 @dataclass(frozen=True)
@@ -47,10 +56,49 @@ class Edges:
     color: tuple[float, float, float] = (0.17, 0.17, 0.19)
     width: float = 2.4  #: pixels of the picture
     angle: float = 30  #: the angle between two faces from which a line is drawn
+    opacity: float = 1
 
 
 #: The lines drawn unless told otherwise
 EDGES = Edges()
+
+
+@dataclass(frozen=True)
+class Camera:
+    """A perspective camera."""
+
+    position: Vec3
+    target: Vec3
+    up: Vec3
+    view_angle: float = VIEW_ANGLE  #: from the bottom of the image to its top, degrees
+    #: where in the image the target is, from its middle to its edges: (-1 left to 1 right, -1 bottom to 1 top)
+    target_at: tuple[float, float] = (0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class Section:
+    """A plane that cuts the scene open: what is on the side its normal points to is drawn."""
+
+    origin: Vec3
+    normal: Vec3
+
+
+@dataclass(frozen=True)
+class ImageOptions:
+    """What the image of a render is like."""
+
+    transparent: bool = False  #: no background
+    crop: bool = False  #: cut down to what it shows, and a margin
+    scale: float = 1  #: how many times larger than its usual size, up to :data:`MAX_PIXELS`
+
+
+@dataclass(frozen=True, eq=False)
+class Mesh:
+    """Triangles to draw: vertices, vertex numbers per triangle, and one RGBA color (0 to 1) per triangle."""
+
+    points: np.ndarray
+    triangles: np.ndarray
+    colors: np.ndarray
 
 
 def camera_direction(
@@ -70,27 +118,35 @@ def camera_direction(
     return position, up
 
 
+def solid_mesh(solid: Solid) -> Mesh:
+    """The solid's mesh in its face colors (:data:`UNCOLORED` where it has none)."""
+    vertices, faces, palette, indexes = solid.mesh(color=True, triangulate=True)
+    if palette:
+        colors = np.asarray(palette, dtype=float)[np.asarray(indexes, dtype=np.int64)]
+    else:
+        colors = np.tile(UNCOLORED, (len(faces), 1))
+    return Mesh(
+        np.asarray(vertices, dtype=float).reshape(-1, 3), np.asarray(faces, dtype=np.int64).reshape(-1, 3), colors
+    )
+
+
+def joined(meshes: Sequence[Mesh]) -> Mesh:
+    """All ``meshes`` as one."""
+    meshes = [mesh for mesh in meshes if len(mesh.triangles)]
+    if not meshes:
+        raise ValueError("nothing to render: no geometry")
+    offsets = np.cumsum([0, *(len(mesh.points) for mesh in meshes[:-1])])
+    return Mesh(
+        np.vstack([mesh.points for mesh in meshes]),
+        np.vstack([mesh.triangles + offset for mesh, offset in zip(meshes, offsets, strict=True)]),
+        np.vstack([mesh.colors for mesh in meshes]),
+    )
+
+
 def scene(solids: Sequence[Solid]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Vertices, triangles and one RGBA color (0 to 1) per triangle of all ``solids`` together."""
-    points: list[np.ndarray] = []
-    triangles: list[np.ndarray] = []
-    colors: list[np.ndarray] = []
-    offset = 0
-    for solid in solids:
-        vertices, faces, palette, indexes = solid.mesh(color=True, triangulate=True)
-        if not faces:
-            continue
-        points.append(np.asarray(vertices, dtype=float).reshape(-1, 3))
-        triangles.append(np.asarray(faces, dtype=np.int64).reshape(-1, 3) + offset)
-        if palette:
-            table = np.asarray(palette, dtype=float)
-            colors.append(table[np.asarray(indexes, dtype=np.int64)])
-        else:
-            colors.append(np.tile(UNCOLORED, (len(faces), 1)))
-        offset += len(vertices)
-    if not points:
-        raise ValueError("nothing to render: no geometry")
-    return np.vstack(points), np.vstack(triangles), np.vstack(colors)
+    whole = joined([solid_mesh(solid) for solid in solids])
+    return whole.points, whole.triangles, whole.colors
 
 
 def shade(
@@ -168,20 +224,27 @@ def offscreen_window(size: tuple[int, int]) -> tuple[vtk.vtkRenderWindow, vtk.vt
     return window, renderer
 
 
-def aim_camera(
-    renderer: vtk.vtkRenderer, rotation: tuple[float, float, float], low: np.ndarray, high: np.ndarray
-) -> tuple[float, float, float]:
-    """Point the renderer's camera from ``rotation`` at the box from ``low`` to ``high``, at the
-    distance that shows all of it. Returns the up vector."""
+def framing_camera(
+    rotation: tuple[float, float, float], low: np.ndarray, high: np.ndarray, size: tuple[int, int]
+) -> Camera:
+    """The camera that looks from ``rotation`` at the box from ``low`` to ``high``, at the distance
+    that shows all of it in an image of ``size``."""
     direction, up = camera_direction(rotation)
     center = (low + high) / 2
-    camera = renderer.GetActiveCamera()
-    camera.SetViewAngle(VIEW_ANGLE)
-    camera.SetFocalPoint(*center)
-    camera.SetPosition(*(center + np.asarray(direction)))
-    camera.SetViewUp(*up)
-    renderer.ResetCamera([bound for axis in zip(low, high, strict=True) for bound in axis])
-    return up
+    half_angle = math.atan(math.tan(math.radians(VIEW_ANGLE) / 2) * min(1.0, size[0] / size[1]))
+    radius = float(np.linalg.norm(high - low)) / 2 or 0.5
+    x, y, z = (center + np.asarray(direction) * radius / math.sin(half_angle)).tolist()
+    cx, cy, cz = center.tolist()
+    return Camera((x, y, z), (cx, cy, cz), up)
+
+
+def _aim(renderer: vtk.vtkRenderer, camera: Camera) -> None:
+    active = renderer.GetActiveCamera()
+    active.SetViewAngle(camera.view_angle)
+    active.SetFocalPoint(*camera.target)
+    active.SetPosition(*camera.position)
+    active.SetViewUp(*camera.up)
+    active.SetWindowCenter(-camera.target_at[0], -camera.target_at[1])
 
 
 def add_mesh(
@@ -196,12 +259,12 @@ def add_mesh(
     return actors
 
 
-def edge_actor(solid: Solid, edges: Edges) -> vtk.vtkActor:
-    """A line actor for the sharp edges of the solid."""
+def edge_actor(mesh: Mesh, edges: Edges) -> vtk.vtkActor:
+    """A line actor for the sharp edges of one solid's mesh."""
     import vtk
     from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
 
-    points, triangles, _ = scene([solid])
+    points, triangles = mesh.points, mesh.triangles
     poly = vtk.vtkPolyData()
     vtk_points = vtk.vtkPoints()
     vtk_points.SetData(numpy_to_vtk(np.ascontiguousarray(points), deep=True))
@@ -228,6 +291,7 @@ def edge_actor(solid: Solid, edges: Edges) -> vtk.vtkActor:
     prop = actor.GetProperty()
     prop.SetColor(*edges.color)
     prop.SetLineWidth(edges.width * SUPERSAMPLING / 2)
+    prop.SetOpacity(edges.opacity)
     prop.SetLighting(False)
     return actor
 
@@ -254,40 +318,100 @@ def edges_over_faces() -> Iterator[None]:
         vtk.vtkMapper.SetResolveCoincidentTopologyLineOffsetParameters(*(float(v) for v in line))
 
 
+def draw(
+    meshes: Sequence[Mesh],
+    camera: Camera,
+    size: tuple[int, int] = IMAGE_SIZE,
+    *,
+    edges: Edges | None = None,
+    section: Section | None = None,
+) -> np.ndarray:
+    """``meshes`` (one per solid) seen from ``camera``, on a transparent background: straight-alpha
+    RGBA rows from the top. ``edges``: with lines along the solids' sharp edges."""
+    import vtk
+
+    whole = joined(meshes)
+    window, renderer = offscreen_window(size)
+    # black and clear: what is drawn then comes out with its color multiplied by its alpha
+    renderer.SetBackground(0, 0, 0)
+    renderer.SetBackgroundAlpha(0)
+    _aim(renderer, camera)
+    lit = shade(whole.points, whole.triangles, whole.colors, np.asarray(camera.position), np.asarray(camera.up))
+    actors = add_mesh(renderer, whole.points, whole.triangles, lit)
+    if edges is not None:
+        lines = [edge_actor(mesh, edges) for mesh in meshes if len(mesh.triangles)]
+        for actor in lines:
+            renderer.AddActor(actor)
+        actors += lines
+    if section is not None:
+        plane = vtk.vtkPlane()
+        plane.SetOrigin(*section.origin)
+        plane.SetNormal(*section.normal)
+        for actor in actors:
+            actor.GetMapper().AddClippingPlane(plane)
+    renderer.ResetCameraClippingRange()
+    with edges_over_faces() if edges is not None else nullcontext():
+        window.Render()
+        pixels = _shrunk(window)  # grabbing renders again, so it needs the same settings
+    window.Finalize()
+    return pixels
+
+
+def _shrunk(window: vtk.vtkRenderWindow) -> np.ndarray:
+    """The window's image scaled down, as straight-alpha RGBA rows from the top. The pixels are
+    averaged with their color multiplied by alpha, so that the background's color bleeds into no
+    outline."""
+    import vtk
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    grab = vtk.vtkWindowToImageFilter()
+    grab.SetInput(window)
+    grab.SetInputBufferTypeToRGBA()
+    grab.ReadFrontBufferOff()
+    grab.Update()
+    image = grab.GetOutput()
+    width, height, _ = image.GetDimensions()
+    large = vtk_to_numpy(image.GetPointData().GetScalars()).reshape(height, width, 4)[::-1]
+    blocks = large.reshape(height // SUPERSAMPLING, SUPERSAMPLING, width // SUPERSAMPLING, SUPERSAMPLING, 4)
+    mean = blocks.mean(axis=(1, 3), dtype=np.float32)
+    alpha = mean[..., 3:]
+    color = np.divide(mean[..., :3] * 255, alpha, out=np.zeros_like(mean[..., :3]), where=alpha > 0)
+    return np.concatenate([np.minimum(color, 255), alpha], axis=2).round().astype(np.uint8)
+
+
+def image(
+    meshes: Sequence[Mesh],
+    camera: Camera,
+    size: tuple[int, int] = IMAGE_SIZE,
+    *,
+    background: tuple[float, float, float] = BACKGROUND,
+    edges: Edges | None = None,
+    section: Section | None = None,
+    options: ImageOptions | None = None,
+) -> bytes:
+    """A PNG of ``meshes`` seen from ``camera``. ``size`` is the image at a scale of 1, before it is
+    cropped; the edges' lines grow with the scale."""
+    options = options or ImageOptions()
+    scale = min(options.scale, math.sqrt(MAX_PIXELS / (size[0] * size[1])))
+    drawn = max(1, round(size[0] * scale)), max(1, round(size[1] * scale))
+    lines = edges and replace(edges, width=edges.width * scale)
+    pixels = draw(meshes, camera, drawn, edges=lines, section=section)
+    if options.crop:
+        pixels = cropped(pixels)
+    return png_bytes(pixels if options.transparent else on_background(pixels, background))
+
+
 def render_png(
     solids: Sequence[Solid],
     path: Path,
     rotation: tuple[float, float, float] = (55, 0, 25),
     size: tuple[int, int] = IMAGE_SIZE,
     edges: Edges | None = None,
+    options: ImageOptions | None = None,
 ) -> None:
     """Draw ``solids`` (a part, or an assembly's placed parts) seen from ``rotation`` into the PNG
     ``path``, with lines along their sharp edges if ``edges`` says how."""
-    import vtk
-
-    points, triangles, colors = scene(solids)
-    window, renderer = offscreen_window(size)
-    renderer.SetBackground(*BACKGROUND)
-    up = aim_camera(renderer, rotation, points.min(axis=0), points.max(axis=0))
-    camera = renderer.GetActiveCamera()
-
-    lit = shade(points, triangles, colors, np.asarray(camera.GetPosition()), np.asarray(up))
-    add_mesh(renderer, points, triangles, lit)
-    if edges is not None:
-        for solid in solids:
-            renderer.AddActor(edge_actor(solid, edges))
-    renderer.ResetCameraClippingRange()
-    grab = vtk.vtkWindowToImageFilter()
-    with edges_over_faces() if edges is not None else nullcontext():
-        window.Render()
-        grab.SetInput(window)
-        grab.Update()  # renders again, so it needs the same settings
-    shrink = vtk.vtkImageShrink3D()
-    shrink.SetInputConnection(grab.GetOutputPort())
-    shrink.SetShrinkFactors(SUPERSAMPLING, SUPERSAMPLING, 1)
-    shrink.AveragingOn()
-    writer = vtk.vtkPNGWriter()
-    writer.SetFileName(str(path))
-    writer.SetInputConnection(shrink.GetOutputPort())
-    writer.Write()
-    window.Finalize()
+    meshes = [solid_mesh(solid) for solid in solids]
+    points = joined(meshes).points
+    camera = framing_camera(rotation, points.min(axis=0), points.max(axis=0), size)
+    path.write_bytes(image(meshes, camera, size, edges=edges, options=options))
