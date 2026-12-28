@@ -68,6 +68,18 @@ STL holds separate bodies, not a union. A part too large for the bed is reported
 printed one. The scene lists the formats of each part and assembly, the page builds its menus from that, and one
 endpoint serves each table. So a new format is a function that returns bytes and an entry in a table.
 
+### PNG of the view
+
+The page says what its view shows (camera, hidden and faded parts, section, the theme's colors), and
+`studio.picture` draws it with `cadder.render_vtk` from the cached meshes. It isn't in the table of formats, as it
+needs a view.
+
+- **Not from the page's canvas,** so that the studio, `cadder render` and the pictures of instructions share the
+  code for transparency, cropping, resolution and edges ([geometry](geometry.md#outputs)). The price is that the
+  light differs from the screen's, and that the worker is busy while it draws.
+- The camera is a full one, so what is drawn covers the same pixels as in the view.
+  `studio-app/scripts/png-check.mjs` compares the two in a browser.
+
 ## FEM
 
 The panel of a part with a material shows its recorded verdict, whether it is stale, and the latest

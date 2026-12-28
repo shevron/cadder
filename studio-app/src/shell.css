@@ -675,6 +675,8 @@ wa-tooltip {
 .settings-popover::part(body) {
   box-sizing: border-box;
   width: min(var(--popover-w), calc(100vw - 2 * var(--inset)));
+  max-height: calc(100vh - var(--topbar-h) - var(--popover-gap) - var(--inset));
+  overflow-y: auto;
   padding: var(--space-3) var(--space-4) var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -698,6 +700,11 @@ wa-tooltip {
   align-items: flex-start;
   gap: var(--space-3);
   margin-bottom: var(--space-1);
+}
+.settings .checks {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
 }
 .settings .hint {
   margin: var(--space-1) 0 0;

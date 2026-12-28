@@ -14,6 +14,8 @@ the project's data from the build worker (:mod:`cadder.studio.worker`).
 | ``GET /api/assembly/{name}/plates?values=&bed=220x220&height=200&gap=5`` | its printed parts laid out on beds |
 | ``GET /api/assembly/{name}/plates.zip?...`` | those plates' STLs and ``parts.txt`` (a download) |
 | ``GET /api/assembly/{name}/download/{format}?values=&path=`` | its ``step`` or ``bom`` (or that of a sub-assembly) |
+| ``POST /api/part/{id}/picture`` | a PNG of its 3D view (body: :class:`cadder.studio.picture.ViewPicture`) |
+| ``POST /api/assembly/{name}/picture?values=`` | the same of an assembly |
 | ``GET /api/status`` | the worker's generation and whether the sources changed since it started |
 | ``POST /api/reload`` | starts a new worker with the current sources |
 | ``GET /api/revisions`` | what the Changes tab can compare: the working tree, HEAD, branches, commits |
@@ -48,6 +50,7 @@ from cadder.fem.report import current_geometry_hash, mark_geometry
 from cadder.layout import parse_bed
 from cadder.studio.diffjob import DiffJob
 from cadder.studio.femjob import FemJob
+from cadder.studio.picture import ViewPicture
 from cadder.studio.sources import SOURCE_SUFFIXES, NotFoundError, source_folders, sources_hash
 from cadder.studio.worker import Worker, WorkerError
 
@@ -141,6 +144,11 @@ def create_app(
         found = ask("assembly_download", name, key, _values(values), path)
         return _download(found.data, found.filename, found.media_type)
 
+    @app.post("/api/assembly/{name}/picture")
+    def assembly_picture(name: str, view: ViewPicture, values: str = "{}") -> Response:
+        found = ask("assembly_picture", name, _values(values), view)
+        return _download(found.data, found.filename, found.media_type)
+
     @app.get("/api/part/{part_id}")
     def part(part_id: str) -> Any:
         return ask("part", part_id)
@@ -152,6 +160,11 @@ def create_app(
     @app.get("/api/part/{part_id}/download/{key}")
     def part_download(part_id: str, key: str) -> Response:
         found = ask("part_download", part_id, key)
+        return _download(found.data, found.filename, found.media_type)
+
+    @app.post("/api/part/{part_id}/picture")
+    def part_picture(part_id: str, view: ViewPicture) -> Response:
+        found = ask("part_picture", part_id, view)
         return _download(found.data, found.filename, found.media_type)
 
     @app.get("/api/part/{part_id}/fem")

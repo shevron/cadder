@@ -37,7 +37,7 @@ The Download button of the Details panel: a small secondary button with a caret 
 
 **Use**
 - One per panel, for the files of what is selected. A file that belongs to one section (the print plates' zip) keeps its own Download button there.
-- The server lists the formats of each part and assembly (`cadder.formats`); the page has no list of its own.
+- The server lists the formats of each part and assembly (`cadder.formats`); the page has no list of its own. It adds one item, last: PNG, a picture of the 3D view.
 
 **Specs**
 - `wa-dropdown`, `top-start` (the button is at the panel's bottom): `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`.
@@ -421,9 +421,9 @@ The popover that opens from the cog in the top bar. It replaces the Settings vie
 **Use**
 - Anchored below the cog, right aligned, `popover-gap` below the top bar (not touching it) and `inset` from the window edge; width `popover-w`, or the window width minus two `inset` on a phone. `surface` fill, 1px `line`, `radius-lg`, `shadow-pop`, `z-popover`. The cog shows `aria-expanded` and a pressed look while it is open.
 - Esc or a click outside closes it. Focus moves into it on open and returns to the cog on close. `wa-popover` does not return focus itself; do it in code.
-- Groups, in this order: Appearance (Light, Dark, System as a radiogroup SegmentedControl), Print bed, Largest print height, Gap between parts. Gap `space-5` between groups.
+- Groups, in this order: Appearance (Light, Dark, System as a radiogroup SegmentedControl), Print bed, Largest print height, Gap between parts, Pictures (PNG): the resolution as a radiogroup SegmentedControl, then two checkboxes. Gap `space-5` between groups.
 - **A group with one field has no field label**: the group title names it ("Gap between parts", with the unit as the suffix inside the field). A group with two fields (Print bed) labels them "x" and "y". No "Height" under "Largest print height".
-- Each group title row ends with a ghost small reset button: `reset.svg` plus the label. The label is "Use the project's default" when the project defines a default; when it does not and the field has a default value (Gap), "Reset to 5 mm", with the value shown. A field whose default is empty (Largest print height) says "Clear". The button is disabled when the value already equals the default.
+- Each group title row ends with a ghost small reset button: `reset.svg` plus the label. The label is "Use the project's default" when the project defines a default; when it does not and the field has a default value (Gap), "Reset to 5 mm", with the value shown. A field whose default is empty (Largest print height) says "Clear", and a group of several options (Pictures) "Reset". The button is disabled when the value already equals the default.
 - Changes apply and persist at once; there is no Done button. Validation (a TextField error Message) appears after blur. If the popover closes with an invalid value, the field reverts to the last valid value, so the stored value and the field text never disagree.
 
 **The consumer provides** the current values, the project defaults and the setters.

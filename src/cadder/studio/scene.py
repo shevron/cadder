@@ -231,7 +231,7 @@ def assembly_info(model: AssemblyModel, mesh: Callable[[Part], bytes]) -> dict[s
         if not part.kind.listed:
             continue
         if part not in measured:
-            points, faces = _mesh_arrays(mesh(part))
+            points, faces, _, _ = decode_mesh(mesh(part))
             measured[part] = points, _volume(points, faces)
         points, volume = measured[part]
         if len(points):
@@ -319,13 +319,16 @@ def mesh_bytes(part: Part) -> bytes:
     return data + b"\0" * (-len(data) % 4)
 
 
-def _mesh_arrays(data: bytes) -> tuple[np.ndarray, np.ndarray]:
-    """The vertices and triangles of :func:`mesh_bytes`."""
-    vertices, triangles, _ = struct.unpack_from("<3I", data, len(MESH_MAGIC))
+def decode_mesh(data: bytes) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """What :func:`mesh_bytes` holds: the vertices, triangles, colors and each triangle's color."""
+    vertices, triangles, colors = struct.unpack_from("<3I", data, len(MESH_MAGIC))
     start = len(MESH_MAGIC) + struct.calcsize("<3I")
     points = np.frombuffer(data, "<f4", vertices * 3, start).reshape(-1, 3).astype(float)
-    faces = np.frombuffer(data, "<u4", triangles * 3, start + vertices * 12).reshape(-1, 3)
-    return points, faces
+    start += vertices * 12
+    faces = np.frombuffer(data, "<u4", triangles * 3, start).reshape(-1, 3)
+    start += triangles * 12
+    palette = np.frombuffer(data, "<f4", colors * 4, start).reshape(-1, 4).astype(float)
+    return points, faces, palette, np.frombuffer(data, "<u2", triangles, start + colors * 16)
 
 
 def _uncolored(rgba: Iterable[float]) -> bool:

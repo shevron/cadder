@@ -7,9 +7,11 @@ from typing import Any
 from cadder import formats, layout
 from cadder.assembly import Assembly, AssemblyModel
 from cadder.fem.report import fem_state
+from cadder.handles import handle
 from cadder.part import Part
 from cadder.project import load_project
 from cadder.studio import scene
+from cadder.studio.picture import ShownPart, ViewPicture, view_png
 from cadder.studio.sources import NotFoundError, source_folders, sources_hash
 
 #: what plates are laid out for: the bed (x, y), the largest print height (None: any) and the gap
@@ -65,6 +67,18 @@ class Handlers:
             return formats.assembly_file(self.project, assembly, key)
         except formats.UnknownFormatError as error:
             raise NotFoundError(str(error)) from None
+
+    def _assembly_picture(self, name: str, values: Mapping[str, float], view: ViewPicture) -> formats.ExportedFile:
+        """A PNG of the assembly as the page's 3D view shows it."""
+        assembly, known = self._find_assembly(name, values)
+        placed = assembly.model(**known).walk()
+        shown = [ShownPart(p.path, self._mesh_of(p.part), p.part.kind.value, p.placement, p.color) for p in placed]
+        return _picture(name, shown, view)
+
+    def _part_picture(self, part_id: str, view: ViewPicture) -> formats.ExportedFile:
+        """A PNG of the part as the page's 3D view shows it."""
+        part = self._find(part_id)
+        return _picture(part.name, [ShownPart("", self._mesh_of(part), part.kind.value, handle([0, 0, 0]))], view)
 
     def _layout(self, name: str, values: Mapping[str, float], printer: Printer) -> layout.Layout:
         assembly, known = self._find_assembly(name, values)
@@ -124,3 +138,10 @@ class Handlers:
         if part is None:
             raise NotFoundError(f"no part {part_id!r} (ids come from the project and the assemblies shown)")
         return part
+
+
+def _picture(name: str, parts: list[ShownPart], view: ViewPicture) -> formats.ExportedFile:
+    try:
+        return formats.ExportedFile(f"{name}.png", "image/png", view_png(parts, view))
+    except ValueError as error:
+        raise NotFoundError(str(error)) from None

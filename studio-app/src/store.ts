@@ -23,10 +23,18 @@ export { type Theme } from "./theme";
 
 export type View = { type: "assembly"; name: string } | { type: "part"; id: string } | { type: "none" };
 
+/** How the 3D view is saved as a PNG. */
+export interface PictureSettings {
+  scale: number; // the resolution, relative to the screen's
+  crop: boolean; // to the model and a margin
+  transparent: boolean; // no background
+}
+
 export interface Settings {
   bedMm: [number, number] | null; // null: the project's default
   heightMm: number | null; // the largest print height (null: the project's default)
   gapMm: number; // between parts on a print plate
+  picture: PictureSettings;
   showHandles: boolean;
   showConnections: boolean;
   edges: boolean;
@@ -37,10 +45,12 @@ export interface Settings {
 }
 
 const SETTINGS_KEY = "cadder-studio-settings";
+export const DEFAULT_PICTURE: Readonly<PictureSettings> = { scale: 2, crop: true, transparent: false };
 const DEFAULT_SETTINGS: Settings = {
   bedMm: null,
   heightMm: null,
   gapMm: 5,
+  picture: DEFAULT_PICTURE,
   showHandles: true,
   showConnections: true,
   edges: false,
@@ -326,7 +336,7 @@ export class Store extends EventTarget {
   }
 
   /** Fetch a file and have the browser save it. Fetched, not linked: making it can take a while and fail. */
-  async download(url: string): Promise<void> {
+  async download(url: string, body?: object): Promise<void> {
     if (this.downloading.has(url)) {
       return;
     }
@@ -334,7 +344,7 @@ export class Store extends EventTarget {
     this.downloadError = null;
     this.changed();
     try {
-      const { name, blob } = await fetchFile(url);
+      const { name, blob } = await fetchFile(url, body);
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
       link.download = name;

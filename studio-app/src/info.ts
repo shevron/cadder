@@ -15,7 +15,7 @@ import { renderFem } from "./fem";
 import { renderPlates } from "./plates";
 import { label } from "./labels";
 import { walk, type Store } from "./store";
-import { badge, button, downloadMenu, message } from "./ui";
+import { badge, button, type DownloadItem, downloadMenu, message } from "./ui";
 
 const mm = (value: number) => (Math.abs(value) >= 100 ? value.toFixed(1) : value.toFixed(2)).replace(/\.?0+$/, "");
 
@@ -49,8 +49,13 @@ export interface AssemblyDetails {
   result: AssemblyInfo | { error: string };
 }
 
-/** The information about the selected node (or the part shown). */
-export function renderInfo(store: Store, part: PartInfo | null, details: AssemblyDetails | null): Info {
+/** The information about the selected node (or the part shown); `picture` is the Download menu's item for the view. */
+export function renderInfo(
+  store: Store,
+  part: PartInfo | null,
+  details: AssemblyDetails | null,
+  picture: DownloadItem | null,
+): Info {
   const scene = store.scene;
   if (!scene) {
     return { body: html`<p class="muted pad">Nothing shown.</p>`, actions: nothing };
@@ -60,12 +65,18 @@ export function renderInfo(store: Store, part: PartInfo | null, details: Assembl
     return { body: html`<p class="muted pad">${store.selection} isn't in this assembly.</p>`, actions: nothing };
   }
   if (node.kind === "assembly") {
-    return renderAssembly(store, scene, node, details);
+    return renderAssembly(store, scene, node, details, picture);
   }
-  return renderPart(store, scene, node, part);
+  return renderPart(store, scene, node, part, picture);
 }
 
-function renderAssembly(store: Store, scene: SceneData, node: NodeData, details: AssemblyDetails | null): Info {
+function renderAssembly(
+  store: Store,
+  scene: SceneData,
+  node: NodeData,
+  details: AssemblyDetails | null,
+  picture: DownloadItem | null,
+): Info {
   const parts = [...walk(node)].filter((n) => n.kind === "part");
   const bom = scene.boms[node.path];
   const problems = node.path === "" ? scene.problems : scene.problems.filter((p) => p.startsWith(node.path + "/"));
@@ -131,7 +142,12 @@ function renderAssembly(store: Store, scene: SceneData, node: NodeData, details:
   const name = store.view.type === "assembly" ? store.view.name : "";
   const actions =
     store.view.type === "assembly"
-      ? renderDownloads(store, node.downloads, (key) => assemblyDownloadUrl(name, key, store.values, node.path))
+      ? renderDownloads(
+          store,
+          node.downloads,
+          (key) => assemblyDownloadUrl(name, key, store.values, node.path),
+          picture,
+        )
       : nothing;
   return { body, actions };
 }
@@ -162,7 +178,13 @@ function renderMeasured(result: AssemblyDetails["result"]): TemplateResult {
   `;
 }
 
-function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartInfo | null): Info {
+function renderPart(
+  store: Store,
+  scene: SceneData,
+  node: NodeData,
+  part: PartInfo | null,
+  picture: DownloadItem | null,
+): Info {
   const quantity = [...walk(scene.root)].filter((n) => n.part === node.part).length;
   const connections = scene.connections.filter((c) => c.own.path === node.path || c.target.path === node.path);
   const info = scene.parts[node.part!];
@@ -226,7 +248,7 @@ function renderPart(store: Store, scene: SceneData, node: NodeData, part: PartIn
       ? button("Show on its own", { small: true, onClick: () => store.show({ type: "part", id: node.part! }) })
       : nothing
   }
-  ${renderDownloads(store, info?.downloads, (key) => partDownloadUrl(node.part!, key))}`;
+  ${renderDownloads(store, info?.downloads, (key) => partDownloadUrl(node.part!, key), picture)}`;
   return { body, actions };
 }
 
@@ -235,15 +257,19 @@ function renderDownloads(
   store: Store,
   formats: DownloadFormat[] | undefined,
   url: (key: string) => string,
+  picture: DownloadItem | null,
 ): TemplateResult | typeof nothing {
   if (!formats?.length) {
     return nothing;
   }
-  const items = formats.map((format) => ({ label: format.label, hint: format.hint, url: url(format.key) }));
+  const items: DownloadItem[] = formats.map(({ key, label: name, hint }) => ({ label: name, hint, url: url(key) }));
+  if (picture) {
+    items.push(picture);
+  }
   return downloadMenu(
     items,
     items.some((item) => store.downloading.has(item.url)),
-    (chosen) => void store.download(chosen),
+    (chosen) => void store.download(chosen.url, chosen.body?.()),
   );
 }
 

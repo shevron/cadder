@@ -50,6 +50,18 @@ criteria and pictures, and **Run the check** ([more](fem.md#running-a-check)).
 file or as its BOM in CSV. The command for it is
 [`cadder export`](getting-started.md#exporting-files), which also writes an STL of a part that isn't printed.
 
+**PNG** in the same menu is a picture of the whole 3D view as it is now, whatever is selected: its camera, hidden
+parts, section, edges, **Ghost** and **Isolate**. The marks of the selection, handles and connections are not in it.
+It is lit as `cadder render` lights its pictures, so colors are a little brighter than on the screen. In Settings:
+
+| Setting | Default | |
+|---|---|---|
+| Resolution | 2× | Relative to the screen's; at most 32 megapixels before cropping |
+| Crop to the model | On | Leaves a small margin. Off: the whole view, also what is behind the panels |
+| Transparent background | Off | Off: the background of the view, light or dark |
+
+For fixed views, use [`cadder render`](getting-started.md#pictures).
+
 **Print plates.** **Lay out print plates** packs the assembly's printed parts on beds and offers the STLs.
 The bed, the largest print height and the gap are in Settings (the cog), kept in the browser; the defaults
 are the project's. An assembly without printed parts doesn't have this section. The command for it is
