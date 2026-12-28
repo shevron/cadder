@@ -8,7 +8,7 @@ side), with the camera turned ``rz`` degrees counterclockwise about z (0: from t
 
 :func:`draw` is the one place that draws: ``cadder render``, the pictures of
 :mod:`cadder.illustrate` and the studio's PNG of its view differ only in the camera and the look they
-give it. :func:`image` makes a PNG of what it draws.
+give it. :func:`render_image` makes a PNG of what it draws.
 
 Faces are shaded here (:func:`shade`), not by VTK's lights, so that each stays close to its own
 color from every view. Transparent faces (alpha below 1) are blended by depth peeling.
@@ -24,12 +24,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from cadder.pixels import cropped, on_background, png_bytes
+from cadder.types import Vec3
 
 if TYPE_CHECKING:
     import vtk
 
     from cadder.cad import Solid
-    from cadder.types import Vec3
 
 #: Image size, background (OpenSCAD's "Tomorrow" color scheme) and field of view (degrees)
 IMAGE_SIZE = (1600, 1200)
@@ -379,7 +379,7 @@ def _shrunk(window: vtk.vtkRenderWindow) -> np.ndarray:
     return np.concatenate([np.minimum(color, 255), alpha], axis=2).round().astype(np.uint8)
 
 
-def image(
+def render_image(
     meshes: Sequence[Mesh],
     camera: Camera,
     size: tuple[int, int] = IMAGE_SIZE,
@@ -414,4 +414,4 @@ def render_png(
     meshes = [solid_mesh(solid) for solid in solids]
     points = joined(meshes).points
     camera = framing_camera(rotation, points.min(axis=0), points.max(axis=0), size)
-    path.write_bytes(image(meshes, camera, size, edges=edges, options=options))
+    path.write_bytes(render_image(meshes, camera, size, edges=edges, options=options))

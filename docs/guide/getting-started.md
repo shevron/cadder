@@ -66,6 +66,18 @@ Without names it exports the assemblies and the parts the project makes, each in
 STL is for printed parts. A part given by name is written as STL whatever its kind. `cadder stl` and
 `cadder step` do one format each, into `stl/` and `step/`.
 
+### Pictures
+
+`cadder render [NAMES]` draws parts and assemblies as PNG into `renders/`; `--inspect` draws them from every side.
+
+| Option | Does |
+|---|---|
+| `--transparent` | Leaves out the background |
+| `--crop` | Cuts the picture down to what it shows, with a small margin |
+| `--scale 2` | Twice the resolution (0.1 to 4) |
+
+The [studio](studio.md#details) makes a PNG of any view, with parts hidden or a section.
+
 ### The studio
 
 To see it in 3D, build the studio's page once and start it:

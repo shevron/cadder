@@ -1,5 +1,6 @@
 """VTK renders: the inspection views from OpenSCAD's camera angles."""
 
+import io
 import math
 import os
 import re
@@ -19,7 +20,20 @@ from cadder.handles import handle
 from cadder.part import Part
 from cadder.project import Project
 from cadder.render import INSPECT_VIEWS, cut_out, render_close_ups
-from cadder.render_vtk import BACKGROUND, Edges, camera_direction, render_png, scene
+from cadder.render_vtk import (
+    BACKGROUND,
+    MAX_PIXELS,
+    Camera,
+    Edges,
+    ImageOptions,
+    Section,
+    camera_direction,
+    draw,
+    render_image,
+    render_png,
+    scene,
+    solid_mesh,
+)
 
 FIXTURE = Path(__file__).parent / "fixture"
 
@@ -133,6 +147,63 @@ def test_transparent_faces_blend_from_back_to_front(tmp_path: Path) -> None:
         assert from_rear[2] > from_rear[0] + 50
 
 
+def test_a_transparent_render_over_the_background_is_the_plain_one(tmp_path: Path) -> None:
+    solids = [_occt.cube([10, 20, 5]).color("Blue"), _occt.cube([10, 5, 15]).color("Red", 0.4)]
+    render_png(solids, tmp_path / "plain.png")
+    render_png(solids, tmp_path / "clear.png", options=ImageOptions(transparent=True))
+    clear = Image.open(tmp_path / "clear.png")
+    assert clear.mode == "RGBA" and clear.getpixel((5, 5))[3] == 0
+    page = Image.new("RGBA", clear.size, (*(round(c * 255) for c in BACKGROUND), 255))
+    over = np.asarray(Image.alpha_composite(page, clear).convert("RGB"), dtype=int)
+    assert np.abs(over - np.asarray(Image.open(tmp_path / "plain.png"))).max() <= 2
+
+
+def test_a_cropped_render_keeps_what_it_shows_and_a_margin(tmp_path: Path) -> None:
+    box = [_occt.cube([40, 10, 5]).color("Blue")]
+    render_png(box, tmp_path / "plain.png")
+    render_png(box, tmp_path / "cropped.png", options=ImageOptions(crop=True))
+    ys, xs = np.nonzero(silhouette(tmp_path / "plain.png"))
+    width, height = Image.open(tmp_path / "cropped.png").size
+    assert 0 < width - np.ptp(xs) < 0.07 * width and 0 < height - np.ptp(ys) < 0.07 * width
+    assert silhouette(tmp_path / "cropped.png").sum() == len(xs)
+
+
+def test_a_larger_render_shows_the_same_in_more_pixels(tmp_path: Path) -> None:
+    box = [_occt.cube([10, 20, 5]).color("Blue")]
+    shares = []
+    for scale in (1, 2):
+        path = tmp_path / f"{scale}.png"
+        render_png(box, path, edges=Edges(), options=ImageOptions(scale=scale))
+        assert Image.open(path).size == (1600 * scale, 1200 * scale)
+        shares.append([silhouette(path).mean(), (np.asarray(Image.open(path).convert("L")) < 20).mean()])
+    assert shares[0] == pytest.approx(shares[1], rel=0.02)
+
+
+def test_an_image_stays_below_the_largest_size() -> None:
+    mesh = solid_mesh(_occt.cube([10, 10, 10]))
+    data = render_image(
+        [mesh], Camera((0, -50, 5), (5, 5, 5), (0, 0, 1)), (400, 100), options=ImageOptions(scale=1000)
+    )
+    width, height = Image.open(io.BytesIO(data)).size
+    assert width * height == pytest.approx(MAX_PIXELS, rel=0.01) and width == pytest.approx(4 * height, rel=0.01)
+
+
+def test_the_target_is_where_the_camera_puts_it() -> None:
+    mesh = solid_mesh(_occt.cube([2, 2, 2], center=True))
+    drawn = draw([mesh], Camera((0, -60, 0), (0, 0, 0), (0, 0, 1), target_at=(0.5, -0.25)), (400, 200))
+    ys, xs = np.nonzero(drawn[..., 3])
+    assert (xs.mean(), ys.mean()) == pytest.approx((300, 125), abs=1)
+
+
+def test_a_section_cuts_faces_and_edges_away() -> None:
+    mesh = solid_mesh(_occt.cube([20, 20, 20], center=True))
+    camera = Camera((0, -100, 0), (0, 0, 0), (0, 0, 1))
+    whole = draw([mesh], camera, (400, 400), edges=Edges())[..., 3] > 0
+    left = draw([mesh], camera, (400, 400), edges=Edges(), section=Section((0, 0, 0), (-1, 0, 0)))[..., 3] > 0
+    assert not left[:, 201:].any()
+    assert (left[:, :199] == whole[:, :199]).all()
+
+
 def run_render(*args: str, out: Path) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PYTHONPATH": str(FIXTURE / "src")}
     return subprocess.run(
@@ -150,6 +221,13 @@ def test_the_command_renders_parts_and_assemblies(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert sorted(p.name for p in tmp_path.glob("*.png")) == ["plate.png", "stack.png"]
     assert silhouette(tmp_path / "stack.png").sum() > silhouette(tmp_path / "plate.png").sum() * 0.5
+
+
+def test_the_command_crops_and_scales_and_leaves_out_the_background(tmp_path: Path) -> None:
+    result = run_render("plate", "--transparent", "--crop", "--scale", "0.5", out=tmp_path)
+    assert result.returncode == 0, result.stderr
+    picture = Image.open(tmp_path / "plate.png")
+    assert picture.mode == "RGBA" and picture.width < 800 and picture.height < 600
 
 
 def test_inspect_renders_every_view(tmp_path: Path) -> None:
