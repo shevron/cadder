@@ -47,6 +47,8 @@ LIGHT = (-0.3, 0.6, 0.75)
 SUPERSAMPLING = 2
 #: The largest image drawn (pixels, before it is cropped): larger ones need gigabytes of graphics memory
 MAX_PIXELS = 32_000_000
+#: Rows of an image that are scaled down at once
+_STRIP = 128
 
 
 @dataclass(frozen=True)
@@ -351,14 +353,13 @@ def draw(
             actor.GetMapper().AddClippingPlane(plane)
     renderer.ResetCameraClippingRange()
     with edges_over_faces() if edges is not None else nullcontext():
-        window.Render()
-        pixels = _shrunk(window)  # grabbing renders again, so it needs the same settings
+        pixels = _shrunk(window)
     window.Finalize()
     return pixels
 
 
 def _shrunk(window: vtk.vtkRenderWindow) -> np.ndarray:
-    """The window's image scaled down, as straight-alpha RGBA rows from the top. The pixels are
+    """Render the window: its image scaled down, as straight-alpha RGBA rows from the top. The pixels are
     averaged with their color multiplied by alpha, so that the background's color bleeds into no
     outline."""
     import vtk
@@ -372,11 +373,17 @@ def _shrunk(window: vtk.vtkRenderWindow) -> np.ndarray:
     image = grab.GetOutput()
     width, height, _ = image.GetDimensions()
     large = vtk_to_numpy(image.GetPointData().GetScalars()).reshape(height, width, 4)[::-1]
-    blocks = large.reshape(height // SUPERSAMPLING, SUPERSAMPLING, width // SUPERSAMPLING, SUPERSAMPLING, 4)
-    mean = blocks.mean(axis=(1, 3), dtype=np.float32)
-    alpha = mean[..., 3:]
-    color = np.divide(mean[..., :3] * 255, alpha, out=np.zeros_like(mean[..., :3]), where=alpha > 0)
-    return np.concatenate([np.minimum(color, 255), alpha], axis=2).round().astype(np.uint8)
+    small = np.empty((height // SUPERSAMPLING, width // SUPERSAMPLING, 4), dtype=np.uint8)
+    for top in range(0, len(small), _STRIP):  # in strips: the sums of a large image would take gigabytes
+        rows = large[top * SUPERSAMPLING : (top + _STRIP) * SUPERSAMPLING]
+        total = np.zeros((len(rows) // SUPERSAMPLING, small.shape[1], 4), dtype=np.float32)
+        for y, x in np.ndindex(SUPERSAMPLING, SUPERSAMPLING):
+            total += rows[y::SUPERSAMPLING, x::SUPERSAMPLING]
+        alpha = total[..., 3:]
+        color = np.divide(total[..., :3] * 255, alpha, out=np.zeros_like(total[..., :3]), where=alpha > 0)
+        small[top : top + _STRIP, :, :3] = np.minimum(color, 255).round()
+        small[top : top + _STRIP, :, 3:] = (alpha / SUPERSAMPLING**2).round()
+    return small
 
 
 def render_image(
