@@ -24,22 +24,37 @@ from cadder.render import select, shown
 _MIRROR = mirror_matrix((1, 0, 0))
 
 
+class EmptyAssemblyError(ValueError):
+    """No parts would remain in the STEP file."""
+
+
 def part_node(part: Part, name: str | None = None, *, print_frame: bool = False) -> StepNode:
     """A part as a STEP leaf: its model frame, or the frame it is printed in."""
     solid = part.print_solid() if print_frame else part.solid()
     return StepNode(name or part.name, solid, key=(part, False), product=part.name)
 
 
-def assembly_node(model: AssemblyModel, name: str | None = None) -> StepNode:
-    """An assembly model as a STEP tree: sub-assemblies nest, equal parts share one shape."""
+def assembly_node(model: AssemblyModel, name: str | None = None, *, include_reference: bool = True) -> StepNode:
+    """An assembly as a STEP tree, optionally leaving out reference parts and the branches they empty."""
+    name = name or model.assembly.name
+    children = _children(model, include_reference)
+    if not children:
+        raise EmptyAssemblyError(f"{name}: no parts to export to STEP")
+    return StepNode(name, children=children)
+
+
+def _children(model: AssemblyModel, include_reference: bool) -> tuple[StepNode, ...]:
     children = []
     for instance in model.instances:
         if instance.model is not None:
-            node = assembly_node(instance.model, instance.name)
-            children.append(_placed(node, instance.placement))
+            nested = _children(instance.model, include_reference)
+            if nested:
+                children.append(StepNode(instance.name, children=nested, placement=instance.placement))
             continue
         part = instance.component
         assert isinstance(part, Part)
+        if not include_reference and not part.kind.listed:
+            continue
         mirrored = float(np.linalg.det(np.array(instance.placement)[:3, :3])) < 0
         solid = part.solid().align(_MIRROR) if mirrored else part.solid()
         placement = compose(instance.placement, _MIRROR) if mirrored else instance.placement
@@ -53,16 +68,18 @@ def assembly_node(model: AssemblyModel, name: str | None = None) -> StepNode:
                 product=part.name + (" (mirrored)" if mirrored else ""),
             )
         )
-    return StepNode(name or model.assembly.name, children=tuple(children))
+    return tuple(children)
 
 
-def _placed(node: StepNode, placement: list[list[float]]) -> StepNode:
-    return StepNode(node.name, node.solid, node.children, placement, node.color, node.key, node.product)
-
-
-def assembly_stem(project: Project, name: str) -> str:
-    """The file name (without suffix) of the assembly ``name``: a part of that name has its own file."""
-    return f"{name}_assembly" if name in project.parts() else name
+def assembly_stem(project: Project, name: str, *, include_reference: bool = True) -> str:
+    """Keep each assembly's STEP files separate from those of the project's parts."""
+    if include_reference:
+        return f"{name}_assembly" if name in project.parts() else name
+    stem = f"{name}-no-reference"
+    taken = {key.casefold() for key in (*project.parts(), *project.assemblies())}
+    while stem.casefold() in taken:
+        stem += "-assembly"
+    return stem
 
 
 def step_bytes(node: StepNode) -> bytes:
@@ -79,6 +96,7 @@ def export_steps(
     out_dir: Path | None = None,
     *,
     print_frame: bool = False,
+    include_reference: bool = True,
     log: Callable[[str], None] = print,
 ) -> list[Path]:
     """Export parts and assemblies of the project as STEP (default: its assemblies and the parts it
@@ -97,8 +115,9 @@ def export_steps(
                 _write(project, part_node(parts[name], print_frame=print_frame), out_dir / f"{name}.step", log)
             )
         if name in assemblies:
-            node = assembly_node(assemblies[name].model(), name)
-            written.append(_write(project, node, out_dir / f"{assembly_stem(project, name)}.step", log))
+            node = assembly_node(assemblies[name].model(), name, include_reference=include_reference)
+            stem = assembly_stem(project, name, include_reference=include_reference)
+            written.append(_write(project, node, out_dir / f"{stem}.step", log))
     return written
 
 

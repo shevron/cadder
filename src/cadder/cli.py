@@ -315,16 +315,20 @@ def _step_command(
     print_frame: Annotated[
         bool, typer.Option(help="Export parts as they are printed (default: their model frame).")
     ] = False,
+    include_reference: Annotated[
+        bool, typer.Option("--reference/--no-reference", help="Include reference geometry in assemblies.")
+    ] = True,
 ) -> None:
     """Export parts and assemblies to STEP, into step/.
 
     The files have exact surfaces, names, face colors and placements, and one shape per distinct part. A name
-    that is both a part and an assembly gives NAME.step and NAME_assembly.step.
+    that is both a part and an assembly gives NAME.step and NAME_assembly.step. With --no-reference the
+    assembly goes into NAME-no-reference.step without walls, floors and other reference geometry.
     """
     from cadder.step import export_steps
 
     project: Project = ctx.obj
-    export_steps(project, names, out, print_frame=print_frame, log=typer.echo)
+    export_steps(project, names, out, print_frame=print_frame, include_reference=include_reference, log=typer.echo)
 
 
 def _export_command(
@@ -333,7 +337,11 @@ def _export_command(
         list[str] | None, typer.Argument(help="Part or assembly names (default: the assemblies and the made parts).")
     ] = None,
     fmt: Annotated[
-        str, typer.Option("--format", help="Formats, separated by commas: stl, step, bom (assemblies only).")
+        str,
+        typer.Option(
+            "--format",
+            help="Formats, separated by commas: stl, step, step-no-reference and bom (last two for assemblies only).",
+        ),
     ] = "",
     out: OutDir = None,
 ) -> None:

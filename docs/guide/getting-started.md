@@ -60,11 +60,19 @@ cadder diff                         # what changed since the last commit
 |---|---|---|
 | `stl` | Parts | A mesh, in the position it is printed in, with its lowest corner at the origin |
 | `step` | Parts and assemblies | Exact geometry |
+| `step-no-reference` | Assemblies | Exact geometry of the parts to make or buy |
 | `bom` | Assemblies | The bill of materials as CSV |
 
 Without names it exports the assemblies and the parts the project makes, each in those of the formats that fit it:
 STL is for printed parts. A part given by name is written as STL whatever its kind. `cadder stl` and
 `cadder step` do one format each, into `stl/` and `step/`.
+
+An assembly's STEP file includes reference geometry by default. For example, `cadder step stack` writes
+`stack.step` with the floor. `cadder step stack --no-reference` writes `stack-no-reference.step` without it.
+This leaves out sub-assemblies made up entirely of reference geometry. It does not change individual part files.
+If a part or assembly already has the name `stack-no-reference`, cadder adds `-assembly` until the name is free.
+To write both at once, use `cadder export stack --format step,step-no-reference`. Without names, `cadder export`
+writes the second version only for assemblies with both reference geometry and parts to make or buy.
 
 ### Pictures
 

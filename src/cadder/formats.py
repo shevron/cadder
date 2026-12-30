@@ -17,7 +17,7 @@ from cadder.ledger import IpnLedger
 from cadder.part import Part
 from cadder.project import Project
 from cadder.render import select, shown
-from cadder.step import assembly_node, assembly_stem, part_node, step_bytes
+from cadder.step import EmptyAssemblyError, assembly_node, assembly_stem, part_node, step_bytes
 
 
 class UnknownFormatError(ValueError):
@@ -71,6 +71,18 @@ def _assembly_step(assembly: NamedAssembly) -> bytes:
     return step_bytes(assembly_node(assembly.model, assembly.name))
 
 
+def _step_without_reference(assembly: NamedAssembly) -> bytes:
+    try:
+        return step_bytes(assembly_node(assembly.model, assembly.name, include_reference=False))
+    except EmptyAssemblyError as error:
+        raise UnknownFormatError(str(error)) from None
+
+
+def _has_both_kinds(assembly: NamedAssembly) -> bool:
+    """A second STEP file makes sense only if it differs from the first and still has parts."""
+    return {placed.part.kind.listed for placed in assembly.model.walk()} == {True, False}
+
+
 def _assembly_bom(assembly: NamedAssembly) -> bytes:
     return bom_csv(bom(assembly.model, ledger=assembly.ledger)).encode()
 
@@ -81,6 +93,15 @@ PART_FORMATS: tuple[Format[Part], ...] = (
 )
 ASSEMBLY_FORMATS: tuple[Format[NamedAssembly], ...] = (
     Format("step", "STEP", "Exact geometry, all parts in place", ".step", "model/step", _assembly_step),
+    Format(
+        "step-no-reference",
+        "STEP without reference geometry",
+        "Only the parts to make or buy",
+        ".step",
+        "model/step",
+        _step_without_reference,
+        _has_both_kinds,
+    ),
     Format("bom", "BOM (CSV)", "Bill of materials", "-bom.csv", "text/csv; charset=utf-8", _assembly_bom),
 )
 PLATE_FORMATS: tuple[Format[layout.Layout], ...] = (
@@ -104,7 +125,9 @@ def assembly_file(project: Project, assembly: NamedAssembly, key: str) -> Export
     """The assembly (or sub-assembly) as the format ``key``."""
     found = _find(ASSEMBLY_FORMATS, key, "an assembly")
     shared = any(part_format.suffix == found.suffix for part_format in PART_FORMATS)
-    stem = assembly_stem(project, assembly.name) if shared else assembly.name  # not the file name of a part's file
+    stem = assembly.name
+    if shared:
+        stem = assembly_stem(project, stem, include_reference=key != "step-no-reference")
     return ExportedFile(stem + found.suffix, found.media_type, found.write(assembly))
 
 

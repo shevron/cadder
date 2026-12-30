@@ -10,9 +10,14 @@ import pytest
 
 pytest.importorskip("build123d")
 
+from demo.project import FLOOR
+from demo.slide import RAIL
+
 from cadder import cad
+from cadder.assembly import Assembly, AssemblyBuilder
 from cadder.cad import _occt, _occt_step
 from cadder.cad._step import StepNode
+from cadder.step import assembly_node
 
 FIXTURE = Path(__file__).parent / "fixture"
 
@@ -114,9 +119,35 @@ def test_the_command_writes_parts_and_assemblies(tmp_path: Path) -> None:
     assert sorted(p.name for p in tmp_path.glob("*.step")) == ["plate.step", "slide.step", "stack.step"]
     stack = _occt_step.read_step(tmp_path / "stack.step")
     assert stack.name == "stack"
-    assert {c.name for c in stack.children} >= {"plate", "block"}
+    assert {c.name for c in stack.children} >= {"plate", "block", "floor"}
     assert all(c.solids >= 1 for c in stack.children)
     assert _occt_step.read_step(tmp_path / "plate.step").volume == pytest.approx(40 * 20 * 2)
+
+
+def test_the_command_can_leave_out_the_floor(tmp_path: Path) -> None:
+    result = run_step("stack", "--no-reference", out=tmp_path)
+    assert result.returncode == 0, result.stderr
+    stack = _occt_step.read_step(tmp_path / "stack-no-reference.step")
+    assert stack.name == "stack"
+    assert len(stack.children) == 3
+    assert "floor" not in {c.name for c in stack.children}
+
+
+def test_a_sub_assembly_of_only_reference_geometry_disappears_but_a_bought_part_stays() -> None:
+    def floor(asm: AssemblyBuilder) -> None:
+        asm.ground(FLOOR)
+
+    room = Assembly(name="room", description="The floor", define=floor)
+
+    def machine(asm: AssemblyBuilder) -> None:
+        asm.ground(room)
+        asm.ground(RAIL)
+
+    model = Assembly(name="machine", description="A rail in the room", define=machine).model()
+    assert [c.name for c in assembly_node(model).children] == ["room", "rail"]
+    assert [c.name for c in assembly_node(model, include_reference=False).children] == ["rail"]
+    with pytest.raises(ValueError, match=r"room.*no parts"):
+        assembly_node(room.model(), include_reference=False)
 
 
 def test_a_name_that_is_a_part_and_an_assembly_exports_both(tmp_path: Path) -> None:

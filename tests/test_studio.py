@@ -345,6 +345,22 @@ def test_assembly_as_step_has_every_part_where_the_parameters_put_it(client, tmp
     assert client.get("/api/assembly/nope/download/step").status_code == 404
 
 
+def test_the_studio_offers_the_stack_with_and_without_its_floor(client, tmp_path):
+    url = "/api/assembly/stack"
+    downloads = client.get(url).json()["root"]["downloads"]
+    assert [f["key"] for f in downloads] == ["step", "step-no-reference", "bom"]
+    full = client.get(f"{url}/download/step")
+    assert _filename(full) == "stack.step"
+    stack = _step(full, tmp_path)
+    assert "floor" in {c.name for c in stack.children}
+    filtered = client.get(f"{url}/download/step-no-reference")
+    assert _filename(filtered) == "stack-no-reference.step"
+    parts = _step(filtered, tmp_path)
+    assert [(c.name, c.placement) for c in parts.children] == [
+        (c.name, c.placement) for c in stack.children if c.name != "floor"
+    ]
+
+
 def test_sub_assembly_as_step(client, tmp_path):
     response = client.get("/api/assembly/slide/download/step", params={"path": "sled"})
     assert _filename(response) == "sled_assembly.step"  # sled.step is the part of that name
