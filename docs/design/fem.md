@@ -30,6 +30,7 @@ B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → Ca
 | Mesh | `mesh`, `tetwild` | gmsh with several settings, then with needles collapsed, then fTetWild |
 | Loads and supports | `applied` | Regions become nodal forces and held nodes, by the area they cover |
 | Solve | `solve`, `ccx`, `memory` | Proportional load cases are scaled, not solved again. Push-only supports are found by repeated solves |
+| Look at the supports | `pull` | How hard each one pulls on the part, which only glue can do |
 | Judge | `evaluate` | Transversely isotropic materials (C10): transverse and axial modes, or von Mises |
 | Record | `report`, `summary`, `verdicts` | |
 
@@ -92,6 +93,24 @@ mid-edge node of the finer mesh's face gets an extra node whose displacement is 
   together, before meshing and before each solve.
 - **Reactions are corrected.** CalculiX leaves an equation's forces out of the reactions of the nodes in it, and counts
   the load on a node into the force of its gap. `ccx.with_gap_forces` puts both right.
+
+### Pull at the supports
+
+A support that isn't push-only holds a face as if glued. Under a screwed foot that is wrong, and nothing else in a result
+shows it: the balance and the convergence are perfect. So each solve is followed by a look at the reactions
+(`pull`): how hard does each such support pull on the part? It needs no other solve.
+
+| Choice | Because |
+|---|---|
+| Judged per face, like contact | Under an even pressure the nodes of a quadratic face carry forces of opposite sign |
+| On the faces that the region covers, with all the nodes held there | The edge of a patch crosses faces, and has the largest forces. Left out, the pull depends on the mesh: for a pin held in a short guide it grew by 60 % when the elements were made 1.7 times finer, against 3 % with them |
+| Along the outward normal, from the held axes only | Friction in the plane of a face is not a pull |
+| A node that a push-only support holds too counts for the one that can pull | Which support is listed first must not hide a pull |
+| Compared with the forces of the load, not with their moments | A force at a long lever is a load that a glued face carries too easily, and is what should show |
+| Couples count only without any force, at half the diagonal of the mesh | A couple alone has no net force, and the comparison needs some scale |
+| Reported, without effect on the verdict | It says that a support is unreal, not how much that matters, and the threshold (0.5 of the load, assumed) rests on few parts |
+
+It is not a sanity check, because a failed one makes a check INCONCLUSIVE.
 
 ### Bonds
 

@@ -5,6 +5,7 @@ import dataclasses
 import os
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -228,10 +229,7 @@ def update_contact(
         held = held_along(support, supports)
         faces = [own for f in mesh.faces if (own := support.own_nodes(f))]
         touching = [f for f in faces if current.nodes.issuperset(f)]
-        shares: dict[int, int] = {}
-        for face in touching:
-            for n in face:
-                shares[n] = shares.get(n, 0) + 1
+        shares = Counter(n for face in touching for n in face)
         push = {
             face: sum(
                 _along(results.reaction.get(n, (0.0, 0.0, 0.0)), toward[n]) / shares[n] for n in face if n not in held

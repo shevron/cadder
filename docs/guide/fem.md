@@ -63,7 +63,8 @@ be checked; a `PrintedPart` adds the print profile and its knockdowns. The part 
   (push-only ones once in contact); a screw's preloaded seat counts along its screw only after the
   preload, so the part must be held along the screw by something else while it is applied. A
   bonded check is one body.
-  Supports are fixed constraints, with no bolt preload. A support with `pushes` (an axis
+  Supports are fixed constraints, with no bolt preload: a face held in every direction is glued, not screwed (see
+  *Pull at the supports* under [Reading a result](#reading-a-result)). A support with `pushes` (an axis
   direction, e.g. `(0, 0, 1)` for a foot resting on a base) is a **push-only** resting contact:
   it can push the part that way but never pull it. Each load case is solved again until it is
   known which faces stay in contact. The faces the support pulls are let go, and the faces the
@@ -339,7 +340,7 @@ after editing them, Reload.
   running anything: verdict, fresh or `STALE(spec+geometry)`, the governing criterion with its
   utilization, how many criteria pass, the largest change since the previous (or official) run,
   the peak-stress change between the two meshes and the convergence delta when they are not
-  small, failed sanity checks, the mesher when it is not gmsh, and `not official` for a
+  small, failed sanity checks, a support that pulls too hard on the part, the mesher when it is not gmsh, and `not official` for a
   diagnostic (`--out`) result. The same data is the `summary` key of `result.json`, and the
   report starts with it; open the rest of `report.md` only for a criterion the summary names.
 
@@ -376,6 +377,37 @@ after editing them, Reload.
   reaction, so it can't tell that a support should not carry one (a pin, a patch that only steadies
   the part): look at it here. Compare a stop's or a pin's with a hand calculation of the part's statics; a
   patch held in every direction carries couples too, so its share can differ from statics.
+- **Pull at the supports.** A plain `Support` holds a face as if it were glued: it also pulls. A screw, a pin or a base
+  can only push, so where they would let go, the part is less stiff than computed. For each support that is neither
+  push-only nor radial, the report and `pulls` in `result.json` give, per load case:
+
+  | Figure | Key | Means |
+  |---|---|---|
+  | Pull (N) | `force_n` | The force with which it pulls on the part, summed over the faces that pull |
+  | Times the load | `load_share` | That force over the size of the load |
+  | Share of its area | `area_share` | How much of the area that it covers pulls |
+
+    - **Over 0.5 times the load** the summary, and the line that `cadder fem` prints, name the support: *support foot
+      pulls 416 N on the part, 6.9 times the load (side); a screw or a base can only push*. The threshold is assumed
+      (`cadder.fem.summary.PULL_NAMED_FROM`).
+    - **It changes no verdict.** It says that a support does what the real one can't, not how much that changes the
+      result. A long lever makes a large pull. If the support stands for a screw or a base, model it as one (a clamped
+      foot, under *Supports* above) and compare. If the face really is glued or welded, the pull is right: say so in the
+      support's description.
+    - **A pin or a rod held all round** pulls on its far side, and takes couples that a loose fit doesn't, with a large
+      push and pull at the two ends of the hole. A `radial` support is the better model, and can change the result a lot.
+    - **A patch can stand in for a fastener on the other side,** such as the underside of a plate that an anchor's nut holds
+      down from above. The net force is then real. What the patch gets wrong is that it also stops the plate from
+      bending there: hold the nut's seat and let the underside only push.
+    - **The load** is the sum of the magnitudes of the case's forces, so two that cancel out both count. A body load
+      counts as its resultant. Couples count only in a case without any force, as the forces that would make them at half
+      the diagonal of the part (`load_share` is then only a rough scale). A preload doesn't count. A case with no load has
+      no share (`null`).
+    - **Only what the support holds counts.** A friction zone, held in the plane of its face, shows no pull. A preloaded
+      seat normally pushes; if it pulls, the load lifts the screw's head off. An elastic support pulls like a rigid one.
+    - **Not covered:** held rigid bodies, which are pins, and sliding: a support that holds a face sideways does so with
+      any force.
+    - **In a bonded check** the supports of all members are listed. What a bond or a fastening pulls is not.
 - **Verdict** of a part: the worst criterion; **INCONCLUSIVE** if a sanity check failed.
 - **Which load case matters.** Every case is judged; the one with the highest utilization governs
   the verdict, and it is not always the larger load (a sustained case can govern because of the

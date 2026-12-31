@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from cadder.scaffold import create_project
+from cadder.testing.plugin import needs_solvers
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,6 +72,23 @@ def test_init_writes_a_project_that_passes_its_own_tests(tmp_path: Path) -> None
         [sys.executable, "-m", "deptry", "--no-ansi", "."], cwd=project, capture_output=True, text=True
     )
     assert deps.returncode == 0, deps.stdout + deps.stderr  # the template declares what it imports
+
+
+@needs_solvers
+def test_the_example_bracket_rests_on_its_base_and_is_not_glued_to_it(tmp_path: Path) -> None:
+    project = tmp_path / "widget"
+    create_project(project, "widget", cadder_path=ROOT)
+    check = subprocess.run(
+        [sys.executable, "-m", "cadder", "fem", "bracket", "--quick"],
+        cwd=project,
+        env=_env(project),
+        capture_output=True,
+        text=True,
+    )
+    assert check.returncode == 0, check.stdout + check.stderr
+    result = json.loads((project / "fem" / "results" / "_quick" / "bracket" / "result.json").read_text())
+    assert result["reactions"]["push"]["screw_head"][2] < 0  # the head presses the foot down
+    assert result["summary"]["pulling_supports"] == []
 
 
 def test_init_without_a_checkout_uses_github(tmp_path: Path) -> None:

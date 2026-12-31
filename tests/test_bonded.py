@@ -419,6 +419,8 @@ def test_a_support_reaching_a_glued_face_leaves_it_to_the_bond(tmp_path):
         propped, tmp_path, RunOptions(refine="never", graded=False), lambda _: None, layer_stls(tmp_path, propped)
     )
     assert all(c.ok for c in result.checks), [c.detail for c in result.checks if not c.ok]
+    # the wall's moment is 3/16 of the load's times L (propped, loaded at mid-span): a linear pressure over H
+    assert result.pulls["middle"]["wall"].force_n == pytest.approx(1.5 * 3 / 16 * LOAD_N * L / H, rel=0.15)
 
 
 @needs_solvers

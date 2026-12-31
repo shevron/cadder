@@ -29,7 +29,6 @@ from cadder.fem.ccx import (
     SolverMemoryError,
     SolverMissingError,
     SolverTimeoutError,
-    Supports,
     Tensor,
     scaled_limit,
     size_limit,
@@ -73,6 +72,7 @@ from cadder.fem.mesh import (
     without_elements,
 )
 from cadder.fem.mobility import Members, mechanism, moving_members
+from cadder.fem.pull import support_pulls
 from cadder.fem.quick import quick_refusal
 from cadder.fem.report import geometry_hash, markdown, update_verdicts
 from cadder.fem.result import Check, Criterion, FemResult, criterion_key
@@ -82,7 +82,7 @@ from cadder.fem.summary import block, elapsed_text
 from cadder.fem.viz import node_utilization, render, write_case_data
 from cadder.part import FemSpec, LoadCase, MaterialPart
 from cadder.regions import Cylinder, Region
-from cadder.types import Axes, Matrix, Vec3
+from cadder.types import Matrix, Vec3
 
 #: The widest gap (mm) that the facets of two round faces glued to each other may leave between them,
 #: beyond the bond tolerance.
@@ -951,7 +951,7 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
             old = loads.get(n, (0.0, 0.0, 0.0))
             loads[n] = (old[0] + f[0], old[1] + f[1], old[2] + f[2])
         total = applied.net_force(loads, solved.ties)
-        reactions = {n: _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), axes) for n, axes in held.items()}
+        reactions = {n: applied.held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), axes) for n, axes in held.items()}
         reaction = [sum(f[i] for f in reactions.values()) for i in range(3)]
         inertia = applied.net_force(body)
         scale = sum(math.sqrt(sum(c * c for c in f)) for f in forces.values()) + math.sqrt(sum(c * c for c in inertia))
@@ -968,12 +968,6 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
         )
         checks.append(_moment_balance(case.name, solved, loads, reactions, scale))
     return checks
-
-
-def _held_part(force: Vec3, axes: Axes) -> Vec3:
-    """The components of ``force`` along the marked ``axes``."""
-    x, y, z = (c if held else 0.0 for c, held in zip(force, axes, strict=True))
-    return x, y, z
 
 
 def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces, force_scale: float) -> Check:
@@ -997,47 +991,32 @@ def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces,
     )
 
 
-def _support_forces(run: Results, supports: Sequence[Supports]) -> list[Forces]:
-    """The reactions in ``run`` on the nodes each of ``supports`` holds, along the axes it holds them.
-    Along an axis that several supports hold a node, its reaction is the first one's."""
-    credited: set[tuple[int, int]] = set()  # (node, axis)
-    found = []
-    for support in supports:
-        forces: Forces = {}
-        for n in support.nodes:
-            x, y, z = (support.constrain[i] and (n, i) not in credited for i in range(3))
-            forces[n] = _held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), (x, y, z))
-        credited |= {(n, i) for n in support.nodes for i in range(3) if support.constrain[i]}
-        found.append(forces)
-    return found
-
-
 def _reactions(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
     """The reaction on the part of each support, and of each held rigid body (``"rigid body
-    <name>"``), in each of ``cases``: a support's is the sum of its :func:`_support_forces`, a body's is
-    on its reference."""
+    <name>"``), in each of ``cases``: a support's is the sum of its
+    :func:`~cadder.fem.applied.support_forces`, a body's is on its reference."""
     found: dict[str, dict[str, list[float]]] = {}
     for case in cases:
         run, supports = solved.results[case.name], solved.supports[case.name]
         found[case.name] = {}
-        for support, forces in zip(supports, _support_forces(run, supports), strict=True):
+        for support, forces in zip(supports, applied.support_forces(run, supports), strict=True):
             found[case.name][support.name] = [round(sum(f[i] for f in forces.values()), 3) for i in range(3)]
         for tie in solved.ties:
             if any(tie.held):
-                force = _held_part(run.reaction.get(tie.reference_node, (0.0, 0.0, 0.0)), tie.held)
+                force = applied.held_part(run.reaction.get(tie.reference_node, (0.0, 0.0, 0.0)), tie.held)
                 found[case.name][f"rigid body {tie.name}"] = [round(c, 3) for c in force]
     return found
 
 
 def _support_couples(cases: Sequence[LoadCase], solved: Solved) -> dict[str, dict[str, list[float]]]:
-    """The couple each support's :func:`_support_forces` put on the part in each of ``cases``, about
+    """The couple each support's :func:`~cadder.fem.applied.support_forces` put on the part in each of ``cases``, about
     the middle of the faces in its region (a held rigid body's is none: it is free to turn)."""
     regions = {region.name: region.nodes for region in solved.regions}
     found: dict[str, dict[str, list[float]]] = {}
     for case in cases:
         run, supports = solved.results[case.name], solved.supports[case.name]
         found[case.name] = {}
-        for support, forces in zip(supports, _support_forces(run, supports), strict=True):
+        for support, forces in zip(supports, applied.support_forces(run, supports), strict=True):
             points = np.array([solved.mesh.nodes[n] for n in regions[support.name]]).reshape(-1, 3)
             if not len(points):  # other joints hold all its nodes
                 continue
@@ -1326,6 +1305,8 @@ def analyze(
     result.reactions = {case.name: reactions[case.name] for case in spec.load_cases}
     couples = {case: found for group in groups for case, found in _support_couples(group.cases, group.solved).items()}
     result.couples = {case.name: couples[case.name] for case in spec.load_cases}
+    pulls = {case.name: support_pulls(spec, case, group.solved) for group in groups for case in group.cases}
+    result.pulls = {case.name: pulls[case.name] for case in spec.load_cases}
     stl_volume = sum(c.volume_mm3 for c in cleans)
     volumes = [(group.tag, group.solved.mesh.volume()) for group in groups]
     result.checks.append(
