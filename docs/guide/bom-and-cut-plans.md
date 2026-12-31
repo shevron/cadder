@@ -93,6 +93,7 @@ It writes into `cutplan/`:
 | `<assembly>.csv` | What to buy |
 | `<assembly>.json` | All of it as data |
 
+- **Small layouts share a page** of the PDF, if all of the next one fits below the one before it.
 - **Sheets** are cut by cuts through the whole piece, as on a table saw. [Which cuts](#cuts-that-suit-the-workshop) can be
   limited. Shaped parts are drawn in their true outline.
 - **Stock with no spec** is a problem and the command exits with 1. `--default-bar` and `--default-sheet`

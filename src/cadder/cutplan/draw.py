@@ -2,8 +2,9 @@
 
 Pages are landscape sheets of the chosen paper: first what to buy and the parts' numbers, then the
 bars and sheets of each stock, each drawn to scale with its pieces numbered, its cuts numbered and
-the positions to cut at (and for a sheet, the cuts in the order to make them). Everything is drawn
-from the plan alone (:class:`~cadder.cutplan.model.CutPlan`).
+the positions to cut at (and for a sheet, the cuts in the order to make them). A layout goes below
+the one before it if the page has room for all of it. Everything is drawn from the plan
+alone (:class:`~cadder.cutplan.model.CutPlan`).
 """
 
 import math
@@ -24,10 +25,16 @@ _FOOTER = 10.0  # the space kept at the bottom for the page number
 #: pale fills for the parts, by number
 _COLORS = ("#cfe3f5", "#f5dcc4", "#d3ecd0", "#f2d0d8", "#e3dcf2", "#f4eec0", "#c9eceb", "#e6d9cf")
 _CUT_COLOR = "#c0392b"
-#: a sheet this much longer than wide is drawn as a long board (see ``_sheet_pages``)
+#: a sheet this much longer than wide is drawn as a long board (see ``_add_sheets``)
 _LONG_BOARD = 6.0
 #: how tall a long board is drawn at least (mm)
 _BOARD_HEIGHT = 28.0
+#: the space between two layouts on a page (mm)
+_LAYOUT_GAP = 8.0
+#: from the top of a sheet's layout to its drawing, and of a group of bars to its first bar (mm)
+_SHEET_HEADING = 20.0
+_BARS_HEADING = 22.0
+_LINE_PITCH = 3.6  # of the small text
 _TITLE = 6.0
 _TEXT = 3.2
 _SMALL = 2.5
@@ -45,14 +52,21 @@ def plan_pages(plan: CutPlan, paper: str = "a4") -> list[SvgDrawing]:
     width, height = PAPERS[paper]
     pages = _summary_pages(plan, width, height)
     shapes = {line.label: line.outline for line in plan.parts if line.outline is not None}
+    layouts = _LayoutPages(width, height)
     for group in plan.groups:
         if group.kind == "bar":
-            pages += _bar_pages(group, width, height)
+            _add_bars(layouts, group)
         else:
-            pages += _sheet_pages(group, width, height, shapes)
+            _add_sheets(layouts, group, shapes)
+    pages += [page.drawing for page in layouts.pages]
     for number, page in enumerate(pages, 1):
         page.text(_MARGIN, 5, f"{plan.name or 'cut plan'} · cut plan · page {number} of {len(pages)}", size=_SMALL)
     return pages
+
+
+def _lowest(page_height: float) -> float:
+    """How far down a page of this height its content may reach."""
+    return page_height - _MARGIN - _FOOTER + 6
 
 
 class _Page:
@@ -74,7 +88,32 @@ class _Page:
     @property
     def bottom(self) -> float:
         """The lowest ``top`` content may reach."""
-        return self.height - _MARGIN - _FOOTER + 6
+        return _lowest(self.height)
+
+
+class _LayoutPages:
+    """The pages of the layouts, filled from the top: ``top`` is where the last page is free from."""
+
+    def __init__(self, width: float, height: float) -> None:
+        self.width, self.height = width, height
+        self.pages: list[_Page] = []
+        self.top = _MARGIN
+
+    def new_page(self) -> _Page:
+        """An empty page, which is the last one from now on."""
+        self.pages.append(_Page(self.width, self.height))
+        self.top = _MARGIN
+        return self.pages[-1]
+
+    def start(self, height: float) -> _Page:
+        """The page for a layout ``height`` tall, which starts at ``top``: the last page, below a line, if
+        all of the layout fits there, else a new one."""
+        if not self.pages or self.top + _LAYOUT_GAP + height > self.pages[-1].bottom:
+            return self.new_page()
+        page = self.pages[-1]
+        page.line(_MARGIN, self.top + _LAYOUT_GAP / 2, self.width - _MARGIN, self.top + _LAYOUT_GAP / 2)
+        self.top += _LAYOUT_GAP
+        return page
 
 
 def _summary_pages(plan: CutPlan, width: float, height: float) -> list[SvgDrawing]:
@@ -196,32 +235,31 @@ def _color(label: int) -> str:
     return _COLORS[(label - 1) % len(_COLORS)]
 
 
-def _bar_pages(group: GroupPlan, width: float, height: float) -> list[SvgDrawing]:
+def _add_bars(pages: _LayoutPages, group: GroupPlan) -> None:
     """The group's bars, all to one scale (the longest bar fills the page's width), as many per
     page as fit."""
     longest = max(board.size.length_mm for board, _ in group.boards)
-    scale = (width - 2 * _MARGIN) / longest
-    pages: list[_Page] = []
-    sheet: _Page | None = None
-    top = 0.0
+    scale = (pages.width - 2 * _MARGIN) / longest
+    page: _Page | None = None
     for board, count in group.boards:
         assert isinstance(board, Bar)
-        bar = board
-        cuts_text = _cuts_text(bar)
-        block = 8 + 5 + 14 + 5 + 3.6 * len(cuts_text) + 6  # header, cut numbers, strip, spacing, text
-        if sheet is None or top + block > sheet.bottom:
-            sheet = _Page(width, height)
-            pages.append(sheet)
-            sheet.text(_MARGIN, _MARGIN + _TITLE, f"{group.title}", _TITLE)
-            trim = f" · square off {mm(group.spec.trim_mm)} mm from both ends first" if group.spec.trim_mm else ""
-            note = f"kerf {kerf_text(group)} · scale 1 : {1 / scale:.0f}{trim}"
-            sheet.text(_MARGIN, _MARGIN + _TITLE + 6, note, _SMALL)
-            top = _MARGIN + _TITLE + 16
-        draw_bar(sheet.drawing, _MARGIN, sheet.height - top, bar, count, scale)
+        cuts_text = _cuts_text(board)
+        text_offset = 8 + 5 + 14 + 5  # heading, cut numbers, strip, spacing
+        block = text_offset + _LINE_PITCH * len(cuts_text) + 6
+        if page is None or pages.top + block > page.bottom:
+            page = pages.start(_BARS_HEADING + block) if page is None else pages.new_page()
+            _bars_heading(page, pages.top, group, scale)
+            pages.top += _BARS_HEADING
+        draw_bar(page.drawing, _MARGIN, page.height - pages.top, board, count, scale)
         for index, line in enumerate(cuts_text):
-            sheet.text(_MARGIN, top + 8 + 5 + 14 + 5 + 3.6 * index, line, _SMALL)
-        top += block
-    return [page.drawing for page in pages]
+            page.text(_MARGIN, pages.top + text_offset + _LINE_PITCH * index, line, _SMALL)
+        pages.top += block
+
+
+def _bars_heading(page: _Page, top: float, group: GroupPlan, scale: float) -> None:
+    page.text(_MARGIN, top + _TITLE, group.title, _TITLE)
+    trim = f" · square off {mm(group.spec.trim_mm)} mm from both ends first" if group.spec.trim_mm else ""
+    page.text(_MARGIN, top + _TITLE + 6, f"kerf {kerf_text(group)} · scale 1 : {1 / scale:.0f}{trim}", _SMALL)
 
 
 def _cuts_text(bar: Bar) -> list[str]:
@@ -342,74 +380,81 @@ def bar_svg(bar: Bar, count: int = 1, width_mm: float = 270) -> str:
 # --- sheets ------------------------------------------------------------------------------------
 
 
-def _sheet_pages(group: GroupPlan, width: float, height: float, shapes: Mapping[int, Outline]) -> list[SvgDrawing]:
-    """One page per sheet layout: the sheet to scale on the left, the cuts in the order to make
-    them on the right (on further pages if they do not fit)."""
+def _add_sheets(pages: _LayoutPages, group: GroupPlan, shapes: Mapping[int, Outline]) -> None:
+    """The group's sheet layouts, all to one scale: the sheet on the left, the cuts in the order to
+    make them on the right (on further pages if a whole page does not hold them)."""
     sheets = [(board, count) for board, count in group.boards if isinstance(board, Sheet)]
     longest = max(board.size.length_mm for board, _ in sheets)
     tallest = max(board.size.width_mm for board, _ in sheets)
-    drawing_width = (width - 2 * _MARGIN) * 0.64
-    drawings: list[SvgDrawing] = []
+    drawing_width = (pages.width - 2 * _MARGIN) * 0.64
+    drawing_height = _lowest(pages.height) - _MARGIN - _SHEET_HEADING
     for number, (board, count) in enumerate(sheets, 1):
-        page = _Page(width, height)
-        drawings.append(page.drawing)
-        page.text(_MARGIN, _MARGIN + _TITLE, f"{group.title}: layout {number} of {len(sheets)}", _TITLE)
-        grain = " · grain along the long side" if board.grain else ""
-        grain += " · from stock on hand" if board.from_stock else ""
-        size = f"{mm(board.size.length_mm)} × {mm(board.size.width_mm)}"
-        note = f"{count} × {size} mm · kerf {mm(board.kerf_mm)} mm{grain}"
-        top = _MARGIN + _TITLE + 14
+        note = _sheet_note(board, count)
         # a long narrow board (a plank ripped into strips) takes the page's width, its width stretched to be
         # legible, and the cuts go below it; a sheet takes the left of the page and the cuts the right
-        long_board = board.size.length_mm / board.size.width_mm > _LONG_BOARD
-        if long_board:
-            scale = (width - 2 * _MARGIN) / board.size.length_mm
+        if board.size.length_mm / board.size.width_mm > _LONG_BOARD:
+            scale = (pages.width - 2 * _MARGIN) / board.size.length_mm
             stretch = max(scale, _BOARD_HEIGHT / board.size.width_mm)
             drawn_height = stretch * board.size.width_mm
             note += f" · its width is drawn {stretch / scale:.1f} times too large"
-            column, text_top, columns = _MARGIN, top + drawn_height + 12, 150
+            column, text_offset, columns = _MARGIN, _SHEET_HEADING + drawn_height + 9, 150
         else:
-            scale = min(drawing_width / longest, (page.bottom - top) / tallest)
-            stretch = scale
-            column, text_top, columns = _MARGIN + drawing_width + 8, top, 64
+            scale = stretch = min(drawing_width / longest, drawing_height / tallest)
             drawn_height = scale * board.size.width_mm
-        page.text(_MARGIN, _MARGIN + _TITLE + 6, note, _SMALL)
-        draw_sheet(page.drawing, _MARGIN, height - top - drawn_height, board, scale, shapes, stretch)
-        lines = [
-            "Rip: along the sheet's long side. Crosscut: across it.",
-            "Each cut divides the piece named; measure from its edge.",
-            *(
-                ["A thick line is a cut that is longer than the saw can make."]
-                if any(c.too_long for c in board.cuts)
-                else []
-            ),
-            *([f"First square off {mm(board.trim_mm)} mm from every edge (dashed line)."] if board.trim_mm else []),
-            *(
-                [
-                    "Shaped pieces are drawn in their true shape; the cuts are for the box around each,",
-                    "so cut the shape out of it afterwards.",
-                ]
-                if any(piece.label in shapes for piece in board.placements)
-                else []
-            ),
-            "",
-        ]
-        for step in sheet_steps(board):
-            lines += textwrap.wrap(step, columns, subsequent_indent="    ")
-        capacity = int((page.bottom - text_top) / 3.6)
+            column, text_offset, columns = _MARGIN + drawing_width + 8, _SHEET_HEADING, 64
+        lines = _sheet_text(board, shapes, columns)
+        text_height = 6 + _LINE_PITCH * (len(lines) - 1)
+        page = pages.start(max(_SHEET_HEADING + drawn_height, text_offset + text_height))
+        top, text_top = pages.top, pages.top + text_offset
+        page.text(_MARGIN, top + _TITLE, f"{group.title}: layout {number} of {len(sheets)}", _TITLE)
+        page.text(_MARGIN, top + _TITLE + 6, note, _SMALL)
+        bottom = page.height - top - _SHEET_HEADING - drawn_height
+        draw_sheet(page.drawing, _MARGIN, bottom, board, scale, shapes, stretch)
         page.text(column, text_top, "Cuts, in order", _TEXT + 0.6)
-        for index, line in enumerate(lines[:capacity]):
-            page.text(column, text_top + 6 + 3.6 * index, line, _SMALL)
-        rest = lines[capacity:]
+        rest = _write_lines(page, column, text_top + 6, lines)
+        pages.top = max(top + _SHEET_HEADING + drawn_height, text_top + text_height)
         while rest:
-            extra = _Page(width, height)
-            drawings.append(extra.drawing)
-            extra.text(_MARGIN, _MARGIN + _TITLE, f"{group.title}: layout {number}, cuts (continued)", _TITLE)
-            room = int((extra.bottom - _MARGIN - _TITLE - 10) / 3.6)
-            for index, line in enumerate(rest[:room]):
-                extra.text(_MARGIN, _MARGIN + _TITLE + 10 + 3.6 * index, line, _SMALL)
-            rest = rest[room:]
-    return drawings
+            page = pages.new_page()
+            page.text(_MARGIN, _MARGIN + _TITLE, f"{group.title}: layout {number}, cuts (continued)", _TITLE)
+            text_top = _MARGIN + _TITLE + 10
+            pages.top = text_top + _LINE_PITCH * (len(rest) - 1)
+            rest = _write_lines(page, _MARGIN, text_top, rest)
+
+
+def _write_lines(page: _Page, x: float, top: float, lines: Sequence[str]) -> Sequence[str]:
+    """Write small text from ``top`` down to the end of the page; returns the lines it has no room for."""
+    room = int((page.bottom - top) / _LINE_PITCH) + 1
+    for index, line in enumerate(lines[:room]):
+        page.text(x, top + _LINE_PITCH * index, line, _SMALL)
+    return lines[room:]
+
+
+def _sheet_note(sheet: Sheet, count: int) -> str:
+    size = f"{mm(sheet.size.length_mm)} × {mm(sheet.size.width_mm)}"
+    grain = " · grain along the long side" if sheet.grain else ""
+    origin = " · from stock on hand" if sheet.from_stock else ""
+    return f"{count} × {size} mm · kerf {mm(sheet.kerf_mm)} mm{grain}{origin}"
+
+
+def _sheet_text(sheet: Sheet, shapes: Mapping[int, Outline], columns: int) -> list[str]:
+    """How to read the drawing and the cuts in the order to make them, wrapped to ``columns`` characters."""
+    lines = [
+        "Rip: along the sheet's long side. Crosscut: across it.",
+        "Each cut divides the piece named; measure from its edge.",
+    ]
+    if any(cut.too_long for cut in sheet.cuts):
+        lines.append("A thick line is a cut that is longer than the saw can make.")
+    if sheet.trim_mm:
+        lines.append(f"First square off {mm(sheet.trim_mm)} mm from every edge (dashed line).")
+    if any(piece.label in shapes for piece in sheet.placements):
+        lines += [
+            "Shaped pieces are drawn in their true shape; the cuts are for the box around each,",
+            "so cut the shape out of it afterwards.",
+        ]
+    lines.append("")
+    for step in sheet_steps(sheet):
+        lines += textwrap.wrap(step, columns, subsequent_indent="    ")
+    return lines
 
 
 def draw_sheet(
