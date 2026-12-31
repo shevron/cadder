@@ -125,6 +125,8 @@ from version 2.1.277, or 2.1.281 on Amazon Bedrock or with telemetry disabled, a
 | [`docs/decisions.md`](docs/decisions.md) | Which choices were made |
 | [`docs/rfc/`](docs/rfc/README.md) | What is proposed, and the archive |
 
+- **The guide is also in the installed package,** and `cadder help` prints it by topic and section. A heading is the
+  name of a section there, so give a rule that is looked up on its own a heading of its own.
 - **A change that makes a document wrong updates it in the same pull request.**
 - cadder's docs are generic: a project's examples, decisions and data belong in the project.
   cadder's docs may name a project as an example user, never depend on it.

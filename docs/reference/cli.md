@@ -32,6 +32,7 @@ change them (`Project.outputs`), and most commands take `--out`.
 | [`freecad`](#freecad) | Build the project's FreeCAD assemblies into freecad/\<name\>.FCStd (needs FreeCAD 1.x for the build step). |
 | [`drilling`](#drilling) | Write drilling templates of the project's boards (Project.drilled_boards), into drawings/. |
 | [`all`](#all) | Run check, stl, drilling, the project's extra outputs and render. |
+| [`help`](#help) | Print cadder's guide, by topic and section (needs no project). |
 | [`init`](#init) | Start a new cadder project: package, example part and assembly, tests, Makefile, docs. |
 | [`photo`](#photo) | Measure parts from photos: target, check, rectify, crop, edges, holes, overlay. |
 
@@ -402,6 +403,22 @@ cadder all [OPTIONS]
 ```
 
 Run check, stl, drilling, the project's extra outputs and render.
+
+## `help`
+
+```text
+cadder help [OPTIONS] [topic] [section]...
+```
+
+Print cadder's guide, by topic and section (needs no project).
+
+Part of a name is enough, in any case. For the options of a command, use `cadder COMMAND --help`; for a project's own booklet, `cadder docs`.
+
+| Argument or option | What it does | Default |
+|---|---|---|
+| `topic` | A topic (default: list them), such as fem. |  |
+| `section...` | A section of it (default: list them), such as supports. |  |
+| `--all` | Print the text of the sections inside it too. |  |
 
 ## `init`
 

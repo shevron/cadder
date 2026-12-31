@@ -12,7 +12,7 @@ import pytest
 
 pytest.importorskip("build123d")
 
-HEAVY = ["build123d", "scipy", "ezdxf", "vtk", "trimesh", "lib3mf"]
+HEAVY = ["build123d", "gmsh", "cadder.fem.mesh", "scipy", "ezdxf", "vtk", "trimesh", "lib3mf"]
 
 
 def _loaded(code: str, tmp_path: Path) -> list[str]:
@@ -31,6 +31,14 @@ def _loaded(code: str, tmp_path: Path) -> list[str]:
 def test_the_command_line_and_the_facade_import_without_the_geometry_libraries(tmp_path: Path) -> None:
     assert _loaded("import cadder.cli", tmp_path) == []
     assert _loaded("import cadder.cad, cadder.step, cadder.render, cadder.part, cadder.illustrate", tmp_path) == []
+
+
+def test_the_guide_prints_without_loading_geometry_or_fem(tmp_path: Path) -> None:
+    code = (
+        "import contextlib, cadder.cli\nsys.argv = ['cadder', 'help', 'fem']\n"
+        "with contextlib.suppress(SystemExit):\n    cadder.cli.main()"
+    )
+    assert _loaded(code, tmp_path) == []
 
 
 def test_build123d_loads_with_the_first_solid(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 [build-system]
-requires = ["uv_build>=0.12.5,<0.13"]
-build-backend = "uv_build"  # finds src/cadder itself; ships every file in it (SVG sketches, HTML)
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"  # not uv_build, which can't ship files from outside src/ (docs/guide)
 
 [project]
 name = "cadder"
@@ -24,8 +24,17 @@ dependencies = [
     "vtk>=9.7",  # renders
 ]
 
-[tool.uv.build-backend]
-module-name = ["cadder", "cpsk_core"]
+[tool.hatch.build]
+artifacts = ["src/cadder/studio/static/"]  # shipped although git ignores it (`make studio`)
+dev-mode-dirs = ["src"]
+
+# every file of the packages (SVG sketches, HTML too), and the guide for `cadder help` (cadder.guide)
+[tool.hatch.build.targets.wheel]
+only-include = ["src/cadder", "src/cpsk_core", "docs/guide"]
+
+[tool.hatch.build.targets.wheel.sources]
+"src" = ""
+"docs/guide" = "cadder/_guide"
 
 [project.optional-dependencies]
 diff = []  # `cadder diff` needs only the dependencies above; kept for the projects that ask for `cadder[diff]`

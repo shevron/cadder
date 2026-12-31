@@ -139,7 +139,7 @@ def pulling(**shares: float | None) -> dict[str, dict[str, SupportPull]]:
 
 
 def test_the_summary_names_each_support_over_the_threshold_once_the_hardest_first():
-    result = FemResult("bracket", worst([]), pulls=pulling(foot=0.3, wall=2.0, seat=0.2, odd=None))
+    result = FemResult("bracket", pulls=pulling(foot=0.3, wall=2.0, seat=0.2, odd=None))
     info = {"name": "bracket", "stale": [], "official": True, **result.to_dict()["summary"]}  # type: ignore[dict-item]
     rows = info["pulling_supports"]
     assert [(r["support"], r["case"], r["load_share"]) for r in rows] == [("wall", "high", 4.0), ("foot", "high", 0.6)]
@@ -149,7 +149,7 @@ def test_the_summary_names_each_support_over_the_threshold_once_the_hardest_firs
 
 
 def test_a_result_written_before_there_were_pulls_is_still_read():
-    data = json.loads(json.dumps(FemResult("bracket", worst([])).to_dict()))
+    data = json.loads(json.dumps(FemResult("bracket").to_dict()))
     del data["pulls"], data["summary"]["pulling_supports"]
     info = {"name": "bracket", "stale": [], "official": True, **summary.stored(data)}
     assert "pulls" not in summary.line(info)

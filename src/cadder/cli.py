@@ -30,6 +30,7 @@ Usage (from the project's repository; the project is ``[tool.cadder] project`` i
     cadder all                   # check, stl, drilling, the project's extra outputs, render
     cadder photo COMMAND         # measure parts from photos (docs/guide/photo.md; the photo extra)
     cadder init PATH             # start a new project (needs no project)
+    cadder help [TOPIC [SECTION]]  # cadder's guide, by topic and section (needs no project)
 
 A project adds its own commands (``Project.commands``). The CLI is a Typer app.
 """
@@ -55,6 +56,7 @@ import typer
 from cadder.checks import DesignError
 from cadder.docs.build import FORMATS, build_docs
 from cadder.fem.install import install_calculix
+from cadder.guide import guide_text, topics_text
 from cadder.photo.cli import app as photo_app
 from cadder.project import Project, find_spec, load_project
 from cadder.render import CLOSE_UP_SIZE, export_stls, render_close_ups, render_pngs, select, shown
@@ -601,6 +603,21 @@ def _fem_setup_command(
     typer.echo("\n".join(fem_tool_lines()))
 
 
+def _help_command(
+    topic: Annotated[str | None, typer.Argument(help="A topic (default: list them), such as fem.")] = None,
+    section: Annotated[
+        list[str] | None, typer.Argument(help="A section of it (default: list them), such as supports.")
+    ] = None,
+    everything: Annotated[bool, typer.Option("--all", help="Print the text of the sections inside it too.")] = False,
+) -> None:
+    """Print cadder's guide, by topic and section (needs no project).
+
+    Part of a name is enough, in any case. For the options of a command, use `cadder COMMAND --help`; for a
+    project's own booklet, `cadder docs`.
+    """
+    typer.echo(guide_text(topic, " ".join(section or []), everything) if topic else topics_text())
+
+
 def _diff_command(
     ctx: typer.Context,
     rev_a: Annotated[str, typer.Argument(help="Base revision.")] = "HEAD",
@@ -1076,7 +1093,12 @@ _COMMANDS: tuple[tuple[str, Callable[..., None]], ...] = (
     ("freecad", _freecad_command),
     ("drilling", _drilling_command),
     ("all", _all_command),
+    ("help", _help_command),
 )
+
+
+#: The ones of these that need none, and so run without loading it
+_WITHOUT_PROJECT: dict[str, Callable[..., None]] = {"fem-setup": _fem_setup_command, "help": _help_command}
 
 
 def make_app(project: Project, prog_name: str = "cadder") -> typer.Typer:
@@ -1115,10 +1137,10 @@ def main() -> None:
         spec, args = args[1], args[2:]
     elif args and args[0].startswith("--project="):
         spec, args = args[0].split("=", 1)[1], args[1:]
-    if args[:1] == ["fem-setup"]:  # installs a tool for every project: needs none
+    if args and args[0] in _WITHOUT_PROJECT:
         app = typer.Typer(add_completion=False)
-        app.command()(reports_errors(_fem_setup_command))
-        app(args=args[1:], prog_name="cadder fem-setup")
+        app.command()(reports_errors(_WITHOUT_PROJECT[args[0]]))
+        app(args=args[1:], prog_name=f"cadder {args[0]}")
         return
     spec = spec or find_spec()
     if not spec:

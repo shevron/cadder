@@ -32,6 +32,7 @@ B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → Ca
 | Solve | `solve`, `ccx`, `memory` | Proportional load cases are scaled, not solved again. Push-only supports are found by repeated solves |
 | Look at the supports | `pull` | How hard each one pulls on the part, which only glue can do |
 | Judge | `evaluate` | Transversely isotropic materials (C10): transverse and axial modes, or von Mises |
+| Say why | `reasons` | What each verdict rests on. The verdict is computed from it |
 | Record | `report`, `summary`, `verdicts` | |
 
 ### Meshing
@@ -182,6 +183,12 @@ because most such bonds carry little, and an INCONCLUSIVE there would ask for me
 
 PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond, INCONCLUSIVE when a sanity check fails
 (balance of forces and moments, agreement of the meshes, volume, the mesh beside a weld).
+
+**A verdict is computed from its reasons** (`reasons.status_of`), so the two can't disagree. Code that judges
+something makes a reason instead of setting a status: with the numbers, the place, and a sentence on why. What would
+settle it and the section of the guide are in one table (`reasons.KINDS`), which a test holds against the guide. A remark is
+a reason without a status, such as a support that pulls. A result stored without reasons gets them from its text
+(`reasons.rebuilt`), and says so where the text doesn't tell.
 
 `fem/verdicts.toml` is committed. Each entry has the verdict and two hashes: the cleaned STL, and
 everything else the check depends on. If either differs from the part as it is now, the verdict is

@@ -12,10 +12,11 @@ from pathlib import Path
 from cadder.assembly.bonded import BondedCheck, covering_checks
 from cadder.fem import verdicts as verdict_file
 from cadder.fem.export import export_part_stl
+from cadder.fem.reasons import digits, pull_text
 from cadder.fem.result import FemResult, SupportPull, criterion_key
 from cadder.fem.stl import clean_stl
-from cadder.fem.summary import digits, pull_text, stored
 from cadder.fem.summary import markdown as summary_markdown
+from cadder.fem.summary import stored
 from cadder.part import MaterialPart, Part
 from cadder.project import Project
 

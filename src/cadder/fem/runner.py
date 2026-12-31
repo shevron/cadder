@@ -44,15 +44,12 @@ from cadder.fem.contact import (
     tied_nodes,
 )
 from cadder.fem.evaluate import (
-    Status,
     Strengths,
     StressResult,
     displacement_value,
     near_nodes,
-    status_for,
     stress_components,
     stress_result,
-    worst,
 )
 from cadder.fem.export import FEM_FACETS, export_part_stl
 from cadder.fem.mesh import (
@@ -74,6 +71,7 @@ from cadder.fem.mesh import (
 from cadder.fem.mobility import Members, mechanism, moving_members
 from cadder.fem.pull import support_pulls
 from cadder.fem.quick import quick_refusal
+from cadder.fem.reasons import RawPeak, of_criterion, status_of
 from cadder.fem.report import geometry_hash, markdown, update_verdicts
 from cadder.fem.result import Check, Criterion, FemResult, criterion_key
 from cadder.fem.solve import FixedEdge, Forces, Solved, solve_cases
@@ -623,6 +621,9 @@ def _bond_mesh_checks(groups: Sequence[Judged]) -> list[Check]:
             edge.measured <= MAX_SHARE_OF_DISTANCE * edge.distance,
             f"elements of {edge.measured:.2g} mm, at most {MAX_SHARE_OF_DISTANCE * edge.distance:.2g} mm for strength "
             f"judged from {edge.distance:g} mm",
+            value=round(edge.measured, 3),
+            limit=round(MAX_SHARE_OF_DISTANCE * edge.distance, 3),
+            unit="mm",
         )
         for group in groups
         for label, edge in group.solved.fixed_edges.items()
@@ -725,6 +726,12 @@ def _nearest_patch(
         if distance < best[1]:
             best = (label, distance)
     return best
+
+
+def _rounded(position: Vec3) -> Vec3:
+    """A position to 0.1 mm, as results give it."""
+    x, y, z = position
+    return round(x, 1), round(y, 1), round(z, 1)
 
 
 def _external_work(forces: Forces, results: Results) -> float:
@@ -851,12 +858,16 @@ def _judge(
             judge = partial(stress_result, view, _piece_stress(solved, index, case.name), piece.axis, allow)
             stresses = judge(excluded)
             util = stresses.robust * safety_factor
-            status = status_for(util)
-            note, mesh_change = "", None
-            if stresses.peak * safety_factor > 1 and status is not Status.FAIL:
-                status = worst([status, Status.MARGINAL])
+            held = _held_cylinders(spec)
+            patch, distance = _nearest_patch(mesh, stresses.robust_node, edges, held)
+            where = _rounded(mesh.nodes[stresses.robust_node])
+            note, mesh_change, raw_peak = "", None, None
+            if stresses.peak * safety_factor > 1 >= util:
+                beside, gap = _nearest_patch(mesh, stresses.peak_node, edges, held)
+                raw_peak = RawPeak(stresses.peak * safety_factor, _rounded(mesh.nodes[stresses.peak_node]), beside)
                 note = (
-                    f"; raw peak {stresses.peak * safety_factor:.2f} exceeds the limit next to a load or support edge"
+                    f"; raw peak {raw_peak.utilization:.2f} exceeds the limit next to a load or support edge: at "
+                    f"{raw_peak.at}, {gap:.1f} mm from the edge of {beside}"
                 )
             if reference:
                 ref = stress_result(
@@ -872,20 +883,20 @@ def _judge(
                 if abs(drift) > 0.25:
                     note += " (sharp-corner singularity likely: judge with care)"
             note += _usual_strip_note(spec, solved, piece.name, view.size, usual_edges, judge, safety_factor)
-            where = tuple(round(c, 1) for c in mesh.nodes[stresses.robust_node])
             components = _stress_detail(
                 run.stress[stresses.robust_node], piece.axis, allow, stresses.robust_section_mean
             )
-            patch, distance = _nearest_patch(mesh, stresses.robust_node, edges, _held_cylinders(spec))
+            name = _strength_name(subject, piece, case.name)
+            unit = "utilization (failure index × safety factor)"
             rows.append(
                 Criterion(
-                    _strength_name(subject, piece, case.name),
+                    name,
                     case.name,
                     round(util, 3),
                     1.0,
-                    "utilization (failure index × safety factor)",
+                    unit,
                     round(util, 3),
-                    status,
+                    of_criterion(name, case.name, util, round(util, 3), 1.0, unit, where, patch, raw_peak),
                     ("" if subject.single else f"{piece.name} ({piece.part.material.name}): ")
                     + f"{stresses.robust_mode} governs at {where}, failure index "
                     f"{stresses.robust:.3f} × SF {safety_factor:g}; "
@@ -929,7 +940,7 @@ def _judge(
                     rigid.limit,
                     rigid.unit,
                     round(util, 3),
-                    status_for(util),
+                    of_criterion(rigid.name, case.name, util, round(value, 4), rigid.limit, rigid.unit),
                     f"motion of rigid body {rigid.body}",
                 )
             )
@@ -964,6 +975,9 @@ def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
                 f"{tuple(round(c, 3) for c in total)}"
                 + (f" (body load {tuple(round(c, 3) for c in inertia)})" if body else "")
                 + f": unbalance {unbalance:.2%}",
+                value=round(unbalance, 4),
+                limit=EQUILIBRIUM_TOL,
+                unit="share of the load",
             )
         )
         checks.append(_moment_balance(case.name, solved, loads, reactions, scale))
@@ -988,6 +1002,9 @@ def _moment_balance(case: str, solved: Solved, loads: Forces, reactions: Forces,
         unbalance <= EQUILIBRIUM_TOL,
         f"moments of the reactions {tuple(round(float(c), 1) for c in held_moment)} vs of the loads "
         f"{tuple(round(float(c), 1) for c in applied_moment)} N·mm: unbalance {unbalance:.2%}",
+        value=round(unbalance, 4),
+        limit=EQUILIBRIUM_TOL,
+        unit="share of the load",
     )
 
 
@@ -1045,6 +1062,9 @@ def _convergence(cases: Sequence[LoadCase], first: Solved, second: Solved) -> li
                 f"{metric} ({change:.1%} change); largest displacement {max_a:.4f} → "
                 f"{max_b:.4f} mm ({abs(max_b - max_a) / max(max_b, 1e-12):.1%})",
                 round(change, 4),
+                round(change, 4),
+                CONVERGENCE_TOL,
+                "change between the meshes",
             )
         )
     return checks
@@ -1073,7 +1093,7 @@ def _pictures(
             found = stress_result(final.views[index], stresses, piece.axis, allow, excluded)
             hotspots.append((found.robust, found.robust_node))
         rows = [c for c in criteria if c.case == case.name]
-        lines = [f"{subject.name} / {case.name}: {worst([c.status for c in rows]).value}"]
+        lines = [f"{subject.name} / {case.name}: {status_of([reason for c in rows for reason in c.reasons]).value}"]
         lines += [
             f"{c.name}: {c.value:g} of {c.limit:g} {c.unit.split()[0]} ({c.utilization:.0%}) {c.status.value}"
             for c in rows
@@ -1217,7 +1237,7 @@ def analyze(
     for old in work.glob("*"):
         if old.is_file() and old.name != PREVIOUS_RESULT:
             old.unlink()
-    result = FemResult(subject.name, Status.PASS, official=not options.quick)
+    result = FemResult(subject.name, official=not options.quick)
     if options.reference is not None:
         result.baseline = _baseline(options.reference / subject.name / "result.json", "the official result")
     else:
@@ -1315,6 +1335,9 @@ def analyze(
             all(abs(vol - stl_volume) / stl_volume <= VOLUME_TOL for _, vol in volumes),
             ", ".join(f"{mesh + ' ' if len(volumes) > 1 else ''}mesh {vol:.0f}" for mesh, vol in volumes)
             + f" vs STL {stl_volume:.0f} mm³",
+            value=round(max(abs(vol - stl_volume) / stl_volume for _, vol in volumes), 4),
+            limit=VOLUME_TOL,
+            unit="share of the volume",
         )
     )
     near_far = [
@@ -1370,9 +1393,6 @@ def analyze(
             "themselves (their forces are in the notes above); strength is also judged away from the outline of "
             "each contact and fastening"
         )
-    result.status = (
-        Status.INCONCLUSIVE if not all(c.ok for c in result.checks) else worst([c.status for c in result.criteria])
-    )
     result.files = {
         "stl": "part.stl" if subject.single else "member_<member>.stl",
         "mesh": "final.msh" if subject.single else "final_mesh_<member>.msh",
@@ -1453,7 +1473,7 @@ def _coarse_only(
 
 def _displacement_row(name: str, case: str, value: float, limit: float, node: int, mesh: Mesh) -> Criterion:
     """A displacement criterion row."""
-    where = tuple(round(c, 1) for c in mesh.nodes[node])
+    where = _rounded(mesh.nodes[node])
     util = value / limit
     return Criterion(
         name,
@@ -1462,7 +1482,7 @@ def _displacement_row(name: str, case: str, value: float, limit: float, node: in
         limit,
         "mm",
         round(util, 3),
-        status_for(util),
+        of_criterion(name, case, util, round(value, 4), limit, "mm", where),
         f"max at {where}",
     )
 
@@ -1533,10 +1553,9 @@ def run_checks(
             note(f"  check could not be run: {exc}")
             result = FemResult(
                 name,
-                Status.INCONCLUSIVE,
                 notes=[f"the check could not be run: {exc}"],
                 official=not options.quick,
-                error=str(exc),
+                error=str(exc) or type(exc).__name__,
             )
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "report.md").write_text(markdown(result))

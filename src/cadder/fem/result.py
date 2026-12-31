@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass, field
 
 from cadder.fem.evaluate import Status
+from cadder.fem.reasons import Reason, not_run, of_check, of_pulls, status_of
 from cadder.fem.summary import summary_of
 
 
@@ -16,10 +17,16 @@ class Criterion:
     limit: float
     unit: str
     utilization: float
-    status: Status
+    #: why it is no plain PASS; :attr:`status` follows from them
+    reasons: tuple[Reason, ...] = ()
     detail: str = ""
     #: relative change of the peak stress from the first to the second mesh (``None``: one mesh)
     mesh_change: float | None = None
+
+    @property
+    def status(self) -> Status:
+        """Its outcome."""
+        return status_of(self.reasons)
 
 
 @dataclass
@@ -30,6 +37,9 @@ class Check:
     ok: bool
     detail: str
     change: float | None = None  #: the measured change, for a check that compares two meshes
+    value: float | None = None  #: what was measured, where it is one number
+    limit: float | None = None  #: the most that ``value`` may be
+    unit: str = ""
 
 
 @dataclass(frozen=True)
@@ -46,7 +56,6 @@ class FemResult:
     """Everything one run produced."""
 
     part: str
-    status: Status
     criteria: list[Criterion] = field(default_factory=list)
     checks: list[Check] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -72,12 +81,33 @@ class FemResult:
     #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
     baseline: dict[str, object] = field(default_factory=dict)
 
+    @property
+    def reasons(self) -> list[Reason]:
+        """Why it is no plain PASS: of its criteria, its failed checks and its error; and the remarks, which
+        cause no status."""
+        found = [reason for criterion in self.criteria for reason in criterion.reasons]
+        found += [of_check(c.name, c.detail, c.value, c.limit, c.unit) for c in self.checks if not c.ok]
+        if self.error:
+            found.append(not_run(self.error))
+        return found + of_pulls({case: {n: asdict(p) for n, p in row.items()} for case, row in self.pulls.items()})
+
+    @property
+    def status(self) -> Status:
+        """The verdict: the worst that one of its :attr:`reasons` causes."""
+        return status_of(self.reasons)
+
     def to_dict(self) -> dict[str, object]:
         """JSON-ready form."""
-        data = asdict(self)
-        data["status"] = self.status.value
-        for row in data["criteria"]:
-            row["status"] = row["status"].value
+        fields = asdict(self)
+        for row, criterion in zip(fields["criteria"], self.criteria, strict=True):
+            del row["reasons"]  # they are all in the result's own
+            row["status"] = criterion.status.value
+        data = {
+            "part": fields.pop("part"),
+            "status": self.status.value,
+            "reasons": [reason.to_dict() for reason in self.reasons],
+            **fields,
+        }
         return {**data, "summary": summary_of(data)}
 
 
