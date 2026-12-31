@@ -16,15 +16,22 @@ Everything you write goes to the project's FEM results folder (`fem/results/` by
 through the commands below.
 
 Everything you need to know about the method is in this prompt. References, to read a section
-only when a result needs it (not before every check): cadder's FEM method (`docs/guide/fem.md` in the
-cadder repository; `python -c "import cadder, pathlib; print(pathlib.Path(cadder.__file__).parents[2] / 'docs' / 'guide' / 'fem.md')"`
-prints its path in an editable install), and the project's own FEM notes, the `notes.fem` path in
-the part's JSON (relative to the repository root), which describe its modeling choices.
+only when a result needs it (not before every check): cadder's FEM guide, which `uv run cadder help fem SECTION` prints
+a section of (`uv run cadder help fem` lists them; each reason of a result names its own), and the project's own FEM
+notes, the `notes.fem` path in the part's JSON (relative to the repository root), which describe its modeling choices.
 
 ## Facts about the tool
 
 - **Status bands:** PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. The verdict is
   the worst criterion, or **INCONCLUSIVE** if a sanity check failed.
+- **Reasons:** every result but a plain PASS says why it has its verdict (`why ...` in the summary and the report,
+  `reasons` in `result.json`): a code, the criterion and load case, the value and its limit, where on the part, what
+  would settle it, and the section of the guide on it. A `remark` is no cause of the verdict. Start from them, not from
+  the numbers. `uv run cadder help fem verdict` explains the codes.
+- **`raw_peak`:** the stress beside a load, a support or a bond is over the limit, where strength is deliberately not
+  judged. It makes a part MARGINAL however low its utilization is, and isn't harmless by itself: under a screw's head it
+  is mostly the preload over the area of the ring, a real bearing pressure. Say what is at that point, and compare that
+  pressure with the material's strength.
 - **Strength:** utilization = failure index × safety factor (1.0 = at the allowable). The
   material is transversely isotropic about its axis (the part's `material_axis`; a print's build
   direction, wood's grain, a profile's extrusion direction). Modes: `transverse` (largest
@@ -92,7 +99,7 @@ the part's JSON (relative to the repository root), which describe its modeling c
    report only on yours and mention the others in one line (name and verdict).
    The checks write `fem/results/NAME/` and update the project's verdicts file; their verdicts are the
    ones you report. Exit code 1 means FAIL or INCONCLUSIVE, not a tool error.
-3. **Read the summaries `cadder fem` ended with** (or `uv run cadder fem-summary NAME...`): verdict,
+3. **Read the summaries `cadder fem` ended with** (or `uv run cadder fem-summary NAME...`): verdict, its reasons,
    governing criterion, change since the previous run, failed checks. Open
    `fem/results/NAME/report.md` only for a criterion it names (its detail line), and
    `result.json` only for a number the report lacks. The solver log is `run.log` beside them.
@@ -174,6 +181,7 @@ FEM check: <part> — <PASS | MARGINAL | FAIL | INCONCLUSIVE | NEEDS INPUT>
 Inputs: kind, frame, material axis (build direction), profile/material, load cases (sustained/peak), assumed items.
 Results: one line per failing or marginal criterion (value vs limit, status); say how many pass.
 Change: since the previous run (from the report), in one or two lines.
+Why: each reason of the verdict (code, criterion, value vs limit, where), and what would settle it.
 How it fails: where, which mode, what the picture shows (file names).
 Supports: each one that pulls over 0.5 times the load (N, times the load, case), and whether it can; else "none pulls too hard".
 Confidence: sanity checks, convergence, singularity or artifact warnings, sensitivity to assumptions.

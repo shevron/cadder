@@ -10,7 +10,6 @@ from beams import H, L, W
 from cadder.cad import cube, export
 from cadder.cli import make_app
 from cadder.fem import quick, runner
-from cadder.fem.evaluate import Status
 from cadder.fem.quick import QUICK_DIR, failure, quick_refusal
 from cadder.fem.result import FemResult
 from cadder.fem.runner import RunOptions, _size_field, analyze, run_checks
@@ -23,7 +22,7 @@ def stored_quick_run(out, part, error="", checks=None):
     """A stand-in for the quick run of ``part`` stored under ``out``."""
     folder = out / QUICK_DIR / part.name
     folder.mkdir(parents=True)
-    result = FemResult(part.name, Status.INCONCLUSIVE, official=False, error=error, checks=checks or [])
+    result = FemResult(part.name, official=False, error=error, checks=checks or [])
     (folder / "result.json").write_text(json.dumps(result.to_dict()))
     (folder / "part.json").write_text(json.dumps(part.to_dict()))
     (folder / "part.stl").write_text("solid beam")
@@ -36,7 +35,7 @@ def stub_analyze(monkeypatch):
     def fake(target, out_dir, options, log):
         ran.append(target.name)
         (out_dir / target.name).mkdir(parents=True, exist_ok=True)
-        return FemResult(target.name, Status.PASS)
+        return FemResult(target.name)
 
     monkeypatch.setattr(runner, "analyze", fake)
     return ran
@@ -98,7 +97,7 @@ def test_the_official_run_is_not_affected_otherwise(tmp_path, monkeypatch):
 
 
 def test_a_quick_run_says_it_is_not_a_verdict():
-    summary = FemResult("beam", Status.PASS, official=False).to_dict()
+    summary = FemResult("beam", official=False).to_dict()
     assert summary["official"] is False
     text = line({"name": "beam", "stale": [], "official": False, "quick": True, **summary["summary"]})
     assert "QUICK RUN, NOT A VERDICT" in text

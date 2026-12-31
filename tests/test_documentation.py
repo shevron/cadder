@@ -9,6 +9,9 @@ from pathlib import Path
 import cli_reference
 import pytest
 
+from cadder.fem.reasons import KINDS
+from cadder.guide import Topic, guide_text, topics
+
 ROOT = Path(__file__).resolve().parents[1]
 RFCS = ROOT / "docs" / "rfc"
 ARCHIVE = RFCS / "archive"
@@ -110,6 +113,31 @@ def test_index_lists_every_document(name: str) -> None:
 def test_api_page_documents_the_module_it_is_named_after(page: Path) -> None:
     module = f"cadder.{page.stem}"
     assert page.read_text(encoding="utf-8") == f"{module}\n{'=' * len(module)}\n\n.. automodule:: {module}\n"
+
+
+@pytest.mark.parametrize("topic", topics(), ids=lambda topic: topic.name)
+def test_every_section_of_a_guide_can_be_printed(topic: Topic) -> None:
+    for section in topic.sections[1:]:
+        assert guide_text(topic.name, section.title).startswith(f"{'#' * section.level} {section.title}\n")
+
+
+def test_what_names_a_section_of_the_guide_finds_one() -> None:
+    """The reasons of FEM results, the Claude Code plugin and the template of a project."""
+    texts = [*(ROOT / "claude").rglob("*.md"), *(ROOT / "src" / "cadder" / "templates").rglob("*.md.tmpl")]
+    named = {kind.guide for kind in KINDS.values()}
+    named |= {
+        name
+        for path in texts
+        for name in re.findall(r"`(?:uv run )?cadder help ([a-z][^`A-Z]*)`", path.read_text("utf-8"))
+    }
+    for name in named:
+        topic, _, section = name.partition(" ")
+        assert guide_text(topic, section)
+
+
+def test_the_guide_explains_every_reason() -> None:
+    explained = guide_text("fem", "verdict")
+    assert [code for code in KINDS if f"`{code}`" not in explained] == []
 
 
 def test_command_line_reference_is_current() -> None:

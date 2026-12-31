@@ -13,7 +13,9 @@ from pathlib import Path
 
 from cadder.assembly import AssemblyCheck
 from cadder.fem import verdicts as verdict_file
-from cadder.fem.evaluate import Status, status_for, worst
+from cadder.fem.evaluate import Status
+from cadder.fem.reasons import Code, Reason, inconclusive, of_criterion, status_of
+from cadder.fem.summary import reason_lines
 from cadder.part import MaterialPart
 
 
@@ -27,7 +29,13 @@ class AssemblyRow:
     total: float
     limit: float
     utilization: float
-    status: Status
+    #: why it is no plain PASS; :attr:`status` follows from them
+    reasons: tuple[Reason, ...] = ()
+
+    @property
+    def status(self) -> Status:
+        """Its outcome."""
+        return status_of(self.reasons)
 
 
 @dataclass
@@ -35,15 +43,31 @@ class AssemblyResult:
     """The outcome of an assembly check."""
 
     assembly: str
-    status: Status
     rows: list[AssemblyRow] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
+    #: why it can't be judged, or not in full
+    missing: list[Reason] = field(default_factory=list)
+
+    @property
+    def reasons(self) -> list[Reason]:
+        """Why it is no plain PASS."""
+        return [reason for row in self.rows for reason in row.reasons] + self.missing
+
+    @property
+    def status(self) -> Status:
+        """The verdict: the worst that one of its :attr:`reasons` causes."""
+        return status_of(self.reasons)
+
+    @property
+    def notes(self) -> list[str]:
+        """What is missing, in words."""
+        return [reason.why for reason in self.missing]
 
     def to_dict(self) -> dict[str, object]:
         """JSON-ready form."""
         return {
             "assembly": self.assembly,
             "status": self.status.value,
+            "reasons": [reason.to_dict() for reason in self.reasons],
             "rows": [
                 {
                     "name": r.name,
@@ -82,19 +106,20 @@ def check_assembly(
 ) -> AssemblyResult:
     """Sum the members' displacements and the rigid terms per limit and load case; judge them."""
     values: dict[str, dict[tuple[str, str], float]] = {}
-    notes: list[str] = []
+    missing: list[Reason] = []
     for member in assembly.members:
         base = _base(parts, member)
         values[member] = _member_values(results, base)
         if not values[member]:
-            notes.append(f"{member}: no recorded FEM result under {results / base}; run it first")
-    if notes:
-        return AssemblyResult(assembly.name, Status.INCONCLUSIVE, notes=notes)
+            why = f"{member}: no recorded FEM result under {results / base}; run it first"
+            missing.append(inconclusive(Code.MEMBER_NOT_CHECKED, why))
+    if missing:
+        return AssemblyResult(assembly.name, missing=missing)
     recorded = _recorded(verdicts)
     for member in assembly.members:
         entry = recorded.get(_base(parts, member))
         if entry is not None and entry.get("verdict") == "INCONCLUSIVE":
-            notes.append(f"{member}: its own check was inconclusive")
+            missing.append(inconclusive(Code.MEMBER_INCONCLUSIVE, f"{member}: its own check was inconclusive"))
     cases = sorted({case for v in values.values() for _, case in v})
     rows = []
     for limit in assembly.limits:
@@ -108,7 +133,8 @@ def check_assembly(
                 value = values[term.part].get((term.criterion or "", case))
                 if value is None:
                     complete = False
-                    notes.append(f"{term.part} has no {term.criterion} for load case {case}")
+                    why = f"{term.part} has no {term.criterion} for load case {case}"
+                    missing.append(inconclusive(Code.TERM_MISSING, why, limit.name, case))
                     break
                 terms.append((term.description, value))
             if not complete:
@@ -118,11 +144,12 @@ def check_assembly(
             rows.append(
                 AssemblyRow(
                     limit.name, case, terms, total, limit.limit_mm, utilization,
-                    status_for(utilization),
+                    of_criterion(limit.name, case, utilization, round(total, 4), limit.limit_mm, "mm"),
                 )
             )  # fmt: skip
-    status = worst([r.status for r in rows]) if rows and not notes else Status.INCONCLUSIVE
-    return AssemblyResult(assembly.name, status, rows, notes)
+    if not rows and not missing:
+        missing.append(inconclusive(Code.NOTHING_JUDGED, "no limit of the assembly check was judged"))
+    return AssemblyResult(assembly.name, rows, missing)
 
 
 def markdown(assembly: AssemblyCheck, result: AssemblyResult) -> str:
@@ -134,6 +161,8 @@ def markdown(assembly: AssemblyCheck, result: AssemblyResult) -> str:
         "",
         f"**Verdict: {result.status.value}**",
         "",
+        *(f"- {text}" for text in reason_lines([r.to_dict() for r in result.reasons])),
+        *([""] if result.reasons else []),
         "| Limit | Load case | Total | Limit | Used | Status |",
         "|---|---|---|---|---|---|",
     ]
@@ -196,6 +225,8 @@ def run_assemblies(
         if verdicts is not None and record:
             update_verdicts(verdicts, assembly, parts, result)
         log(f"{name}: {result.status.value}; report: {folder / 'report.md'}")
+        for text in reason_lines([r.to_dict() for r in result.reasons]):
+            log(f"  {text}")
         results.append(result)
     return results
 

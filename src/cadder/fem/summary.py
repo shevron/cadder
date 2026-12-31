@@ -9,14 +9,14 @@ Markdown to find the verdict. :func:`line` is its one-line text (a passing part 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from cadder.fem.reasons import Code, label, pull_text, pulling_supports, rebuilt, used
+
 #: The mesher that needs no mention.
 DEFAULT_MESHER = "gmsh"
 #: Criteria shown in a block: those used at least this much (at most :data:`BLOCK_CRITERIA`).
 SHOWN_FROM, BLOCK_CRITERIA = 0.6, 5
-#: ASSUMED: a support that pulls on the part with more than this share of the load is named. It rests on few parts:
-#: whole faces held where only screws hold them pulled 1.2 to 6.9 times the load, a pressed foot 0.01, most screws' own
-#: patches under 0.5.
-PULL_NAMED_FROM = 0.5
+#: How many criteria a reason names besides the worst.
+OTHERS_NAMED = 3
 
 Data = Mapping[str, object]
 
@@ -73,33 +73,37 @@ def _convergence(checks: Sequence[Data]) -> float | None:
     return round(max(changes), 4) if changes else None
 
 
-def _pulling_supports(data: Data) -> list[dict[str, object]]:
-    """The supports that pull on the part with more than :data:`PULL_NAMED_FROM` of the load, each in the load case
-    where its share is largest (``support``, ``case``, ``force_n``, ``load_share``), the largest first."""
-    worst: dict[str, dict[str, object]] = {}
-    shares: dict[str, float] = {}
-    pulls = data.get("pulls") or {}
-    assert isinstance(pulls, Mapping)
-    for case, supports in pulls.items():
-        for name, pull in supports.items():
-            share = pull["load_share"]
-            if share is not None and share > max(PULL_NAMED_FROM, shares.get(name, 0.0)):
-                shares[name] = share
-                worst[name] = {"support": name, "case": case, "force_n": pull["force_n"], "load_share": share}
-    return sorted(worst.values(), key=lambda row: -shares[str(row["support"])])
+def _reasons(data: Data) -> list[dict[str, object]]:
+    """The result's reasons, or for one stored without them, what it still tells."""
+    stored_ones = data.get("reasons")
+    return list(stored_ones) if isinstance(stored_ones, list) else [r.to_dict() for r in rebuilt(data)]
 
 
-def digits(value: float, count: int) -> str:
-    """``value`` with ``count`` significant digits, but all those before the point (never ``1.3e+04``)."""
-    return f"{value:.0f}" if abs(value) >= 10**count else f"{value:.{count}g}"
+def _excess(reason: Data) -> float:
+    """How far a reason's value is beyond its limit, as their ratio (0 without them)."""
+    value, limit = reason.get("value"), reason.get("limit")
+    return float(value) / float(limit) if value is not None and limit else 0.0  # type: ignore[arg-type]
 
 
-def pull_text(row: Data) -> str:
-    """What a support that pulls too hard (a row of the summary's ``pulling_supports``) does, in words."""
-    return (
-        f"support {row['support']} pulls {digits(float(row['force_n']), 3)} N on the part, "  # type: ignore[arg-type]
-        f"{digits(float(row['load_share']), 2)} times the load ({row['case']}); a screw or a base can only push"  # type: ignore[arg-type]
-    )
+def grouped(reasons: Sequence[Data]) -> list[dict[str, object]]:
+    """One reason of each code, the worst, with the criteria (for a remark, the places) of the ``others``; those that
+    cause the worst status first, remarks last."""
+    by_code: dict[object, list[Data]] = {}
+    for reason in sorted(reasons, key=_excess, reverse=True):
+        by_code.setdefault(reason["code"], []).append(reason)
+    found = [
+        {
+            **first,
+            **(
+                {"others": [label(r.get("criterion") or r.get("near", ""), r.get("case", "")) for r in rest]}
+                if rest
+                else {}
+            ),
+        }
+        for first, *rest in by_code.values()
+    ]
+    order = ["INCONCLUSIVE", "FAIL", "MARGINAL", None]
+    return sorted(found, key=lambda reason: order.index(reason["status"]))  # type: ignore[arg-type]
 
 
 def summary_of(data: Data) -> dict[str, object]:
@@ -107,7 +111,8 @@ def summary_of(data: Data) -> dict[str, object]:
     ``result.json``). Keys: ``part``, ``verdict``, ``governing`` (its criterion row, or ``None``),
     ``passing`` and ``criteria`` (counts), ``change`` (what moved most since the baseline run),
     ``mesh_change`` (the same between the two meshes), ``convergence`` (the compliance change
-    between them), ``failed_checks`` (names), ``pulling_supports`` (those that pull on the part
+    between them), ``failed_checks`` (names), ``reasons`` (why it is no plain PASS,
+    :func:`grouped`), ``pulling_supports`` (those that pull on the part
     too hard for a screw or a base; they don't affect the verdict), ``mesher``, ``sheet`` (the governing case's
     overview picture, relative to the result's folder; ``None`` if not drawn)."""
     criteria = _criteria(data)
@@ -128,16 +133,20 @@ def summary_of(data: Data) -> dict[str, object]:
         "mesh_change": _mesh_change(criteria),
         "convergence": _convergence(checks),
         "failed_checks": [c["name"] for c in checks if not c["ok"]],
-        "pulling_supports": _pulling_supports(data),
+        "reasons": grouped(_reasons(data)),
+        "pulling_supports": pulling_supports(data.get("pulls")),
         "mesher": mesh.get("mesher", ""),
         "sheet": sheet,
     }
 
 
 def stored(data: Data) -> dict[str, object]:
-    """The summary in a result's data, or computed for a result written before there was one."""
+    """The summary in a result's data, or computed for a result written before there was one; one written before it
+    had reasons gets them."""
     summary = data.get("summary")
-    return dict(summary) if isinstance(summary, Mapping) else summary_of(data)
+    if not isinstance(summary, Mapping):
+        return summary_of(data)
+    return dict(summary) if "reasons" in summary else {**summary, "reasons": grouped(_reasons(data))}
 
 
 def _percent(value: float) -> str:
@@ -147,6 +156,50 @@ def _percent(value: float) -> str:
 def _state(info: Data) -> str:
     stale = info.get("stale")
     return f"STALE({'+'.join(stale)})" if stale else "fresh"  # type: ignore[arg-type]
+
+
+def _why(info: Data) -> str:
+    """What causes the verdict, in a few words: the codes, and what the rest of the line doesn't say."""
+    top = info["governing"]
+    governing = _key(top["name"], top["case"]) if isinstance(top, Mapping) else ""
+    parts = []
+    for reason in _group_rows(info):
+        if reason["status"] != info["verdict"]:
+            continue
+        text = str(reason["code"])
+        name, case = reason.get("criterion", ""), reason.get("case", "")
+        if reason["code"] == Code.RAW_PEAK:
+            place = f" beside {reason['near']}" if reason.get("near") else ""
+            text += f", {used(float(reason['value']))} of the limit{place}, where strength is not judged"  # type: ignore[arg-type]
+        elif reason["code"] in (Code.NOT_RUN, Code.UNKNOWN):
+            text += f", {reason['why']}"
+        if reason["code"] in (Code.RAW_PEAK, Code.NEAR_LIMIT) and _key(name, case) != governing:
+            text += f" ({label(name, case)})"
+        others = reason.get("others")
+        parts.append(text + (f" (+{len(others)} more)" if isinstance(others, list) else ""))
+    return "; ".join(parts)
+
+
+def _group_rows(info: Data) -> list[Data]:
+    """The grouped reasons of a summary."""
+    rows = info.get("reasons") or []
+    assert isinstance(rows, list)
+    return rows
+
+
+def _reason_line(reason: Data) -> str:
+    """A grouped reason in full: its code, why, what would settle it, and where the guide explains it."""
+    others = reason.get("others") or []
+    assert isinstance(others, list)
+    more = ", ".join(others[:OTHERS_NAMED]) + (", ..." if len(others) > OTHERS_NAMED else "")
+    also = f" Also {len(others)} more: {more}." if others else ""
+    start = f"why {reason['status']}: {reason['code']}. " if reason["status"] else f"remark: {reason['code']}. "
+    return f"{start}{reason['why']}{also} To settle it: {reason['settle']} ({reason['guide']})"
+
+
+def reason_lines(reasons: Sequence[Data]) -> list[str]:
+    """``reasons`` in full, a line per code (see :func:`grouped`)."""
+    return [_reason_line(reason) for reason in grouped(reasons)]
 
 
 def line(info: Data) -> str:
@@ -162,6 +215,8 @@ def line(info: Data) -> str:
     if isinstance(top, Mapping):
         parts.append(f"{top['name']} ({top['case']}) {float(top['utilization']):.0%}")
     parts.append(f"{info['passing']}/{info['criteria']} pass")
+    if why := _why(info):
+        parts.append(f"why: {why}")
     change = info.get("change")
     if isinstance(change, Mapping):
         parts.append(f"{_percent(float(change['delta']))} {change['criterion']} since {change['source']}")
@@ -192,11 +247,16 @@ def line(info: Data) -> str:
 def block(info: Data, rows: Sequence[Data], folder: Path) -> str:
     """The summary ``cadder fem`` ends a part with: its :func:`line`, the criteria that matter
     (``rows``: the result's criteria rows; used from :data:`SHOWN_FROM`, at most
-    :data:`BLOCK_CRITERIA`, the highest first), the failed checks, and where to read more."""
+    :data:`BLOCK_CRITERIA`, the highest first), its reasons, and where to read more."""
     out = [line(info)]
     shown = sorted(rows, key=lambda c: -float(c["utilization"]))  # type: ignore[arg-type]
     for c in [c for c in shown if float(c["utilization"]) >= SHOWN_FROM][:BLOCK_CRITERIA]:  # type: ignore[arg-type]
         out.append(f"  {c['name']} ({c['case']}): {float(c['utilization']):.0%} {c['status']}")  # type: ignore[arg-type]
+    for reason in _group_rows(info):
+        if reason["status"]:
+            out.append(f"  {_reason_line(reason)}")
+        else:  # the line above says why
+            out.append(f"  {reason['code']}, a remark: {reason['settle']} ({reason['guide']})")
     out.append(f"  report: {folder / 'report.md'}; log: {folder / 'run.log'}")
     return "\n".join(out)
 
@@ -220,10 +280,7 @@ def markdown(summary: Data) -> list[str]:
         lines.append(f"- convergence (compliance, between the meshes): {float(summary['convergence']):.1%}")  # type: ignore[arg-type]
     if summary["failed_checks"]:
         lines.append(f"- failed sanity checks: {', '.join(summary['failed_checks'])}")  # type: ignore[arg-type]
-    pulling = summary.get("pulling_supports") or []
-    assert isinstance(pulling, list)
-    lines += [f"- {pull_text(row)}" for row in pulling]
-    return lines
+    return lines + [f"- {_reason_line(reason)}" for reason in _group_rows(summary)]
 
 
 def elapsed_text(seconds: float) -> str:

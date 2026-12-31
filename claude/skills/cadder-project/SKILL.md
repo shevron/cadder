@@ -15,6 +15,8 @@ code and process are cadder's, and the project adds only its own.
 - cadder's `CODING_STANDARDS.md` (how code is written) and `docs/guide/working-process.md`
   (hand-over checks, design for making, FEM checks, measuring). In a project developed beside cadder they are at
   `../cadder/`; otherwise at <https://github.com/shevron/cadder>.
+- cadder's guide, a section at a time: `cadder help` lists the topics, `cadder help fem` the sections of one, and
+  `cadder help fem supports` prints one. It is the guide of the installed cadder. Part of a name is enough.
 
 ## Where code goes
 
@@ -32,7 +34,8 @@ parts, loads, layout) → the project. cadder never imports a project.
 | `cadder render [NAMES] --inspect` | Every view of what you changed; look at the PNGs |
 | `cadder render NAME --at X,Y,Z [--size MM]` | Close-ups of a small detail, cut out round a point of the model frame (`--at` can be repeated) |
 | `cadder part [--list] [NAME] [--json]` | A part's print profile, material and FEM spec |
-| `cadder fem-summary [--stale]` | One line per check: verdict, fresh/stale, governing criterion, what changed (read this, not `report.md`) |
+| `cadder help [TOPIC [SECTION]]` | cadder's guide, by topic and section |
+| `cadder fem-summary [--stale]` | One line per check: verdict and why, fresh/stale, governing criterion, what changed (read this, not `report.md`) |
 | `cadder fem-status` | Which FEM verdicts are missing or stale |
 | `cadder diff [A [B]]` | What changed between revisions |
 | `cadder plates ASSEMBLY` | Printed parts laid out on print beds |
@@ -97,7 +100,7 @@ and missing values you don't have, to the owner.
 For a structural part that is new or whose load path changed: define or update its
 `PrintedPart` or `MaterialPart` FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part names and what changed.
 Parts glued together over whole faces (`Bond`), or lying on each other and screwed (`Contact`), are
-checked together as a `BondedCheck` (cadder's `docs/guide/fem.md`, "Bonded checks"); the sub-agent takes its name like a part's.
+checked together as a `BondedCheck` (`cadder help fem bonded checks`); the sub-agent takes its name like a part's.
 Several parts: **one sub-agent for all the parts the change touched** (about 6 at most), not one per
 part: it runs `cadder fem --stale` once (one process per part, all at once, within the machine-wide
 memory pool; `cadder fem A B C` would run them one after another) and returns one report with a short
@@ -112,7 +115,8 @@ better-chosen rounds matter more than faster ones.
 1. **Hand-check the load path first.** Write the governing equation and numbers (beam bending,
    plate twist, bolt bearing, buckling, tension across layers) in the part's FEM notes. If the
    estimate says it cannot pass, change the design before running anything.
-2. **Change what the governing criterion names.** The report names it and its picture; a change
+2. **Change what the verdict's reasons name.** Each says where, what would settle it, and which section of the guide
+   explains it (`cadder help fem verdict` lists their codes). The report names the governing criterion's picture; a change
    that doesn't touch it (a fillet when the failure is twist) will not move the verdict.
 3. **Sweep, don't walk.** To choose a dimension (wall, rib, fillet, gusset), define 3-5 variants
    as parameters and run them in one script, writing one table: variant, utilization per

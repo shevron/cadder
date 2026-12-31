@@ -15,6 +15,8 @@ How to use cadder in a project. Start with the first three; the others are for w
 | [`photo.md`](photo.md) | Measuring a part from photos |
 | [`freecad.md`](freecad.md) | FreeCAD assemblies whose parts can be dragged along their joints |
 
+`cadder help` prints this guide in the terminal, by topic and section (`cadder help fem supports`), without a project.
+
 Look things up in the reference: the [command line](../reference/cli.md), the
 [Python API](../reference/api/README.md) and the [environment variables](../reference/environment.md). How code is written is in the
 [coding standards](../../CODING_STANDARDS.md); how cadder works inside, and why, in the

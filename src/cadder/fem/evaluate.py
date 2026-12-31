@@ -1,4 +1,5 @@
-"""Judging results: failure index of the material, displacement limits and verdicts."""
+"""Judging results: failure index of the material and displacement values (a status is derived in
+:mod:`cadder.fem.reasons`)."""
 
 import math
 from collections.abc import Mapping, Sequence
@@ -23,13 +24,6 @@ class Status(StrEnum):
     MARGINAL = "MARGINAL"
     FAIL = "FAIL"
     INCONCLUSIVE = "INCONCLUSIVE"
-
-
-def status_for(utilization: float) -> Status:
-    """PASS up to :data:`MARGINAL_FROM` of the limit, MARGINAL up to the limit, FAIL beyond."""
-    if utilization > 1:
-        return Status.FAIL
-    return Status.MARGINAL if utilization > MARGINAL_FROM else Status.PASS
 
 
 def worst(statuses: Sequence[Status]) -> Status:

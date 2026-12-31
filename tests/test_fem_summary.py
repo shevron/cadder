@@ -12,7 +12,6 @@ from typer.testing import CliRunner
 
 from cadder.cli import make_app
 from cadder.fem import summary
-from cadder.fem.evaluate import Status
 from cadder.fem.report import markdown, spec_hash, summaries
 from cadder.fem.result import Check, Criterion, FemResult
 from cadder.fem.runner import RunOptions, run_checks
@@ -22,12 +21,11 @@ from test_fem import _result_folder, beam_part
 
 def result(**changes) -> FemResult:
     criteria = [
-        Criterion("strength", "tip", 0.42, 1.0, "u", 0.42, Status.PASS, mesh_change=0.04),
-        Criterion("tip", "tip", 0.2, 5.0, "mm", 0.04, Status.PASS),
+        Criterion("strength", "tip", 0.42, 1.0, "u", 0.42, mesh_change=0.04),
+        Criterion("tip", "tip", 0.2, 5.0, "mm", 0.04),
     ]
     base = {
         "part": "beam",
-        "status": Status.PASS,
         "criteria": criteria,
         "checks": [Check("volume", True, "ok"), Check("convergence/tip", True, "x", 0.012)],
         "mesh": {"mesher": "gmsh"},
@@ -60,7 +58,6 @@ def test_a_passing_part_is_one_short_line_and_a_failing_one_says_why():
         "beam  PASS  fresh  |  strength (tip) 42%  |  2/2 pass  |  +2% strength (tip) since the previous run"
     )
     bad = result(
-        status=Status.INCONCLUSIVE,
         checks=[Check("convergence/tip", False, "x", 0.2)],
         mesh={"mesher": "tetwild"},
     ).to_dict()["summary"]

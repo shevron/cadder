@@ -54,7 +54,6 @@ from cadder.fem.evaluate import (
     Strengths,
     failure_index,
     failure_indices,
-    status_for,
     worst,
 )
 from cadder.fem.mesh import Mesh, TriFace, cover_region, covered_weights, read_msh
@@ -529,10 +528,7 @@ def test_isotropic_material_is_judged_by_von_mises():
     assert fi == pytest.approx(100 * math.sqrt(3) / 250)
 
 
-def test_status_thresholds_and_worst():
-    assert status_for(0.5) is Status.PASS
-    assert status_for(0.9) is Status.MARGINAL
-    assert status_for(1.2) is Status.FAIL
+def test_the_worst_status_wins():
     assert worst([Status.PASS, Status.FAIL, Status.MARGINAL]) is Status.FAIL
     assert worst([Status.FAIL, Status.INCONCLUSIVE]) is Status.INCONCLUSIVE
 
@@ -771,7 +767,7 @@ def test_an_assembly_verdict_is_stale_when_a_limit_changes_not_when_it_is_writte
         return AssemblyCheck("stack", "", ("beam",), (AssemblyLimit("sag", limit_mm, (play,)),))
 
     parts, verdicts_file = {"beam": beam_part((0, 0, 1))}, tmp_path / "verdicts.toml"
-    update_verdicts(verdicts_file, check(1), parts, AssemblyResult("stack", Status.PASS))
+    update_verdicts(verdicts_file, check(1), parts, AssemblyResult("stack"))
     assert "PASS (" in assembly_status_lines({"stack": check(1.0)}, parts, verdicts_file)[0]
     assert "STALE" in assembly_status_lines({"stack": check(1.001)}, parts, verdicts_file)[0]
 

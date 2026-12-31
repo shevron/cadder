@@ -22,159 +22,207 @@ Any `MaterialPart` (a plate, a tube cut to length, a purchased part; its `kind` 
 be checked; a `PrintedPart` adds the print profile and its knockdowns. The part is registered in the project's `parts` registry, and
 `cadder part NAME [--json]` prints it.
 
-- **Frame.** `frame="installed"` (the part's assembly frame, easiest for loads; the part then
-  gives that geometry as `analysis`) or the default `"output"` frame of its `build` (shown as
-  `"print"` for a printed part). `build_direction` is the layer normal pointing up from the bed,
-  in that frame: layers are perpendicular to it. Printed parts are transversely isotropic about
-  it (`material_axis`).
-- **Material** (C10). A `Material` is transversely isotropic about its axis, the part's
-  `material_axis` (a print's build direction, wood's grain, a profile's extrusion direction, a
-  panel's normal): `e_axial_mpa` / `e_transverse_mpa`, `nu_axial` (contraction along the axis
-  under a stress across it, CalculiX's ν13: for wood ν_TL ≈ ν_LT · E_T / E_L, about 0.02; a value
-  the moduli can't have is rejected) / `nu_transverse`, `g_axial_mpa` (shear in planes containing the axis),
-  `strength_axial_mpa` (tension along the axis: a print's interlayer strength),
-  `strength_transverse_mpa` (in tension, and in compression unless
-  `strength_transverse_compression_mpa` is given: wood's f_c,90 is several times its f_t,90),
-  `strength_bending_mpa` (optional: bending along the axis, wood's f_m, well above its f_t,0),
-  `shear_strength_mpa` (shear in planes containing the axis: between
-  a print's layers), `sustained_factor`. `Material.isotropic(e_mpa=, nu=, strength_mpa=, ...)`
-  (in TOML: a table with `e_mpa`, `nu`, `strength_mpa`) makes a metal; its shear strength
-  defaults to `strength_mpa / √3` and its sustained factor to 1.
-- **Units.** mm, N, MPa, degrees, mm/s².
-- **Regions** (`cadder.regions`): `Box` and `Cylinder` (axis x, y or z; `inner_radius`
-  makes a ring). Loads and supports act on the **surface** that a region covers; a region may cover
-  part of a face (the covered area is sampled, so it doesn't depend on the mesh). `facing` keeps
-  only faces whose **outward normal** points that way (within `facing_tol_deg`), so to push on a
-  hole wall in +x use `facing=(-1, 0, 0)`. Displacement limits look at the **mesh nodes** inside
-  the region. Keep regions to a real contact area; a project's tests can check that each one
-  touches its part (`cadder.testing`).
-- **Loads** (`LoadCase`): `Force` (total vector, spread over the covered area; `bearing=True` for
-  an axle in a bore: the share of each face falls off with the cosine of its angle to the force), `Moment` (a pure
-  couple as linearly varying forces), `Acceleration` (inertia of the whole part). Give each case a
-  `source`; keep `assumed=True` until a number is measured. `sustained=True` for loads that act
-  continuously (belt tension, a spring): they are judged against the material's creep-reduced
-  strength. Keep magnitudes shared between parts in one project module, not repeated per part.
-- **Supports:** a region held fixed in the directions marked in `constrain`. Make the set
-  statically determinate (no rigid-body motion) and say in the description what it stands for.
-  The check makes sure they hold the part before meshing: a spec whose supports and held rigid
-  bodies leave it free to slide or turn (a mechanism, which CalculiX would only report as a
-  singular system) fails with an error naming the motion, e.g. *it can turn about the axis along
-  (1, 0, 0) through pin and roller*. Elastic, push-only and radial supports count as holding
-  (push-only ones once in contact); a screw's preloaded seat counts along its screw only after the
-  preload, so the part must be held along the screw by something else while it is applied. A
-  bonded check is one body.
-  Supports are fixed constraints, with no bolt preload: a face held in every direction is glued, not screwed (see
-  *Pull at the supports* under [Reading a result](#reading-a-result)). A support with `pushes` (an axis
-  direction, e.g. `(0, 0, 1)` for a foot resting on a base) is a **push-only** resting contact:
-  it can push the part that way but never pull it. Each load case is solved again until it is
-  known which faces stay in contact. The faces the support pulls are let go, and the faces the
-  part presses into its base are taken back. Contact is judged per face, because a quadratic
-  face's corner and mid-edge nodes carry forces of opposite sign. When the fixed supports hold
-  the part on their own, the search starts out of contact. A lifted part then lets go in one
-  solve instead of peeling off a row of faces per solve. The search can take many passes, so it
-  is done first on a rough mesh (1.6 times coarser than the coarse one, a fraction of the cost per
-  pass), and each finer mesh starts from the contact the one before ended with (each face takes
-  the state of the nearest face of the rougher mesh): it then usually settles in a few passes.
-  The answer is the same either way, up to faces at the contact's edge that carry next to nothing. The log shows, per pass, how many nodes changed and how many
-  are in contact. The report notes how much of each
-  push-only support stayed in contact. Its stress peaks at the edge of that contact, not at the edge of the
-  region, so strength is judged away from the contact's outline (as from any patch edge).
+### Frame
 
-  No solve is run with the part free to move. A state can leave it so: a support with play starts
-  off the part, and the search can let go of every face that holds one direction. CalculiX does
-  not reliably notice such a singular system. It may return movements of 1e11 mm whose sign
-  depends on round-off and on the mesh, so the same input then gives a different contact each
-  run. Before every solve, the faces that the load drives into their base are therefore taken into
-  contact (where the load drives the free motion neither way, one side's faces). If no push-only
-  support resists the motion, the check stops with a spec error: the load lifts the part off, and
-  something else must hold it in that direction. With
-  `clearance_mm` the support has play: its base is that far from the part, which touches it only
-  after moving that far toward it (a tread in a housing, a slide in its guide). A rigid base's
-  sharp edge puts a stress peak in the part that grows as the mesh gets finer; where the base is
-  wood, a printed part or anything else that gives, set `stiffness_n_mm3` to make it an elastic
-  seat. It pushes back with that pressure (MPa) per mm the part sinks into it, as a spring on each
-  node in contact. A seat of thickness `t` (or, for a large block, about the bearing's width) and
-  modulus `E` across its face has a stiffness of about `E / t`: 370 MPa across the grain of C24
-  timber over a 25 mm bearing is ~15 N/mm³. Any support takes a stiffness, which makes it hold
-  through springs along each axis it constrains: a screw held as a small rigid patch also stops
-  the face under it from turning or stretching, and puts a peak there; give it its slip modulus
-  (N/mm, e.g. EN 1995's K_ser) over the patch's area. On a coarse mesh
-  the contact can cycle (a face pulls when held and sinks into the base when let go); the check
-  then keeps the cycle's state that its own solve contradicts least (the fewest nodes it would
-  change). A foot clamped to its base by screws:
-  - its underside is a push-only support;
-  - each screw's head seat is a support with `preload` (the screw's pull on it, e.g.
-    `(0, 0, -150)`), held across the screw;
-  - friction is a zone of radius `BOND_RADIUS` (8 mm) round the screw (`regions.bond_zone`),
-    held only in the plane of the base.
+`frame="installed"` (the part's assembly frame, easiest for loads; the part then
+gives that geometry as `analysis`) or the default `"output"` frame of its `build` (shown as
+`"print"` for a printed part). `build_direction` is the layer normal pointing up from the bed,
+in that frame: layers are perpendicular to it. Printed parts are transversely isotropic about
+it (`material_axis`).
 
-  The check first solves the preloads alone, with the seats free along the screws, so they
-  squeeze the foot onto its base. In every load case each seat then stays where the preload left
-  it: a steel screw is far stiffer than a printed part. The foot stays down until a load lifts
-  it off the base round the screws, and the report notes the contact under the preload alone.
-  Displacements (and so the limits) count from the clamped part, not the unloaded one. The head
-  is not checked for lifting off its seat. The preload is in every case's stress, so
-  sustained cases judge it against the creep-reduced strength. Where a stiff part holds a seat, the seat is a
-  support in that direction, not a load.
-- **Rigid bodies** (`RigidBody`): a stiff body fastened to the part, such as a motor screwed to its
-  plate. The mesh nodes on its `seats` (the clamped areas) move with it as one rigid body, so the
-  part can't deform where the body holds it, as in the real joint; the body has a `reference`
-  point, such as a pulley's belt center. `regions.clamp_zone` gives a screw's clamped area: a ring
-  on the face out to where the pressure cone under the head (`CLAMP_CONE_DEG`, 30°, *assumed*)
-  meets it. Seating a bolted, preloaded joint this way is bonded, which holds while the loads stay
-  well below the screws' preload. `RigidLoad` puts a force (at its `point`, default the
-  reference) and a couple on the body; `cadder.loads.motor_rigid_loads` gives a belt-driving
-  motor's loads this way. Loading the body instead of spreading the loads over the face it sits
-  on puts each force where it really acts and leaves the face as stiff as the body makes it.
-  **A held rigid body** (`held=(x, y, z)`) is held at its reference along the marked axes and
-  free to turn about it: a pin or a ball joint, whose reaction is on the reference (the
-  equilibrium check counts it). A hinge's leaf seated on its screws and held at its pin, or a
-  cable's eye held along the cable, holds the part where the real joint does, without the
-  couples a support on the part's faces carries: a support patch resists turning (and a narrow
-  strip turns that couple into a sharp peak at its edge), which a pin can't. A part may be held by
-  held rigid bodies alone. A support region that reaches a rigid body's seats (a screw's bore
-  beside its nut's seat) leaves the nodes on them to the body, which moves them.
-- **Radial supports** (`radial="outward"` on a `Cylinder` region): a pin in a hole. The hole's
-  wall is held only along the radius through each node, and only pushed, as a push-only support
-  is: the pin pushes the wall away from its axis, never pulls it, and the contact search lets go
-  of the faces it would pull (about half the hole stays in contact). It is frictionless: the part
-  slides along the pin and turns about it freely, so the pin carries no moment about its axis,
-  and the part's other supports (a stop, a spring's seat) take what statics gives them. A part
-  of its own with a pin in a fixed bore takes `radial="inward"`. It holds nothing along the axis:
-  another support must (a washer or shoulder, fixed along the axis only). Give the region the
-  hole's wall all round (`inner_radius` and `radius` a little either side of it, no `facing`),
-  its `half_length` a little short of the hole's ends so that it takes no face of the part's flat
-  sides; `constrain`, `pushes`, `preload`, `clearance_mm` and `stiffness_n_mm3` stay unset. A node
-  another support holds (the washer's, on the hole's rim) is left to that one, and a face with such
-  a node bears on the pin through its others, so a wall one element high is held too. CalculiX
-  holds the nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in
-  those axes. The report's *Support reactions* give the force each support puts on the part.
+### Material
 
-  **Switching a fixed half-pin to it.** A pin held as a fixed `Support` on the half of the hole
-  the load presses on (`Cylinder(..., facing=...)`) also stops the part turning on it, so it takes
-  part of the moment that should go to the part's stop, and it puts a stress peak at the edge of
-  the patch. Drop the `facing` (the whole wall: the search finds the half in contact) and add
-  `radial="outward"`; if the fixed patch was what held the part along the pin, add a support
-  along the axis only. Then compare the stop's reaction in *Support reactions* with statics.
-- **Displacement limits** (`DisplacementLimit`): per region and direction; the default when a part
-  states none is 0.1 mm magnitude. Several limits on one region give directional budgets. A rigid
-  body's motion is judged at its reference: `RigidShiftLimit` (mm, a point carried by the body,
-  along a direction or as a magnitude) and `RigidTiltLimit` (degrees, how far the body turns a
-  given axis, such as a motor shaft: turning about the axis itself doesn't count). They say what
-  matters for the body (where a pulley goes, how far its shaft tilts) instead of the largest
-  movement over a face, which a tilt turns into a number that grows with the face's size.
-- **Mesh size:** cadder's default suits printed parts (about 2 mm near loads and supports, at
-  most 6 mm elsewhere). A large part (a beam, a panel) sets `FemSpec.mesh_size_mm`, about a third
-  of its thinnest load-carrying wall; elsewhere elements grow to `GRADING` (2.5) times that. It is
-  part of the spec, so the official check uses it and a change makes the verdict stale. A load
-  spread over a whole part (its weight) is better an `Acceleration` than a `Force` on a face:
-  only load and support regions are meshed finely.
-- **Safety factor:** `FemSpec.safety_factor` (default 3), overridable per load case.
-- **Parts that share a design** build their spec from one description placed in each part's
-  frame with a `Placement` (`cadder.regions`); an exact mirror image is a part with `mirror_of`
-  set, covered by the original's check.
+A `Material` (C10) is transversely isotropic about its axis, the part's
+`material_axis` (a print's build direction, wood's grain, a profile's extrusion direction, a
+panel's normal): `e_axial_mpa` / `e_transverse_mpa`, `nu_axial` (contraction along the axis
+under a stress across it, CalculiX's ν13: for wood ν_TL ≈ ν_LT · E_T / E_L, about 0.02; a value
+the moduli can't have is rejected) / `nu_transverse`, `g_axial_mpa` (shear in planes containing the axis),
+`strength_axial_mpa` (tension along the axis: a print's interlayer strength),
+`strength_transverse_mpa` (in tension, and in compression unless
+`strength_transverse_compression_mpa` is given: wood's f_c,90 is several times its f_t,90),
+`strength_bending_mpa` (optional: bending along the axis, wood's f_m, well above its f_t,0),
+`shear_strength_mpa` (shear in planes containing the axis: between
+a print's layers), `sustained_factor`. `Material.isotropic(e_mpa=, nu=, strength_mpa=, ...)`
+(in TOML: a table with `e_mpa`, `nu`, `strength_mpa`) makes a metal; its shear strength
+defaults to `strength_mpa / √3` and its sustained factor to 1.
 
-Materials and print profiles are the project's (a materials TOML and a profiles folder, read with
+**Units.** mm, N, MPa, degrees, mm/s².
+
+### Regions
+
+`cadder.regions` has `Box` and `Cylinder` (axis x, y or z; `inner_radius`
+makes a ring). Loads and supports act on the **surface** that a region covers; a region may cover
+part of a face (the covered area is sampled, so it doesn't depend on the mesh). `facing` keeps
+only faces whose **outward normal** points that way (within `facing_tol_deg`), so to push on a
+hole wall in +x use `facing=(-1, 0, 0)`. Displacement limits look at the **mesh nodes** inside
+the region. Keep regions to a real contact area; a project's tests can check that each one
+touches its part (`cadder.testing`).
+
+### Loads
+
+A `LoadCase` holds loads: `Force` (total vector, spread over the covered area; `bearing=True` for
+an axle in a bore: the share of each face falls off with the cosine of its angle to the force), `Moment` (a pure
+couple as linearly varying forces), `Acceleration` (inertia of the whole part). Give each case a
+`source`; keep `assumed=True` until a number is measured. `sustained=True` for loads that act
+continuously (belt tension, a spring): they are judged against the material's creep-reduced
+strength. Keep magnitudes shared between parts in one project module, not repeated per part.
+
+### Supports
+
+A `Support` is a region held fixed in the directions marked in `constrain`. Make the set
+statically determinate (no rigid-body motion) and say in the description what it stands for.
+The check makes sure they hold the part before meshing: a spec whose supports and held rigid
+bodies leave it free to slide or turn (a mechanism, which CalculiX would only report as a
+singular system) fails with an error naming the motion, e.g. *it can turn about the axis along
+(1, 0, 0) through pin and roller*. Elastic, push-only and radial supports count as holding
+(push-only ones once in contact); a screw's preloaded seat counts along its screw only after the
+preload, so the part must be held along the screw by something else while it is applied. A
+bonded check is one body.
+
+Supports are fixed constraints, with no bolt preload: a face held in every direction is glued, not screwed (see
+[Pull at the supports](#pull-at-the-supports)).
+
+#### Push-only supports: a part resting on a base
+
+A support with `pushes` (an axis
+direction, e.g. `(0, 0, 1)` for a foot resting on a base) is a **push-only** resting contact:
+it can push the part that way but never pull it. Each load case is solved again until it is
+known which faces stay in contact. The faces the support pulls are let go, and the faces the
+part presses into its base are taken back. Contact is judged per face, because a quadratic
+face's corner and mid-edge nodes carry forces of opposite sign. When the fixed supports hold
+the part on their own, the search starts out of contact. A lifted part then lets go in one
+solve instead of peeling off a row of faces per solve. The search can take many passes, so it
+is done first on a rough mesh (1.6 times coarser than the coarse one, a fraction of the cost per
+pass), and each finer mesh starts from the contact the one before ended with (each face takes
+the state of the nearest face of the rougher mesh): it then usually settles in a few passes.
+The answer is the same either way, up to faces at the contact's edge that carry next to nothing. The log shows, per pass, how many nodes changed and how many
+are in contact. The report notes how much of each
+push-only support stayed in contact. Its stress peaks at the edge of that contact, not at the edge of the
+region, so strength is judged away from the contact's outline (as from any patch edge).
+
+No solve is run with the part free to move. A state can leave it so: a support with play starts
+off the part, and the search can let go of every face that holds one direction. CalculiX does
+not reliably notice such a singular system. It may return movements of 1e11 mm whose sign
+depends on round-off and on the mesh, so the same input then gives a different contact each
+run. Before every solve, the faces that the load drives into their base are therefore taken into
+contact (where the load drives the free motion neither way, one side's faces). If no push-only
+support resists the motion, the check stops with a spec error: the load lifts the part off, and
+something else must hold it in that direction.
+
+#### Play and elastic supports
+
+With `clearance_mm` a push-only support has play: its base is that far from the part, which touches it only
+after moving that far toward it (a tread in a housing, a slide in its guide). A rigid base's
+sharp edge puts a stress peak in the part that grows as the mesh gets finer; where the base is
+wood, a printed part or anything else that gives, set `stiffness_n_mm3` to make it an elastic
+seat. It pushes back with that pressure (MPa) per mm the part sinks into it, as a spring on each
+node in contact. A seat of thickness `t` (or, for a large block, about the bearing's width) and
+modulus `E` across its face has a stiffness of about `E / t`: 370 MPa across the grain of C24
+timber over a 25 mm bearing is ~15 N/mm³. Any support takes a stiffness, which makes it hold
+through springs along each axis it constrains: a screw held as a small rigid patch also stops
+the face under it from turning or stretching, and puts a peak there; give it its slip modulus
+(N/mm, e.g. EN 1995's K_ser) over the patch's area. On a coarse mesh
+the contact can cycle (a face pulls when held and sinks into the base when let go); the check
+then keeps the cycle's state that its own solve contradicts least (the fewest nodes it would
+change).
+
+#### A foot clamped to its base by screws
+
+Model it with three kinds of support:
+
+- its underside is a push-only support;
+- each screw's head seat is a support with `preload` (the screw's pull on it, e.g.
+  `(0, 0, -150)`), held across the screw;
+- friction is a zone of radius `BOND_RADIUS` (8 mm) round the screw (`regions.bond_zone`),
+  held only in the plane of the base.
+
+The check first solves the preloads alone, with the seats free along the screws, so they
+squeeze the foot onto its base. In every load case each seat then stays where the preload left
+it: a steel screw is far stiffer than a printed part. The foot stays down until a load lifts
+it off the base round the screws, and the report notes the contact under the preload alone.
+Displacements (and so the limits) count from the clamped part, not the unloaded one. The head
+is not checked for lifting off its seat. The preload is in every case's stress, so
+sustained cases judge it against the creep-reduced strength. Where a stiff part holds a seat, the seat is a
+support in that direction, not a load.
+
+#### Radial supports: a pin in a hole
+
+`radial="outward"` on a support with a `Cylinder` region makes it a pin in a hole. The hole's
+wall is held only along the radius through each node, and only pushed, as a push-only support
+is: the pin pushes the wall away from its axis, never pulls it, and the contact search lets go
+of the faces it would pull (about half the hole stays in contact). It is frictionless: the part
+slides along the pin and turns about it freely, so the pin carries no moment about its axis,
+and the part's other supports (a stop, a spring's seat) take what statics gives them. A part
+of its own with a pin in a fixed bore takes `radial="inward"`. It holds nothing along the axis:
+another support must (a washer or shoulder, fixed along the axis only). Give the region the
+hole's wall all round (`inner_radius` and `radius` a little either side of it, no `facing`),
+its `half_length` a little short of the hole's ends so that it takes no face of the part's flat
+sides; `constrain`, `pushes`, `preload`, `clearance_mm` and `stiffness_n_mm3` stay unset. A node
+another support holds (the washer's, on the hole's rim) is left to that one, and a face with such
+a node bears on the pin through its others, so a wall one element high is held too. CalculiX
+holds the nodes in cylindrical axes (`*TRANSFORM, TYPE=C`); a load on one of them is written in
+those axes. The report's *Support reactions* give the force each support puts on the part.
+
+**Switching a fixed half-pin to it.** A pin held as a fixed `Support` on the half of the hole
+the load presses on (`Cylinder(..., facing=...)`) also stops the part turning on it, so it takes
+part of the moment that should go to the part's stop, and it puts a stress peak at the edge of
+the patch. Drop the `facing` (the whole wall: the search finds the half in contact) and add
+`radial="outward"`; if the fixed patch was what held the part along the pin, add a support
+along the axis only. Then compare the stop's reaction in *Support reactions* with statics.
+
+### Rigid bodies
+
+A `RigidBody` is a stiff body fastened to the part, such as a motor screwed to its
+plate. The mesh nodes on its `seats` (the clamped areas) move with it as one rigid body, so the
+part can't deform where the body holds it, as in the real joint; the body has a `reference`
+point, such as a pulley's belt center. `regions.clamp_zone` gives a screw's clamped area: a ring
+on the face out to where the pressure cone under the head (`CLAMP_CONE_DEG`, 30°, *assumed*)
+meets it. Seating a bolted, preloaded joint this way is bonded, which holds while the loads stay
+well below the screws' preload. `RigidLoad` puts a force (at its `point`, default the
+reference) and a couple on the body; `cadder.loads.motor_rigid_loads` gives a belt-driving
+motor's loads this way. Loading the body instead of spreading the loads over the face it sits
+on puts each force where it really acts and leaves the face as stiff as the body makes it.
+**A held rigid body** (`held=(x, y, z)`) is held at its reference along the marked axes and
+free to turn about it: a pin or a ball joint, whose reaction is on the reference (the
+equilibrium check counts it). A hinge's leaf seated on its screws and held at its pin, or a
+cable's eye held along the cable, holds the part where the real joint does, without the
+couples a support on the part's faces carries: a support patch resists turning (and a narrow
+strip turns that couple into a sharp peak at its edge), which a pin can't. A part may be held by
+held rigid bodies alone. A support region that reaches a rigid body's seats (a screw's bore
+beside its nut's seat) leaves the nodes on them to the body, which moves them.
+
+### Displacement limits
+
+A `DisplacementLimit` is per region and direction; the default when a part
+states none is 0.1 mm magnitude. Several limits on one region give directional budgets. A rigid
+body's motion is judged at its reference: `RigidShiftLimit` (mm, a point carried by the body,
+along a direction or as a magnitude) and `RigidTiltLimit` (degrees, how far the body turns a
+given axis, such as a motor shaft: turning about the axis itself doesn't count). They say what
+matters for the body (where a pulley goes, how far its shaft tilts) instead of the largest
+movement over a face, which a tilt turns into a number that grows with the face's size.
+
+### Mesh size
+
+cadder's default suits printed parts (about 2 mm near loads and supports, at
+most 6 mm elsewhere). A large part (a beam, a panel) sets `FemSpec.mesh_size_mm`, about a third
+of its thinnest load-carrying wall; elsewhere elements grow to `GRADING` (2.5) times that. It is
+part of the spec, so the official check uses it and a change makes the verdict stale. A load
+spread over a whole part (its weight) is better an `Acceleration` than a `Force` on a face:
+only load and support regions are meshed finely.
+
+### Safety factor
+
+`FemSpec.safety_factor` (default 3), which a load case can override.
+
+### Parts that share a design
+
+They build their spec from one description placed in each part's
+frame with a `Placement` (`cadder.regions`); an exact mirror image is a part with `mirror_of`
+set, covered by the original's check.
+
+### Where materials and print profiles come from
+
+They are the project's (a materials TOML and a profiles folder, read with
 `cadder.materials.MaterialLibrary`). A profile's stiffness and strength factors stand in for
 infill; a material's `sustained_factor` is the creep allowance. Treat them as assumptions until
 measured.
@@ -210,7 +258,9 @@ are solved once, in parallel. With a push-only support, only a positive multiple
 not when the support has play: a larger load closes more of the gap. A small part takes about 10 s, a large bracket about 30-40 s with
 pictures.
 
-**Meshing.** gmsh meshes the cleaned STL, retrying with other settings (3D algorithm, sizes 10 %
+### Meshing
+
+gmsh meshes the cleaned STL, retrying with other settings (3D algorithm, sizes 10 %
 larger) when it fails, hangs (120 s) or leaves a mesh CalculiX rejects. A **long round tube or rod**
 is meshed on a second try: gmsh can remesh its wall only after cadder splits it into strips
 (without that it fails, or leaves elements as long as the part). Every mesh is checked before it is
@@ -228,7 +278,9 @@ across it are millimeters long and nanometers high; gmsh cannot rebuild a surfac
 ("wrong topology of boundary mesh for parametrization", "overlapping facets", or a hang). Whether
 a fillet has one depends erratically on its radius and facet count.
 
-**Time limits.** Each CalculiX run (one load case, one contact pass) has a limit in **CPU
+### Time limits
+
+Each CalculiX run (one load case, one contact pass) has a limit in **CPU
 seconds**, counted over all its threads, so another check running beside it slows it without
 using up its limit (macOS and Linux: it is the process's CPU limit, `ulimit -t`). Each mesh takes
 its limit from the one solved before it: how long that mesh's slowest run took, scaled by the
@@ -246,7 +298,9 @@ report keeps the coarse mesh's criteria, marked "coarse mesh", with the verdict 
 failed check *fine mesh solved* that names the input file, the contact pass and the time it ran;
 the verdict is recorded.
 
-**Memory.** CalculiX's direct solver (SPOOLES) factors the whole stiffness matrix. Its memory depends on
+### Memory
+
+CalculiX's direct solver (SPOOLES) factors the whole stiffness matrix. Its memory depends on
 the shape as well as the size of the mesh: a solid block takes several times that of a long tube with as many
 nodes, and joints between members add to it. cadder estimates it from the mesh and its joints, with a margin of
 10 % and 0.2 GB (`cadder.fem.memory`; [how it works](../design/fem.md#several-checks-at-once)).
@@ -274,7 +328,9 @@ log shows the largest resident size of a CalculiX run next to the estimate. It i
 short of memory compresses or swaps part of a run, which then shows less than it needs. To measure a run on
 macOS, solve its `.inp` file again under `/usr/bin/time -l` and read the *peak memory footprint*.
 
-**Several parts: `cadder fem --stale`.** `cadder fem A B C` checks the parts one after another.
+### Several parts
+
+`cadder fem A B C` checks the parts one after another.
 `cadder fem --stale` instead checks every part and bonded check whose verdict is stale or missing (the
 ones `cadder fem-summary --stale` lists): one `cadder fem NAME` process each, **all started at once**,
 and the memory pool (above) holds back the ones that don't fit, so large and small parts mix without
@@ -292,7 +348,9 @@ recording is `cadder fem --stale --no-record`. Leave a core or two per run: Calc
 cases of one part in parallel too. To run named parts in parallel, start one `cadder fem NAME` each
 (for example with `xargs -P`); the pool keeps them within the budget too.
 
-**Official and diagnostic runs.** A plain run is the official check: it writes
+### Official and diagnostic runs
+
+A plain run is the official check: it writes
 `fem/results/NAME/` (git-ignored: `report.md`, `result.json`, `part.json`, `final.msh`,
 `final_<case>.inp/.frd`, `viz/` with `--viz`) and updates `fem/verdicts.toml` (committed: last
 verdict, date, a hash of the cleaned STL and a hash of the part properties; if either hash
@@ -304,7 +362,9 @@ check must be repeated. **Diagnostic runs** (a finer mesh,
 a different size) use `--no-record --out DIR` so they overwrite neither the official result nor
 the verdict. The official verdict is always the one from the default settings.
 
-**Quick runs.** `cadder fem NAME --quick` is for iterating on a design, not a verdict: one
+### Quick runs
+
+`cadder fem NAME --quick` is for iterating on a design, not a verdict: one
 coarse mesh (element sizes 1.75 times the official ones, or `--size`), never refined, no
 pictures, nothing recorded; the results go to `fem/results/_quick/NAME/` and never touch
 `verdicts.toml` or the official result. The summary says `QUICK RUN, NOT A VERDICT` and
@@ -316,12 +376,16 @@ a solver error (the message says why): fix that, or run the official check anywa
 `--bypass-quick-run`. With no stored quick run, one made from other inputs, or one that passed,
 the official run is not affected.
 
-**Comparison.** Each run keeps the result before it (`previous_result.json`), and the report
+### Comparison
+
+Each run keeps the result before it (`previous_result.json`), and the report
 gives the change of every criterion's utilization since then; a diagnostic run (`--out`
 elsewhere) is compared with the official result instead. The report also names the governing
 criterion and its overview picture.
 
-**In cadder studio.** The information panel of a part with a material has an FEM section: the
+### In cadder studio
+
+The information panel of a part with a material has an FEM section: the
 recorded verdict and whether it is fresh (its spec and geometry are those that were checked) or
 stale (which of them changed), and the latest official result in `fem/results/NAME/` with its
 criteria, the change since the run before, failed sanity checks, the `<case>_sheet.png` overview
@@ -334,98 +398,157 @@ after editing them, Reload.
 
 ## Reading a result
 
-- **Summary first.** `cadder fem NAME` ends each part with a short summary instead of the solver
-  log (the log is in `NAME/run.log`; `--verbose` prints it too), and `cadder fem-summary
-  [NAMES|--stale|--all] [--json]` prints one line per check from its recorded result without
-  running anything: verdict, fresh or `STALE(spec+geometry)`, the governing criterion with its
-  utilization, how many criteria pass, the largest change since the previous (or official) run,
-  the peak-stress change between the two meshes and the convergence delta when they are not
-  small, failed sanity checks, a support that pulls too hard on the part, the mesher when it is not gmsh, and `not official` for a
-  diagnostic (`--out`) result. The same data is the `summary` key of `result.json`, and the
-  report starts with it; open the rest of `report.md` only for a criterion the summary names.
+### The summary
 
-- **Criteria.** Strength: **utilization** = failure index × safety factor, 1.0 at the allowable.
-  The failure index is the larger of a `transverse` mode (principal stresses across the
-  material axis: tension over the transverse strength, compression over the transverse compression
-  strength) and an `axial` mode
-  (tension along the axis over the axial strength and shear in planes containing it over the
-  shear strength, combined quadratically: a print's delamination). With a bending strength the
-  stress along the axis is split, as EN 1995 does for tension and bending: its section's mean
-  tension over the axial strength plus the rest over the bending strength. The section's mean is
-  the volume average over a slice across the axis, one element size thick: right for a member
-  along its axis (a beam, a board, a plate), not for a part whose slice cuts through several
-  members carrying different loads (the mean then hides one member's tension). Compression along the axis is
-  not a failure mode there (it isn't for a print's layers; for wood along the grain, check it by
-  hand). An isotropic material is judged by its von Mises stress over its strength (mode
-  `von Mises`). The report's detail line for strength gives the
-  governing point, the stress components there in MPa with their allowables, and the distance to
-  the nearest load or support patch. Displacements are the largest absolute value along the
-  stated direction over the nodes of the region.
-- **Thresholds.** Status: PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. A load case
-  is solved on a second mesh when one of its criteria is between 0.6 and 1.6. The report flags a possible
-  sharp-corner singularity when the peak stress changes by more than 25 % between meshes.
-  Sanity checks: reactions balance the loads within 1 %, their forces and their moments (a body load
-  included, as the nodal forces CalculiX applies for it; the moments' share is of the loads at half the
-  mesh's diagonal), compliance (external work) agrees
-  between the two meshes within 5 %, mesh volume within 2 % of the STL.
-- **Support reactions.** The report lists the force each support and each held rigid body puts on the
-  part per load case (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds,
-  along the axes it holds them, or on the body's reference. The load that acts on those nodes themselves
-  is in it. Where supports share nodes, the reaction there along each axis is given to the first of them
-  that holds that axis. A support's couple about the middle of the
-  faces in its region is given too (N·mm; `couples`). The balance of moments counts that couple as a
-  reaction, so it can't tell that a support should not carry one (a pin, a patch that only steadies
-  the part): look at it here. Compare a stop's or a pin's with a hand calculation of the part's statics; a
-  patch held in every direction carries couples too, so its share can differ from statics.
-- **Pull at the supports.** A plain `Support` holds a face as if it were glued: it also pulls. A screw, a pin or a base
-  can only push, so where they would let go, the part is less stiff than computed. For each support that is neither
-  push-only nor radial, the report and `pulls` in `result.json` give, per load case:
+`cadder fem NAME` ends each part with a short summary instead of the solver
+log (the log is in `NAME/run.log`; `--verbose` prints it too), and `cadder fem-summary
+[NAMES|--stale|--all] [--json]` prints one line per check from its recorded result without
+running anything: verdict, fresh or `STALE(spec+geometry)`, the governing criterion with its
+utilization, how many criteria pass, the largest change since the previous (or official) run,
+the peak-stress change between the two meshes and the convergence delta when they are not
+small, why it is no plain PASS ([the reasons](#the-verdict-and-its-reasons)), failed sanity checks, a support that pulls too hard on the part, the mesher when it is not gmsh, and `not official` for a
+diagnostic (`--out`) result. The same data is the `summary` key of `result.json`, and the
+report starts with it; open the rest of `report.md` only for a criterion the summary names.
 
-  | Figure | Key | Means |
-  |---|---|---|
-  | Pull (N) | `force_n` | The force with which it pulls on the part, summed over the faces that pull |
-  | Times the load | `load_share` | That force over the size of the load |
-  | Share of its area | `area_share` | How much of the area that it covers pulls |
+### Criteria
 
-    - **Over 0.5 times the load** the summary, and the line that `cadder fem` prints, name the support: *support foot
-      pulls 416 N on the part, 6.9 times the load (side); a screw or a base can only push*. The threshold is assumed
-      (`cadder.fem.summary.PULL_NAMED_FROM`).
-    - **It changes no verdict.** It says that a support does what the real one can't, not how much that changes the
-      result. A long lever makes a large pull. If the support stands for a screw or a base, model it as one (a clamped
-      foot, under *Supports* above) and compare. If the face really is glued or welded, the pull is right: say so in the
-      support's description.
-    - **A pin or a rod held all round** pulls on its far side, and takes couples that a loose fit doesn't, with a large
-      push and pull at the two ends of the hole. A `radial` support is the better model, and can change the result a lot.
-    - **A patch can stand in for a fastener on the other side,** such as the underside of a plate that an anchor's nut holds
-      down from above. The net force is then real. What the patch gets wrong is that it also stops the plate from
-      bending there: hold the nut's seat and let the underside only push.
-    - **The load** is the sum of the magnitudes of the case's forces, so two that cancel out both count. A body load
-      counts as its resultant. Couples count only in a case without any force, as the forces that would make them at half
-      the diagonal of the part (`load_share` is then only a rough scale). A preload doesn't count. A case with no load has
-      no share (`null`).
-    - **Only what the support holds counts.** A friction zone, held in the plane of its face, shows no pull. A preloaded
-      seat normally pushes; if it pulls, the load lifts the screw's head off. An elastic support pulls like a rigid one.
-    - **Not covered:** held rigid bodies, which are pins, and sliding: a support that holds a face sideways does so with
-      any force.
-    - **In a bonded check** the supports of all members are listed. What a bond or a fastening pulls is not.
-- **Verdict** of a part: the worst criterion; **INCONCLUSIVE** if a sanity check failed.
-- **Which load case matters.** Every case is judged; the one with the highest utilization governs
-  the verdict, and it is not always the larger load (a sustained case can govern because of the
-  creep factor). Look at the pictures of that case.
-- **Hot spots.** Strength is judged away from the edges of loaded and supported patches (within
-  1.5 element sizes), where stresses are artifacts. The report states that distance, for each member of a bonded
-  check where their element sizes differ; it also states the raw peak when it
-  exceeds the limit, and how much the peak changed between meshes. A `Cylinder` that holds the
-  part rigidly (a rigid body's seat, a support that is neither push-only nor elastic) holds a
-  hole or a pin all round, so nothing within 1.5 element sizes of it is judged, inside it
-  included: the distance is to its whole surface, curved and flat ends, not to the patch's
-  outline (the hole's rims). A push-only, radial or elastic support, and a load, on a `Cylinder`
-  (a bearing) are judged as any patch, away from their outline (a push-only one's: of its
-  contact).
-- **Pictures** (`viz/`): deformed shape over a ghost, colored by utilization (blue fine, orange at
-  the allowable, red over) or displacement; a magenta ball marks the governing point.
-  `<case>_sheet.png` has the front utilization, the hot spot from the front and the rear, and the
-  displacement on one image: look at it first, and at the single pictures only when needed.
+Strength: **utilization** = failure index × safety factor, 1.0 at the allowable.
+The failure index is the larger of a `transverse` mode (principal stresses across the
+material axis: tension over the transverse strength, compression over the transverse compression
+strength) and an `axial` mode
+(tension along the axis over the axial strength and shear in planes containing it over the
+shear strength, combined quadratically: a print's delamination). With a bending strength the
+stress along the axis is split, as EN 1995 does for tension and bending: its section's mean
+tension over the axial strength plus the rest over the bending strength. The section's mean is
+the volume average over a slice across the axis, one element size thick: right for a member
+along its axis (a beam, a board, a plate), not for a part whose slice cuts through several
+members carrying different loads (the mean then hides one member's tension). Compression along the axis is
+not a failure mode there (it isn't for a print's layers; for wood along the grain, check it by
+hand). An isotropic material is judged by its von Mises stress over its strength (mode
+`von Mises`). The report's detail line for strength gives the
+governing point, the stress components there in MPa with their allowables, and the distance to
+the nearest load or support patch. Displacements are the largest absolute value along the
+stated direction over the nodes of the region.
+
+### Thresholds
+
+Status: PASS up to 85 % of a limit, MARGINAL up to 100 %, FAIL beyond. A load case
+is solved on a second mesh when one of its criteria is between 0.6 and 1.6. The report flags a possible
+sharp-corner singularity when the peak stress changes by more than 25 % between meshes.
+
+### Sanity checks
+
+They look at the analysis itself: reactions balance the loads within 1 %, their forces and their moments (a body load
+included, as the nodal forces CalculiX applies for it; the moments' share is of the loads at half the
+mesh's diagonal), compliance (external work) agrees
+between the two meshes within 5 %, mesh volume within 2 % of the STL.
+
+### Support reactions
+
+The report lists the force each support and each held rigid body puts on the
+part per load case (N, x y z; `reactions` in `result.json`): the reactions on the nodes it holds,
+along the axes it holds them, or on the body's reference. The load that acts on those nodes themselves
+is in it. Where supports share nodes, the reaction there along each axis is given to the first of them
+that holds that axis. A support's couple about the middle of the
+faces in its region is given too (N·mm; `couples`). The balance of moments counts that couple as a
+reaction, so it can't tell that a support should not carry one (a pin, a patch that only steadies
+the part): look at it here. Compare a stop's or a pin's with a hand calculation of the part's statics; a
+patch held in every direction carries couples too, so its share can differ from statics.
+
+### Pull at the supports
+
+A plain `Support` holds a face as if it were glued: it also pulls. A screw, a pin or a base
+can only push, so where they would let go, the part is less stiff than computed. For each support that is neither
+push-only nor radial, the report and `pulls` in `result.json` give, per load case:
+
+| Figure | Key | Means |
+|---|---|---|
+| Pull (N) | `force_n` | The force with which it pulls on the part, summed over the faces that pull |
+| Times the load | `load_share` | That force over the size of the load |
+| Share of its area | `area_share` | How much of the area that it covers pulls |
+
+- **Over 0.5 times the load** the summary, and the line that `cadder fem` prints, name the support: *support foot
+  pulls 416 N on the part, 6.9 times the load (side); a screw or a base can only push*. The threshold is assumed
+  (`cadder.fem.reasons.PULL_NAMED_FROM`).
+- **It changes no verdict.** It says that a support does what the real one can't, not how much that changes the
+  result. A long lever makes a large pull. If the support stands for a screw or a base, model it as one (a clamped
+  foot, under [Supports](#a-foot-clamped-to-its-base-by-screws)) and compare. If the face really is glued or welded, the pull is right: say so in the
+  support's description.
+- **A pin or a rod held all round** pulls on its far side, and takes couples that a loose fit doesn't, with a large
+  push and pull at the two ends of the hole. A `radial` support is the better model, and can change the result a lot.
+- **A patch can stand in for a fastener on the other side,** such as the underside of a plate that an anchor's nut holds
+  down from above. The net force is then real. What the patch gets wrong is that it also stops the plate from
+  bending there: hold the nut's seat and let the underside only push.
+- **The load** is the sum of the magnitudes of the case's forces, so two that cancel out both count. A body load
+  counts as its resultant. Couples count only in a case without any force, as the forces that would make them at half
+  the diagonal of the part (`load_share` is then only a rough scale). A preload doesn't count. A case with no load has
+  no share (`null`).
+- **Only what the support holds counts.** A friction zone, held in the plane of its face, shows no pull. A preloaded
+  seat normally pushes; if it pulls, the load lifts the screw's head off. An elastic support pulls like a rigid one.
+- **Not covered:** held rigid bodies, which are pins, and sliding: a support that holds a face sideways does so with
+  any force.
+- **In a bonded check** the supports of all members are listed. What a bond or a fastening pulls is not.
+
+### The verdict and its reasons
+
+The verdict of a part is the worst criterion; **INCONCLUSIVE** if a sanity check failed.
+
+Every result that is no plain PASS says why: `reasons` in `result.json`, and in words in the report, in the summary that
+`cadder fem` ends with, and in `cadder fem-summary`, whose `--json` has them in full. The verdict is computed from them.
+
+| Code | Verdict | Means | More |
+|---|---|---|---|
+| `over_limit` | FAIL | A criterion is over its limit | [Criteria](#criteria) |
+| `near_limit` | MARGINAL | A criterion is over 85 % of its limit | [Thresholds](#thresholds) |
+| `raw_peak` | MARGINAL | The stress right beside a load, a support or a bond is over the limit, where strength isn't judged | [Raw peaks](#raw-peaks-and-hot-spots) |
+| `not_converged` | INCONCLUSIVE | The two meshes disagree on how stiff the part is | [Sanity checks](#sanity-checks) |
+| `unbalanced` | INCONCLUSIVE | The reactions don't balance the loads | [Sanity checks](#sanity-checks) |
+| `volume_differs` | INCONCLUSIVE | The mesh doesn't have the part's volume | [Sanity checks](#sanity-checks) |
+| `coarse_beside_weld` | INCONCLUSIVE | The elements beside a weld are too large for its `judged_from_mm` | [Beside a weld](#strength-beside-a-weld) |
+| `fine_mesh_not_solved` | INCONCLUSIVE | A criterion is near its limit, and the second mesh ran out of time or memory | [Time limits](#time-limits), [Memory](#memory) |
+| `sanity_check` | INCONCLUSIVE | Another check of the model failed, which the reason names | [Sanity checks](#sanity-checks) |
+| `not_run` | INCONCLUSIVE | The check stopped with an error, which the reason gives | [Supports](#supports), if nothing holds the part |
+| `member_not_checked`, `member_inconclusive`, `term_missing`, `nothing_judged` | INCONCLUSIVE | An assembly check lacks a member's result, a sound one, a term's value or any limit | [Assembly checks](#assembly-checks-deflections-and-play-that-add-up) |
+| `support_pulls` | None: a remark | A support pulls on the part, which a screw or a base can't | [Pull at the supports](#pull-at-the-supports) |
+
+- **A reason has** its `code`, the `status` that it causes (`null` for a remark), a sentence on `why`, one on what would
+  `settle` it, and the command that prints the section of this guide on it (`guide`). Where they are known, it also has the
+  `criterion` and load `case`, the `value` and its `limit`, and the point (`at`, in mm) with the load or support nearest to
+  it (`near`).
+- **The summary has the worst of each code,** and names the criteria that the `others` are about. All of them are in
+  `reasons` of `result.json`.
+- **A MARGINAL with every criterion far from its limit** has the reason `raw_peak`.
+- **A result stored before there were reasons** gets them from what it does say. It can't say where a raw peak is, and the
+  code `unknown` means that it doesn't say why at all. A new run does.
+
+**Which load case matters.** Every case is judged; the one with the highest utilization governs
+the verdict, and it is not always the larger load (a sustained case can govern because of the
+creep factor). Look at the pictures of that case.
+
+### Raw peaks and hot spots
+
+**A raw peak over the limit makes a PASS a MARGINAL** (`raw_peak`), however low the utilization is. It is the largest
+stress in the strip where strength is not judged, and the report says where. That doesn't make it harmless: under a
+screw's head it is mostly the preload over the area of the ring, a real bearing pressure. Compare that pressure with the
+material's strength by hand.
+
+Strength is judged away from the edges of loaded and supported patches (within
+1.5 element sizes), where stresses can be artifacts of the model. The report states that distance, for each member of a bonded
+check where their element sizes differ; it also states the raw peak when it
+exceeds the limit, and how much the peak changed between meshes. A `Cylinder` that holds the
+part rigidly (a rigid body's seat, a support that is neither push-only nor elastic) holds a
+hole or a pin all round, so nothing within 1.5 element sizes of it is judged, inside it
+included: the distance is to its whole surface, curved and flat ends, not to the patch's
+outline (the hole's rims). A push-only, radial or elastic support, and a load, on a `Cylinder`
+(a bearing) are judged as any patch, away from their outline (a push-only one's: of its
+contact).
+
+### Pictures
+
+The pictures (`viz/`) show the deformed shape over a ghost, colored by utilization (blue fine, orange at
+the allowable, red over) or displacement; a magenta ball marks the governing point.
+`<case>_sheet.png` has the front utilization, the hot spot from the front and the rear, and the
+displacement on one image: look at it first, and at the single pictures only when needed.
 
 ## Assembly checks: deflections and play that add up
 
