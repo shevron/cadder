@@ -247,7 +247,7 @@ def test_text_lists_the_sheets_pieces_cuts_and_what_is_kept():
     assert "1:1000×1200 + 1:1000×1200" in text and "cuts; keep" in text
 
 
-def test_the_pdf_has_a_page_for_each_layout_and_one_more_when_the_cuts_do_not_fit():
+def test_the_pdf_has_a_page_for_each_layout_that_fills_one_and_one_more_when_the_cuts_do_not_fit():
     rows = _random_rows(2, 30)
     found = plan(rows, {STOCK: SheetSpec((SHEET,), grain=True, trim_mm=5)}, PlanOptions(effort=5))
     layouts = len(found.groups[0].boards)
