@@ -5,5 +5,13 @@ modeling choices, for people and for the `cadder:fem-analyst` sub-agent (`PROJEC
 where each part's loads come from, which values are assumed, and why supports and limits are
 modeled as they are.
 
-- `bracket`: an example load of 50 N on top of the wall, assumed; the foot is held where it is
-  screwed to the base plate.
+- `bracket`: an example load of 50 N on top of the wall, assumed. One M4 screw clamps the foot to the base plate, so
+  the model has a base that only pushes, the screw's head pressing on the foot, and friction round the screw in the
+  plane of the base.
+    - **Not the whole underside held in every direction:** that glues the foot down. It makes little difference while the
+      load presses the foot on its base, but under a load that lifts part of it, such as a sideways one, the bracket
+      looks far stiffer than it is. The report's *Pull at the supports* shows this.
+    - **The preload is assumed:** 300 N, what a light 0.25 N·m gives an M4 (F = T / (0.2 × d)). It presses the plastic
+      under the head with about half its short-term strength. The print creeps, so the real pull drops with time.
+    - **The verdict is MARGINAL** although no criterion is near its limit: the raw peak at the edge of the head's seat
+      is over the limit. It comes from the preload, not from the load.

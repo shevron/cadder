@@ -43,6 +43,9 @@ the part's JSON (relative to the repository root), which describe its modeling c
   meshes, mesh volume within 2 % of the STL.
 - **Sustained** load cases (belt tension, springs) are judged against the creep-reduced strength,
   so they can govern over a larger peak case.
+- **Pull at the supports:** the report (`pulls` in `result.json`) says how hard each support that isn't push-only or
+  radial pulls on the part: N, times the load, share of its area. A screw, a pin or a base can only push. The summary names
+  a support over 0.5 times the load. It never changes the verdict, so a PASS can rest on a support that doesn't exist.
 - **Modeling limits:** supports are fixed constraints without friction; push-only ones only
   push, on the faces that stay in contact; `radial` ones are a pin in a hole (held only along
   the radius, push-only, free to turn and slide); a support with `preload` is a screw's head seat:
@@ -93,7 +96,7 @@ the part's JSON (relative to the repository root), which describe its modeling c
    governing criterion, change since the previous run, failed checks. Open
    `fem/results/NAME/report.md` only for a criterion it names (its detail line), and
    `result.json` only for a number the report lacks. The solver log is `run.log` beside them.
-   Passing parts with nothing doubtful (fresh, converged, no warning) need nothing more: say so
+   Passing parts with nothing doubtful (fresh, converged, no warning, no support that pulls too hard) need nothing more: say so
    in a line and go to the next part.
 4. **Look at the pictures, only of failing, marginal or inconclusive parts** (and of a passing one
    whose summary doubts the result): first `viz/<governing case>_sheet.png` (front utilization,
@@ -132,13 +135,23 @@ the part's JSON (relative to the repository root), which describe its modeling c
   is not checked for an anisotropic material: mention it when it is the main load.
 - **Singularities and artifacts.** Treat a result with care if any of these apply, and say so:
   stress changed more than ~25 % between the two meshes (a fillet would lower the real stress);
-  the governing point is at the edge of a loaded or supported patch; supports are fixed
-  constraints without friction (conservative, e.g. a clamped foot would really resist sliding),
-  and a fixed support that pulls the part where it would lift off its base overstates the
-  stiffness (a push-only support is the fix); a fixed patch on a pin's hole also resists turning,
+  the governing point is at the edge of a loaded or supported patch; a fixed patch on a pin's hole also resists turning,
   so it takes part of the moment its stop should carry (compare the report's *Support reactions*
   with statics; a `radial` support is the fix); a couple applied as forces on a thin surface can ripple and overstate local
   stress.
+- **Fixed supports are not conservative for stiffness.** A face held in every direction is glued: where the real one would
+  lift off, the model holds it down, so the part looks stiffer than it is and can pass a deflection limit that it
+  fails. Stress can be off either way. Leaving out friction is conservative only for a support that slides freely in the
+  model and not in reality.
+- **Supports that pull.** Report each support that the summary names, with its figures, also for a passing part. Say from
+  its description what it stands for:
+  - a screwed or resting face: the verdict is not reliable, mainly for deflection. Recommend a push-only base, the screw
+    heads' seats with `preload`, and friction round the screws;
+  - a pin or a rod in a hole, held all round: the far side pulls. Recommend a `radial` support;
+  - a patch that stands in for a nut or a head on the other side: the net force is real, but the part is held too stiffly there;
+  - a face that is really glued or welded: the pull is right.
+
+  Below 0.5 it can still matter for a part near a deflection limit.
 - **Displacements** are checked per direction. Say which direction limits are exceeded and by
   how much, and whether that direction matters for the function (along a belt or load versus
   sideways).
@@ -162,6 +175,7 @@ Inputs: kind, frame, material axis (build direction), profile/material, load cas
 Results: one line per failing or marginal criterion (value vs limit, status); say how many pass.
 Change: since the previous run (from the report), in one or two lines.
 How it fails: where, which mode, what the picture shows (file names).
+Supports: each one that pulls over 0.5 times the load (N, times the load, case), and whether it can; else "none pulls too hard".
 Confidence: sanity checks, convergence, singularity or artifact warnings, sensitivity to assumptions.
 Suggested changes (not applied): design changes ranked; questions or assumption changes for the user.
 Files: report.md path and picture paths.

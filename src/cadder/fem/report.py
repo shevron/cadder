@@ -12,10 +12,10 @@ from pathlib import Path
 from cadder.assembly.bonded import BondedCheck, covering_checks
 from cadder.fem import verdicts as verdict_file
 from cadder.fem.export import export_part_stl
-from cadder.fem.result import FemResult, criterion_key
+from cadder.fem.result import FemResult, SupportPull, criterion_key
 from cadder.fem.stl import clean_stl
+from cadder.fem.summary import digits, pull_text, stored
 from cadder.fem.summary import markdown as summary_markdown
-from cadder.fem.summary import stored
 from cadder.part import MaterialPart, Part
 from cadder.project import Project
 
@@ -74,6 +74,34 @@ def _vector(components: Sequence[float]) -> str:
     return f"({', '.join(f'{c:g}' for c in components)})"
 
 
+def _pull_lines(result: FemResult) -> list[str]:
+    """How hard each support that isn't push-only pulls on the part."""
+    if not any(result.pulls.values()):
+        return []
+    lines = [
+        "",
+        "## Pull at the supports",
+        "",
+        "How hard each support that may also pull (not a push-only or radial one) pulls on the part, over the faces "
+        "that pull. A screw, a pin or a base can only push: where it would let go, the part is less stiff than "
+        "computed. This doesn't affect the verdict.",
+        "",
+    ]
+    for case, supports in result.pulls.items():
+        if supports:
+            lines.append(f"- {case}: " + "; ".join(f"{name} {_pull(pull)}" for name, pull in supports.items()))
+    named = result.to_dict()["summary"]["pulling_supports"]  # type: ignore[index]
+    return [*lines, *(f"- **{pull_text(row)}**" for row in named)]
+
+
+def _pull(pull: SupportPull) -> str:
+    """``"416 N (6.9 times the load, over 48% of its area)"``."""
+    if not pull.force_n:
+        return "none"
+    share = "no load to compare with" if pull.load_share is None else f"{digits(pull.load_share, 2)} times the load"
+    return f"{digits(pull.force_n, 3)} N ({share}, over {pull.area_share:.0%} of its area)"
+
+
 def markdown(result: FemResult) -> str:
     """The report: verdict, criteria, change since the baseline, sanity checks, assumptions."""
     lines = [
@@ -112,6 +140,7 @@ def markdown(result: FemResult) -> str:
             for case, supports in result.reactions.items()
             for couples in (result.couples.get(case, {}),)
         ]
+    lines += _pull_lines(result)
     if result.pictures:
         lines += ["", "## Pictures", ""]
         lines += [f"- [{p}]({p})" for p in result.pictures]

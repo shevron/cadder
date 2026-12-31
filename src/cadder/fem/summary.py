@@ -13,6 +13,10 @@ from pathlib import Path
 DEFAULT_MESHER = "gmsh"
 #: Criteria shown in a block: those used at least this much (at most :data:`BLOCK_CRITERIA`).
 SHOWN_FROM, BLOCK_CRITERIA = 0.6, 5
+#: ASSUMED: a support that pulls on the part with more than this share of the load is named. It rests on few parts:
+#: whole faces held where only screws hold them pulled 1.2 to 6.9 times the load, a pressed foot 0.01, most screws' own
+#: patches under 0.5.
+PULL_NAMED_FROM = 0.5
 
 Data = Mapping[str, object]
 
@@ -69,13 +73,43 @@ def _convergence(checks: Sequence[Data]) -> float | None:
     return round(max(changes), 4) if changes else None
 
 
+def _pulling_supports(data: Data) -> list[dict[str, object]]:
+    """The supports that pull on the part with more than :data:`PULL_NAMED_FROM` of the load, each in the load case
+    where its share is largest (``support``, ``case``, ``force_n``, ``load_share``), the largest first."""
+    worst: dict[str, dict[str, object]] = {}
+    shares: dict[str, float] = {}
+    pulls = data.get("pulls") or {}
+    assert isinstance(pulls, Mapping)
+    for case, supports in pulls.items():
+        for name, pull in supports.items():
+            share = pull["load_share"]
+            if share is not None and share > max(PULL_NAMED_FROM, shares.get(name, 0.0)):
+                shares[name] = share
+                worst[name] = {"support": name, "case": case, "force_n": pull["force_n"], "load_share": share}
+    return sorted(worst.values(), key=lambda row: -shares[str(row["support"])])
+
+
+def digits(value: float, count: int) -> str:
+    """``value`` with ``count`` significant digits, but all those before the point (never ``1.3e+04``)."""
+    return f"{value:.0f}" if abs(value) >= 10**count else f"{value:.{count}g}"
+
+
+def pull_text(row: Data) -> str:
+    """What a support that pulls too hard (a row of the summary's ``pulling_supports``) does, in words."""
+    return (
+        f"support {row['support']} pulls {digits(float(row['force_n']), 3)} N on the part, "  # type: ignore[arg-type]
+        f"{digits(float(row['load_share']), 2)} times the load ({row['case']}); a screw or a base can only push"  # type: ignore[arg-type]
+    )
+
+
 def summary_of(data: Data) -> dict[str, object]:
     """The summary of one result's data (:meth:`cadder.fem.result.FemResult.to_dict`, or its
     ``result.json``). Keys: ``part``, ``verdict``, ``governing`` (its criterion row, or ``None``),
     ``passing`` and ``criteria`` (counts), ``change`` (what moved most since the baseline run),
     ``mesh_change`` (the same between the two meshes), ``convergence`` (the compliance change
-    between them), ``failed_checks`` (names), ``mesher``, ``sheet`` (the governing case's overview
-    picture, relative to the result's folder; ``None`` if not drawn)."""
+    between them), ``failed_checks`` (names), ``pulling_supports`` (those that pull on the part
+    too hard for a screw or a base; they don't affect the verdict), ``mesher``, ``sheet`` (the governing case's
+    overview picture, relative to the result's folder; ``None`` if not drawn)."""
     criteria = _criteria(data)
     checks = data.get("checks") or []
     assert isinstance(checks, list)
@@ -94,6 +128,7 @@ def summary_of(data: Data) -> dict[str, object]:
         "mesh_change": _mesh_change(criteria),
         "convergence": _convergence(checks),
         "failed_checks": [c["name"] for c in checks if not c["ok"]],
+        "pulling_supports": _pulling_supports(data),
         "mesher": mesh.get("mesher", ""),
         "sheet": sheet,
     }
@@ -139,6 +174,10 @@ def line(info: Data) -> str:
     failed = info.get("failed_checks")
     if failed:
         parts.append(f"FAILED checks: {', '.join(failed)}")  # type: ignore[arg-type]
+    pulling = info.get("pulling_supports") or []
+    assert isinstance(pulling, list)
+    if pulling:
+        parts.append(pull_text(pulling[0]) + (f" (and {len(pulling) - 1} more)" if len(pulling) > 1 else ""))
     if info.get("mesher") not in ("", DEFAULT_MESHER):
         parts.append(f"mesher {info['mesher']}")
     if info.get("quick"):
@@ -181,6 +220,9 @@ def markdown(summary: Data) -> list[str]:
         lines.append(f"- convergence (compliance, between the meshes): {float(summary['convergence']):.1%}")  # type: ignore[arg-type]
     if summary["failed_checks"]:
         lines.append(f"- failed sanity checks: {', '.join(summary['failed_checks'])}")  # type: ignore[arg-type]
+    pulling = summary.get("pulling_supports") or []
+    assert isinstance(pulling, list)
+    lines += [f"- {pull_text(row)}" for row in pulling]
     return lines
 
 

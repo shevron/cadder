@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING
 
 from cadder.cad import cube, cylinder
 from cadder.handles import Handle, face_handle, handle
+from cadder.hardware import ISO_4762
 from cadder.part import DisplacementLimit, FemSpec, Force, LoadCase, PrintedPart, Support
-from cadder.regions import Box
+from cadder.regions import Box, Cylinder, bond_zone
 
 from __PACKAGE__.materials import DEFAULT_MATERIAL, DEFAULT_PRINT
 from __PACKAGE__.params import BRACKET
@@ -31,6 +32,15 @@ def bracket_installed() -> Solid:
 _TOP = BRACKET.wall_height
 _LOADED = Box((-1, -1, _TOP - 0.5), (BRACKET.thickness + 1, BRACKET.width + 1, _TOP + 0.5), facing=(0, 0, 1))
 _FOOT = Box((-1, -1, -0.5), (BRACKET.foot_length + 1, BRACKET.width + 1, 0.5), facing=(0, 0, -1))
+_SCREW_X, _SCREW_Y = BRACKET.foot_length - BRACKET.screw_edge, BRACKET.width / 2
+_HEAD = Cylinder(
+    (_SCREW_X, _SCREW_Y, BRACKET.thickness),
+    (0, 0, 1),
+    ISO_4762[BRACKET.screw_size].head_dia / 2,
+    0.3,
+    inner_radius=BRACKET.screw_hole_dia / 2,
+    facing=(0, 0, 1),
+)
 
 PART = PrintedPart(
     name="bracket",
@@ -59,7 +69,23 @@ PART = PrintedPart(
                 "example load: 5 kg on top of the wall",
             ),
         ),
-        supports=(Support("foot", _FOOT, "screwed to the base plate"),),
+        # a base and a screw's head can only push: the underside held in every direction would be glued down
+        supports=(
+            Support(
+                "base",
+                _FOOT,
+                "rests on the base plate, which only pushes",
+                constrain=(False, False, True),
+                pushes=(0, 0, 1),
+            ),
+            Support("screw_head", _HEAD, "the screw's head clamps the foot", preload=(0, 0, -BRACKET.screw_preload)),
+            Support(
+                "friction",
+                bond_zone((_SCREW_X, _SCREW_Y, 0)),
+                "friction round the screw, in the plane of the base only",
+                constrain=(True, True, False),
+            ),
+        ),
         displacement_limits=(DisplacementLimit("top", _LOADED, 0.2),),
     ),
 )

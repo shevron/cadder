@@ -32,6 +32,15 @@ class Check:
     change: float | None = None  #: the measured change, for a check that compares two meshes
 
 
+@dataclass(frozen=True)
+class SupportPull:
+    """How hard a support that isn't push-only pulls on the part in one load case, which only glue can do."""
+
+    force_n: float  #: summed over the faces that pull
+    load_share: float | None  #: ``force_n`` over the size of the case's load (``None``: there is no load)
+    area_share: float  #: of the support's area
+
+
 @dataclass
 class FemResult:
     """Everything one run produced."""
@@ -57,6 +66,8 @@ class FemResult:
     #: the couple each support puts on the part (N·mm) about the middle of the faces in its region,
     #: by load case and support name
     couples: dict[str, dict[str, list[float]]] = field(default_factory=dict)
+    #: the pull of each support that isn't push-only, by load case and support name; it never affects the status
+    pulls: dict[str, dict[str, SupportPull]] = field(default_factory=dict)
     #: the result this one is compared with: ``source``, ``finished``, ``status`` and the
     #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
     baseline: dict[str, object] = field(default_factory=dict)

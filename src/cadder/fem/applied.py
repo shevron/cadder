@@ -208,6 +208,27 @@ def with_held_loads(
     return dataclasses.replace(results, reaction=reaction)
 
 
+def held_part(force: Vec3, axes: Axes) -> Vec3:
+    """The components of ``force`` along the marked ``axes``."""
+    x, y, z = (c if held else 0.0 for c, held in zip(force, axes, strict=True))
+    return x, y, z
+
+
+def support_forces(run: Results, supports: Sequence[Supports]) -> list[dict[int, Vec3]]:
+    """The reactions in ``run`` on the nodes each of ``supports`` holds, along the axes it holds them.
+    Along an axis that several supports hold a node, its reaction is the first one's."""
+    credited: set[tuple[int, int]] = set()  # (node, axis)
+    found = []
+    for support in supports:
+        forces: dict[int, Vec3] = {}
+        for n in support.nodes:
+            x, y, z = (support.constrain[i] and (n, i) not in credited for i in range(3))
+            forces[n] = held_part(run.reaction.get(n, (0.0, 0.0, 0.0)), (x, y, z))
+        credited |= {(n, i) for n in support.nodes for i in range(3) if support.constrain[i]}
+        found.append(forces)
+    return found
+
+
 def net_force(forces: Mapping[int, Vec3], ties: Sequence[RigidTie] = ()) -> Vec3:
     """Sum of the nodal forces (the couples on rigid ties' rotation nodes are not forces)."""
     couples = {tie.rotation_node for tie in ties}

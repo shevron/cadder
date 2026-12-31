@@ -20,6 +20,9 @@ class Bracket:
     thickness: float = 5
     screw_size: int = 4  #: M4 through the foot
     screw_edge: float = 10  #: screw center from the foot's free end
+    #: ASSUMED: the screw's pull (N) at a light 0.25 N·m, by F = T / (0.2 × d). It presses the plastic under the
+    #: head with about half its strength.
+    screw_preload: float = 300
 
     @property
     def screw_hole_dia(self) -> float:
