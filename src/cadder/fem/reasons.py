@@ -7,10 +7,12 @@ Results stored before there were reasons get them back from what they do say (:f
 """
 
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from cadder.fem.ccx import Failure
 from cadder.fem.evaluate import MARGINAL_FROM, Status, worst
 
 #: ASSUMED: a support that pulls on the part with more than this share of the load is named. It rests on few parts:
@@ -41,6 +43,8 @@ class Code(StrEnum):
     NOTHING_JUDGED = "nothing_judged"
     UNKNOWN = "unknown"  #: a stored result that doesn't say why
     SUPPORT_PULLS = "support_pulls"
+    SOLVER_FAULT = "solver_fault"  #: failed attempts that are no mesh's fault (:data:`SOLVER_FAULTS`)
+    SOLVE_FAILED = "solve_failed"  #: other failed attempts
 
 
 @dataclass(frozen=True)
@@ -107,6 +111,31 @@ KINDS = {
         "welded, say so in the support's description.",
         "fem pull at the supports",
     ),
+    Code.SOLVER_FAULT: Kind(
+        "A sound deck does neither, whatever the mesh: report it as a problem of cadder's or CalculiX's, with the "
+        "check's `run.log`.",
+        "fem failed attempts",
+    ),
+    Code.SOLVE_FAILED: Kind(
+        "Bad elements or no convergence: if it happens in each run, look at the mesh and the contacts there. Killed "
+        "or out of memory: run fewer things beside it, or use coarser elements where little happens. Out of time: "
+        "allow more with `--ccx-timeout`.",
+        "fem failed attempts",
+    ),
+}
+
+#: The failures that are CalculiX's or the deck's, not the mesh's.
+SOLVER_FAULTS = (Failure.CRASHED, Failure.REFUSED_DECK)
+#: What a failure is called in a count of them (``"4 crashed"``).
+FAILURE_WORDS = {
+    Failure.CRASHED: "crashed",
+    Failure.KILLED: "killed from outside",
+    Failure.REFUSED_DECK: "refused the deck",
+    Failure.BAD_ELEMENTS: "bad elements",
+    Failure.NOT_CONVERGED: "no convergence",
+    Failure.OUT_OF_MEMORY: "out of memory",
+    Failure.OUT_OF_TIME: "out of time",
+    Failure.OTHER: "other failure",
 }
 
 
@@ -346,6 +375,40 @@ def of_pulls(pulls: object) -> list[Reason]:
             near=f"support {row['support']}",
         )
         for row in pulling_supports(pulls)
+    ]
+
+
+def counted_attempts(attempts: Sequence[Data]) -> list[dict[str, object]]:
+    """The failed ``attempts`` (a result's) of the same ``kind``, ``mesh`` and ``case``, with their ``count``."""
+    counts = Counter((str(row["kind"]), str(row["mesh"]), str(row["case"])) for row in attempts)
+    return [{"kind": kind, "mesh": mesh, "case": case, "count": n} for (kind, mesh, case), n in counts.items()]
+
+
+def attempts_text(counted: Sequence[Data]) -> str:
+    """``"4 failed attempts: 4 crashed (fine mesh, half)"``, of :func:`counted_attempts`."""
+    total = sum(int(str(row["count"])) for row in counted)
+    each = ", ".join(
+        f"{row['count']} {FAILURE_WORDS[Failure(str(row['kind']))]} "
+        f"({row['mesh']} mesh{f', {row["case"]}' if row['case'] else ''})"
+        for row in counted
+    )
+    return f"{total} failed attempt{'s' if total > 1 else ''}: {each}"
+
+
+def of_attempts(attempts: Sequence[Data]) -> list[Reason]:
+    """The remarks on the meshes whose solve failed, CalculiX's own faults apart: they cause no status."""
+    faults = [row for row in attempts if row["kind"] in SOLVER_FAULTS]
+    others = [row for row in attempts if row["kind"] not in SOLVER_FAULTS]
+    return [
+        Reason(
+            code=code,
+            status=None,
+            why=f"{attempts_text(counted_attempts(rows))}. The result has no numbers from them.",
+            value=len(rows),
+            unit="failed attempts",
+        )
+        for code, rows in ((Code.SOLVER_FAULT, faults), (Code.SOLVE_FAILED, others))
+        if rows
     ]
 
 

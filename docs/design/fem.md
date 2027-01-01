@@ -51,6 +51,25 @@ A mesher that reports success may still have lost the part: fTetWild may move th
 the diagonal, which on a 3.3 m tube is more than its 2.6 mm wall, and it returned 1 % of the tube. So
 `check_mesh` compares each mesh with the STL's volume and the size field.
 
+### When a solve fails
+
+If CalculiX fails on a mesh, cadder meshes again the next way, because most often the mesh is to blame. That also gets past
+a fault of CalculiX itself, so a failure is never only logged: each one is in the result (`FemResult.failed_attempts`),
+with a remark. In one check CalculiX crashed on four fine meshes, and the fifth's result was recorded, after 102 minutes
+instead of 17, with no word of it.
+
+`ccx.failure_kind` tells the failures apart:
+
+| Sign | Kind |
+|---|---|
+| Ended by a signal that only another program sends (SIGKILL, SIGTERM, ...) | Killed. It may have been the system, out of memory; that can't be told |
+| Ended by any other signal | Crashed. What it printed last is lost with it |
+| A message about the Jacobian, memory, convergence or reading the deck | That kind. CalculiX exits with 201 for nearly all of them, so the code doesn't tell |
+| Its CPU limit's signal, or no progress | Out of time |
+
+The kind is only reported. What happens next depends on the exception's class: a `CalculixError` leads to another mesh,
+the other `SolveError`s don't.
+
 ### Two meshes
 
 A load case with a criterion between 0.6 and 1.6 of its limit is solved again on a mesh 1.6 times

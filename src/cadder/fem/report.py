@@ -12,11 +12,11 @@ from pathlib import Path
 from cadder.assembly.bonded import BondedCheck, covering_checks
 from cadder.fem import verdicts as verdict_file
 from cadder.fem.export import export_part_stl
-from cadder.fem.reasons import digits, pull_text
+from cadder.fem.reasons import FAILURE_WORDS, digits, pull_text
 from cadder.fem.result import FemResult, SupportPull, criterion_key
 from cadder.fem.stl import clean_stl
+from cadder.fem.summary import elapsed_text, stored
 from cadder.fem.summary import markdown as summary_markdown
-from cadder.fem.summary import stored
 from cadder.part import MaterialPart, Part
 from cadder.project import Project
 
@@ -103,6 +103,26 @@ def _pull(pull: SupportPull) -> str:
     return f"{digits(pull.force_n, 3)} N ({share}, over {pull.area_share:.0%} of its area)"
 
 
+def _attempt_lines(result: FemResult) -> list[str]:
+    """The meshes whose solve failed."""
+    if not result.failed_attempts:
+        return []
+    return [
+        "",
+        "## Failed attempts",
+        "",
+        "The meshes whose solve failed, in order. Their numbers are not in this result.",
+        "",
+        "| Mesh | Load case | Failure | Took | Message |",
+        "|---|---|---|---|---|",
+        *(
+            f"| {a.mesh}, {a.tets} tets | {a.case or '-'} | {FAILURE_WORDS[a.kind]} | {elapsed_text(a.seconds)} | "
+            f"{' '.join(a.error.split()).replace('|', '/')} |"
+            for a in result.failed_attempts
+        ),
+    ]
+
+
 def markdown(result: FemResult) -> str:
     """The report: verdict, criteria, change since the baseline, sanity checks, assumptions."""
     lines = [
@@ -122,6 +142,7 @@ def markdown(result: FemResult) -> str:
     lines += [f"- {c.name} ({c.case}): {c.detail}" for c in result.criteria if c.detail]
     lines += ["", "## Sanity checks", ""]
     lines += [f"- {'ok' if c.ok else '**FAILED**'} {c.name}: {c.detail}" for c in result.checks]
+    lines += _attempt_lines(result)
     if result.reactions:
         lines += [
             "",

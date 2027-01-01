@@ -53,6 +53,9 @@ notes, the `notes.fem` path in the part's JSON (relative to the repository root)
 - **Pull at the supports:** the report (`pulls` in `result.json`) says how hard each support that isn't push-only or
   radial pulls on the part: N, times the load, share of its area. A screw, a pin or a base can only push. The summary names
   a support over 0.5 times the load. It never changes the verdict, so a PASS can rest on a support that doesn't exist.
+- **Failed attempts:** `failed_attempts` in the summary counts the meshes whose solve failed before (the report has a
+  table). They never change the verdict. Always pass on a `solver_fault` (CalculiX crashed or refused its input): it is a
+  problem of cadder's or CalculiX's, which a PASS on another mesh hides.
 - **Modeling limits:** supports are fixed constraints without friction; push-only ones only
   push, on the faces that stay in contact; `radial` ones are a pin in a hole (held only along
   the radius, push-only, free to turn and slide); a support with `preload` is a screw's head seat:

@@ -9,7 +9,16 @@ Markdown to find the verdict. :func:`line` is its one-line text (a passing part 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from cadder.fem.reasons import Code, label, pull_text, pulling_supports, rebuilt, used
+from cadder.fem.reasons import (
+    Code,
+    attempts_text,
+    counted_attempts,
+    label,
+    pull_text,
+    pulling_supports,
+    rebuilt,
+    used,
+)
 
 #: The mesher that needs no mention.
 DEFAULT_MESHER = "gmsh"
@@ -113,7 +122,8 @@ def summary_of(data: Data) -> dict[str, object]:
     ``mesh_change`` (the same between the two meshes), ``convergence`` (the compliance change
     between them), ``failed_checks`` (names), ``reasons`` (why it is no plain PASS,
     :func:`grouped`), ``pulling_supports`` (those that pull on the part
-    too hard for a screw or a base; they don't affect the verdict), ``mesher``, ``sheet`` (the governing case's
+    too hard for a screw or a base; they don't affect the verdict), ``failed_attempts`` (the meshes whose solve
+    failed, :func:`~cadder.fem.reasons.counted_attempts`; nor do they), ``mesher``, ``sheet`` (the governing case's
     overview picture, relative to the result's folder; ``None`` if not drawn)."""
     criteria = _criteria(data)
     checks = data.get("checks") or []
@@ -123,6 +133,8 @@ def summary_of(data: Data) -> dict[str, object]:
     sheet = f"viz/{top['case']}_sheet.png" if top and f"viz/{top['case']}_sheet.png" in pictures else None  # type: ignore[operator]
     mesh = data.get("mesh") or {}
     assert isinstance(mesh, Mapping)
+    attempts = data.get("failed_attempts") or []
+    assert isinstance(attempts, list)
     return {
         "part": data.get("part", ""),
         "verdict": data.get("status", ""),
@@ -135,6 +147,7 @@ def summary_of(data: Data) -> dict[str, object]:
         "failed_checks": [c["name"] for c in checks if not c["ok"]],
         "reasons": grouped(_reasons(data)),
         "pulling_supports": pulling_supports(data.get("pulls")),
+        "failed_attempts": counted_attempts(attempts),
         "mesher": mesh.get("mesher", ""),
         "sheet": sheet,
     }
@@ -233,6 +246,10 @@ def line(info: Data) -> str:
     assert isinstance(pulling, list)
     if pulling:
         parts.append(pull_text(pulling[0]) + (f" (and {len(pulling) - 1} more)" if len(pulling) > 1 else ""))
+    attempts = info.get("failed_attempts") or []
+    assert isinstance(attempts, list)
+    if attempts:
+        parts.append(attempts_text(attempts))
     if info.get("mesher") not in ("", DEFAULT_MESHER):
         parts.append(f"mesher {info['mesher']}")
     if info.get("quick"):

@@ -21,7 +21,7 @@ from cadder.cad import Solid, cube, cylinder, export
 from cadder.cli import make_app
 from cadder.fem import runner as fem_runner
 from cadder.fem.applied import SpecError
-from cadder.fem.ccx import read_dat_displacements, read_frd, write_input
+from cadder.fem.ccx import CalculixError, read_dat_displacements, read_frd, write_input
 from cadder.fem.evaluate import von_mises
 from cadder.fem.mesh import FineBox, Mesh, SizeField, TriFace, quadratic_mesh, read_msh
 from cadder.fem.report import markdown, spec_hash, status_lines
@@ -843,7 +843,7 @@ def test_an_error_of_calculix_is_reported_when_no_other_mesh_can_be_made(tmp_pat
         return make_mesh(stl, sizes, work, name, first)
 
     def fails(*_: object) -> None:
-        raise RuntimeError("CalculiX failed on coarse_tip.inp: nonpositive jacobian")
+        raise CalculixError("CalculiX failed on coarse_tip.inp: nonpositive jacobian")
 
     monkeypatch.setattr(fem_runner, "mesh_stl", only_the_first)
     monkeypatch.setattr(fem_runner, "solve_cases", fails)
