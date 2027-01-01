@@ -2,8 +2,9 @@
 
 from dataclasses import asdict, dataclass, field
 
+from cadder.fem.ccx import Failure
 from cadder.fem.evaluate import Status
-from cadder.fem.reasons import Reason, not_run, of_check, of_pulls, status_of
+from cadder.fem.reasons import Reason, not_run, of_attempts, of_check, of_pulls, status_of
 from cadder.fem.summary import summary_of
 
 
@@ -51,6 +52,19 @@ class SupportPull:
     area_share: float  #: of the support's area
 
 
+@dataclass(frozen=True)
+class FailedAttempt:
+    """A mesh whose solve failed. None of its numbers are in the result."""
+
+    mesh: str  #: ``"rough"``, ``"coarse"`` or ``"fine"``
+    tets: int
+    case: str  #: the load case that failed first (``""``: none in particular, as when the mesh is too large)
+    kind: Failure
+    error: str
+    seconds: float  #: wall time it took, meshing and waiting for memory included
+    kept_input: str = ""  #: the input file of a crash, kept in the check's results folder
+
+
 @dataclass
 class FemResult:
     """Everything one run produced."""
@@ -77,6 +91,8 @@ class FemResult:
     couples: dict[str, dict[str, list[float]]] = field(default_factory=dict)
     #: the pull of each support that isn't push-only, by load case and support name; it never affects the status
     pulls: dict[str, dict[str, SupportPull]] = field(default_factory=dict)
+    #: the meshes whose solve failed, in order, whatever was done then; they never affect the status
+    failed_attempts: list[FailedAttempt] = field(default_factory=list)
     #: the result this one is compared with: ``source``, ``finished``, ``status`` and the
     #: ``utilization`` of each criterion (by ``"<criterion> (<case>)"``); empty if there is none
     baseline: dict[str, object] = field(default_factory=dict)
@@ -89,7 +105,8 @@ class FemResult:
         found += [of_check(c.name, c.detail, c.value, c.limit, c.unit) for c in self.checks if not c.ok]
         if self.error:
             found.append(not_run(self.error))
-        return found + of_pulls({case: {n: asdict(p) for n, p in row.items()} for case, row in self.pulls.items()})
+        found += of_pulls({case: {n: asdict(p) for n, p in row.items()} for case, row in self.pulls.items()})
+        return found + of_attempts([asdict(attempt) for attempt in self.failed_attempts])
 
     @property
     def status(self) -> Status:

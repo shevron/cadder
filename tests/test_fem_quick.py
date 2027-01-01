@@ -32,7 +32,7 @@ def stored_quick_run(out, part, error="", checks=None):
 def stub_analyze(monkeypatch):
     ran = []
 
-    def fake(target, out_dir, options, log):
+    def fake(target, out_dir, options, log, attempts):
         ran.append(target.name)
         (out_dir / target.name).mkdir(parents=True, exist_ok=True)
         return FemResult(target.name)

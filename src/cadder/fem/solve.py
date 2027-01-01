@@ -21,9 +21,12 @@ from cadder.fem.ccx import (
     Body,
     BondTie,
     ContactJoint,
+    Failure,
     Gap,
     Results,
     RigidTie,
+    SolveError,
+    SolverCrashError,
     SolverTimeoutError,
     Supports,
     run_ccx,
@@ -52,6 +55,17 @@ DRIVE_TOL = 1e-6
 #: Longest wait (s) on the load cases solving in parallel before an interrupt (Ctrl-C) is seen.
 WAIT_SLICE_S = 0.5
 Forces = dict[int, Vec3]
+
+
+class ContactSearchError(SolveError):
+    """The search for what stays in contact in a load case found no stable state."""
+
+    kind = Failure.NOT_CONVERGED
+
+    def __init__(self, case: str, what: str) -> None:
+        """The contact of ``what`` in the load case ``case``."""
+        super().__init__(f"{case}: no stable contact of {what} in {MAX_CONTACT_SOLVES} solves")
+        self.case = case
 
 
 @dataclass(frozen=True)
@@ -575,7 +589,12 @@ def _solve_case(
         try:
             results = with_spring_reactions(run_ccx(inp, threads, limit_s, stop), mesh, now.supports)
         except SolverTimeoutError as exc:
-            raise exc.on_pass(solves) from exc
+            stopped = exc.on_pass(solves)
+            stopped.case = name
+            raise stopped from exc
+        except SolveError as exc:
+            exc.case = name
+            raise
         results = with_gap_forces(results, now.supports, now.joints, load)
         results = applied.with_held_loads(results, now.supports, ties, load)
         slowest = max(slowest, results.cpu_s)
@@ -612,7 +631,7 @@ def _solve_case(
             settle_on = updated = seen[best]
         now = updated
     what = "the push-only supports" + (" and the members" if whole.joints else "")
-    raise RuntimeError(f"{name}: no stable contact of {what} in {MAX_CONTACT_SOLVES} solves")
+    raise ContactSearchError(name, what)
 
 
 def solve_cases(
@@ -737,7 +756,7 @@ def solve_cases(
                 if len(bases) > 1:
                     log(f"    a load case failed ({str(failure)[:70]}); stopping the others")
                 _stop_all(futures, stop)
-                raise failure
+                raise _crash(futures) or failure
         solved = dict(zip(bases, (f.result() for f in futures), strict=True))
         results: dict[str, Results] = {}
         ended: dict[str, Touching] = {}
@@ -777,6 +796,14 @@ def _first_failure[T](futures: Sequence[Future[T]]) -> BaseException | None:
         failure = next((f.exception() for f in futures if f in done and f.exception() is not None), None)
         if failure is not None or not pending:
             return failure
+
+
+def _crash[T](futures: Sequence[Future[T]]) -> SolverCrashError | None:
+    """The first crash of CalculiX among ``futures``, once all have ended: another failure at the same time must not
+    hide it."""
+    wait(futures)
+    errors = (f.exception() for f in futures if not f.cancelled())
+    return next((error for error in errors if isinstance(error, SolverCrashError)), None)
 
 
 def _seed(

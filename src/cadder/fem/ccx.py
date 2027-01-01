@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 
 from cadder.fem.mesh import Mesh, TriFace
@@ -36,12 +37,71 @@ CCX_POLL_S = 0.25
 G_CM3_TO_T_MM3 = 1e-9
 
 
+class Failure(StrEnum):
+    """What kind of failure ended a solve, for a program to match."""
+
+    CRASHED = "crashed"  #: a signal that a program's own fault raises (SIGSEGV, SIGABRT, ...)
+    KILLED = "killed"  #: a signal from outside, as the system sends when memory runs out
+    REFUSED_DECK = "refused_deck"
+    BAD_ELEMENTS = "bad_elements"  #: elements turned inside out or without a volume
+    NOT_CONVERGED = "not_converged"
+    OUT_OF_MEMORY = "out_of_memory"
+    OUT_OF_TIME = "out_of_time"
+    OTHER = "other"
+
+
+#: The signals that another program sends, not a fault of the one they end.
+OUTSIDE_SIGNALS = (signal.SIGKILL, signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGXCPU)
+#: What CalculiX 2.24 and SPOOLES print, in lower case, on each kind of failure after which they exit by themselves.
+FAILURE_SIGNS = (
+    (Failure.BAD_ELEMENTS, ("nonpositive jacobian",)),
+    (
+        Failure.OUT_OF_MEMORY,
+        ("allocating memory", "allocate failure", "allocate error", "malloc fail", "not enough memory"),
+    ),
+    (
+        Failure.NOT_CONVERGED,
+        ("no convergence", "too many cutbacks", "increment size smaller than minimum", "of increments reached"),
+    ),
+    (Failure.REFUSED_DECK, ("*error reading", "*error in splitline", "message while reading the")),
+)
+
+
+class SolveError(RuntimeError):
+    """A solve that failed: what kind of failure it was, and on which load case."""
+
+    kind: Failure = Failure.OTHER
+    case: str = ""  #: the load case (``"preload"``: the preload alone), once known
+
+
+class CalculixError(SolveError):
+    """CalculiX failed on a mesh, in a way that another mesh may not repeat."""
+
+    def __init__(self, message: str, kind: Failure = Failure.OTHER) -> None:
+        """A failure of ``kind``, described by ``message``."""
+        super().__init__(message)
+        self.kind = kind
+
+
+class SolverCrashError(SolveError):
+    """CalculiX crashed: a fault of its own or of the deck, which another mesh would only hide."""
+
+    kind = Failure.CRASHED
+
+    def __init__(self, message: str, inp: Path) -> None:
+        """A crash on the deck ``inp``, described by ``message``."""
+        super().__init__(message)
+        self.inp = inp
+
+
 class SolverMissingError(RuntimeError):
     """The CalculiX binary was built without the solver the input asks for (``--solver``)."""
 
 
-class SolverTimeoutError(RuntimeError):
+class SolverTimeoutError(SolveError):
     """A CalculiX run was stopped at its time limit, or as hung: no CPU progress for a while."""
+
+    kind = Failure.OUT_OF_TIME
 
     def __init__(
         self, inp: str, cpu_s: float, wall_s: float, limit_s: float, contact_pass: int = 1, stalled_s: float = 0.0
@@ -66,9 +126,11 @@ class SolverTimeoutError(RuntimeError):
         return SolverTimeoutError(self.inp, self.cpu_s, self.wall_s, self.limit_s, contact_pass, self.stalled_s)
 
 
-class SolverMemoryError(RuntimeError):
+class SolverMemoryError(SolveError):
     """A CalculiX run would need more memory than the solves may take (see
     :func:`cadder.fem.pool.memory_budget_gb`): run, it would swap for hours or exhaust the machine."""
+
+    kind = Failure.OUT_OF_MEMORY
 
     def __init__(self, unknowns: int, need_gb: float, budget_gb: float) -> None:
         """A run of ``unknowns`` unknowns, estimated to need ``need_gb`` GB, over ``budget_gb``."""
@@ -84,8 +146,10 @@ class SolverMemoryError(RuntimeError):
         )
 
 
-class DeckError(RuntimeError):
+class DeckError(SolveError):
     """CalculiX rejected the input deck as written (a card it can't read): no other mesh helps."""
+
+    kind = Failure.REFUSED_DECK
 
 
 #: How CalculiX starts the errors of reading a deck
@@ -721,7 +785,16 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
         deck = _deck_error(text)
         if deck is not None:
             raise DeckError(f"CalculiX can't read {inp.name}: {deck}")
-        raise RuntimeError(f"CalculiX failed on {inp.name}: {'; '.join(errors[:3]) or text[-300:]}")
+        kind = failure_kind(returncode, text)
+        said = "; ".join(errors[:3])
+        if returncode < 0:  # the end of what it printed says nothing: a crash loses its last output
+            name = _signal_name(-returncode)
+            ended = f"crashed ({name})" if kind is Failure.CRASHED else f"killed from outside ({name})"
+            said = f"{ended}{f'; {said}' if said else ''}"
+        message = f"CalculiX failed on {inp.name}: {said or text[-300:]}"
+        if kind is Failure.CRASHED:
+            raise SolverCrashError(message, inp)
+        raise CalculixError(message, kind)
     results = dataclasses.replace(read_frd(frd), cpu_s=cpu_s)
     dat = inp.with_suffix(".dat")
     if not dat.is_file():
@@ -729,6 +802,23 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
     # a held body's reaction is on its reference node, which the .frd leaves out
     reaction = {**results.reaction, **read_dat_vectors(dat, "forces")}
     return dataclasses.replace(results, tie_motion=read_dat_displacements(dat), reaction=reaction)
+
+
+def failure_kind(returncode: int, text: str) -> Failure:
+    """What kind of failure a CalculiX run is that ended with ``returncode`` (negative: the signal that
+    ended it) after printing ``text``. A signal comes first: an error printed before a crash didn't end the run."""
+    if returncode < 0:
+        return Failure.KILLED if -returncode in OUTSIDE_SIGNALS else Failure.CRASHED
+    lowered = text.lower()
+    return next((kind for kind, signs in FAILURE_SIGNS if any(sign in lowered for sign in signs)), Failure.OTHER)
+
+
+def _signal_name(number: int) -> str:
+    """``"SIGSEGV"``, or ``"signal 99"`` for one without a name."""
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return f"signal {number}"
 
 
 def _deck_error(text: str) -> str | None:
@@ -854,5 +944,5 @@ def read_frd(path: Path) -> Results:
     stress = {n: (v[0], v[1], v[2], v[3], v[4], v[5]) for n, v in blocks.get("STRESS", {}).items()}
     reaction = {n: (v[0], v[1], v[2]) for n, v in blocks.get("FORC", {}).items()}
     if not disp or not stress:
-        raise RuntimeError(f"{path.name}: no displacement or stress results")
+        raise SolveError(f"{path.name}: no displacement or stress results")
     return Results(disp, stress, reaction)

@@ -22,9 +22,11 @@ from cadder.fem.ccx import (
     DEFAULT_SOLVER,
     Body,
     BondTie,
+    CalculixError,
     ContactJoint,
-    DeckError,
     Results,
+    SolveError,
+    SolverCrashError,
     SolverMaterial,
     SolverMemoryError,
     SolverMissingError,
@@ -73,7 +75,7 @@ from cadder.fem.pull import support_pulls
 from cadder.fem.quick import quick_refusal
 from cadder.fem.reasons import RawPeak, of_criterion, status_of
 from cadder.fem.report import geometry_hash, markdown, update_verdicts
-from cadder.fem.result import Check, Criterion, FemResult, criterion_key
+from cadder.fem.result import Check, Criterion, FailedAttempt, FemResult, criterion_key
 from cadder.fem.solve import FixedEdge, Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl, read_triangles
 from cadder.fem.summary import block, elapsed_text
@@ -107,6 +109,8 @@ GRADING, MAX_FAR_SIZE = 2.5, 6.0
 REFINE_BAND = (0.6, 1.6)
 #: The result of the run before, kept next to the new one for the comparison in the report.
 PREVIOUS_RESULT = "previous_result.json"
+#: How the name of the kept input file starts on which CalculiX crashed last. Later runs leave it there.
+CRASHED_INPUT = "crashed_"
 #: The log of the run, next to its result.
 RUN_LOG = "run.log"
 #: A quick run's mesh: its element sizes are this many times the official ones (unless ``--size``).
@@ -335,14 +339,18 @@ def _mesh_and_solve(
     reference: Solved | None = None,
     cases: Sequence[LoadCase] | None = None,
     members: Members | None = None,
+    *,
+    attempts: list[FailedAttempt],
 ) -> Solved:
     """Mesh every piece and solve its load cases (only ``cases``, if given; push-only contact
     starting from ``seed``'s, if given; ``members`` that contacts let move on their own), each
     CalculiX run within the time ``reference``'s runs predict (see :func:`ccx_limit`); if CalculiX
-    fails on the mesh, mesh again the next way (:data:`ATTEMPTS`)."""
+    fails on the mesh, mesh again the next way (:data:`ATTEMPTS`), but not if it crashes. Each solve
+    that fails is added to ``attempts``, whatever follows."""
     first = 0
     failed: RuntimeError | None = None  # CalculiX, on the mesh before
     while first < len(ATTEMPTS):
+        began = time.monotonic()
         try:
             meshes = [
                 mesh_stl(stl, sizes, work, tag if subject.single else f"{tag}_mesh_{piece.name}", first)
@@ -392,12 +400,22 @@ def _mesh_and_solve(
                 cases,
                 _contact_joints(subject, mesh, views, touching),
             )
-        except SolverMissingError, SolverTimeoutError, SolverMemoryError, DeckError:
-            raise  # no mesh helps
-        except RuntimeError as exc:
+        except SolverCrashError as exc:
+            kept = _keep_crashed(exc.inp)
+            crash = SolverCrashError(
+                f"CalculiX crashed on the {tag} mesh ({len(mesh.tets)} tets), load case {exc.case} ({exc}). Its input "
+                f"is kept as {kept}. It is no fault of the mesh; the check can be run again, as a crash can be random",
+                kept,
+            )
+            seconds = round(time.monotonic() - began, 1)
+            attempts.append(FailedAttempt(tag, len(mesh.tets), exc.case, exc.kind, str(exc), seconds, kept.name))
+            raise crash from exc
+        except SolveError as exc:
+            seconds = round(time.monotonic() - began, 1)
+            attempts.append(FailedAttempt(tag, len(mesh.tets), exc.case, exc.kind, str(exc), seconds))
             strategy = max(m.strategy for m in meshes)
-            if "CalculiX failed" not in str(exc) or strategy + 1 >= len(ATTEMPTS):
-                raise
+            if not isinstance(exc, CalculixError) or strategy + 1 >= len(ATTEMPTS):
+                raise  # another mesh doesn't help, or there is none
             log(f"    CalculiX failed on the {tag} mesh ({str(exc)[:70]}); meshing again")
             first, failed = strategy + 1, exc
             continue
@@ -415,6 +433,14 @@ def _mesh_and_solve(
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
 
+def _keep_crashed(inp: Path) -> Path:
+    """Keep the deck ``inp``, on which CalculiX crashed, under a name that later runs leave alone, in place of the one
+    kept before (they are tens of MB each); its new path."""
+    for old in inp.parent.glob(f"{CRASHED_INPUT}*.inp"):
+        old.unlink()
+    return inp.replace(inp.with_name(CRASHED_INPUT + inp.name))
+
+
 def _rough_contact(
     subject: Subject,
     stls: Sequence[Path],
@@ -422,18 +448,19 @@ def _rough_contact(
     work: Path,
     options: RunOptions,
     log: Callable[[str], None],
+    attempts: list[FailedAttempt],
     members: Members | None = None,
 ) -> Solved | None:
     """The load cases solved on a mesh rougher than the coarse one, where finding the contact of
     the push-only supports and the members takes the same passes for a fraction of the cost; ``None``
     without either, when not seeding, or if the rough mesh can't be solved (the coarse one then searches
-    from scratch)."""
+    from scratch; a crash of CalculiX stops the check). Its failed solves are added to ``attempts``."""
     if not options.seed_contact or not (subject.contacts or any(s.push_only for s in subject.spec.supports)):
         return None
     rougher = [sizes.scaled(REFINEMENT) for sizes in size_fields]
     try:
-        return _mesh_and_solve(subject, stls, rougher, work, "rough", options, log, members=members)
-    except SolverMissingError:
+        return _mesh_and_solve(subject, stls, rougher, work, "rough", options, log, members=members, attempts=attempts)
+    except SolverMissingError, SolverCrashError:
         raise
     except (RuntimeError, applied.CoarseMeshError) as exc:
         log(f"  no contact from a rough mesh ({str(exc)[:70]}); the coarse mesh searches from scratch")
@@ -1218,6 +1245,7 @@ def analyze(
     options: RunOptions = RunOptions(),
     log: Callable[[str], None] = print,
     stl: Path | Mapping[str, Path] | None = None,
+    attempts: list[FailedAttempt] | None = None,
 ) -> FemResult:
     """Check a part (or a bonded check of several) against its FEM spec; files go to
     ``out_dir/<name>/``.
@@ -1225,8 +1253,10 @@ def analyze(
     A first mesh is solved; a finer one only if a criterion is close enough to its limit for
     discretization error to matter (or if asked). ``stl`` supplies the geometry directly (tests):
     a part's file, or a bonded check's files by part name (each in its analysis frame); otherwise
-    the parts are exported.
+    the parts are exported. The meshes whose solve fails are in the result, and are added to
+    ``attempts`` as they fail, for a caller that needs them when the check can't be run.
     """
+    attempts = [] if attempts is None else attempts
     subject = subject_of(target)
     spec = subject.spec
     started = time.time()
@@ -1235,9 +1265,9 @@ def analyze(
     if (work / "result.json").is_file():
         (work / "result.json").replace(work / PREVIOUS_RESULT)
     for old in work.glob("*"):
-        if old.is_file() and old.name != PREVIOUS_RESULT:
+        if old.is_file() and old.name != PREVIOUS_RESULT and not old.name.startswith(CRASHED_INPUT):
             old.unlink()
-    result = FemResult(subject.name, official=not options.quick)
+    result = FemResult(subject.name, official=not options.quick, failed_attempts=attempts)
     if options.reference is not None:
         result.baseline = _baseline(options.reference / subject.name / "result.json", "the official result")
     else:
@@ -1270,8 +1300,10 @@ def analyze(
     if free is not None:
         raise applied.SpecError(f"{subject.name}: {free}")
 
-    rough = _rough_contact(subject, stls, size_fields, work, options, log, members)
-    first = _mesh_and_solve(subject, stls, size_fields, work, "coarse", options, log, rough, rough, members=members)
+    rough = _rough_contact(subject, stls, size_fields, work, options, log, attempts, members)
+    first = _mesh_and_solve(
+        subject, stls, size_fields, work, "coarse", options, log, rough, rough, members=members, attempts=attempts
+    )
     criteria = _judge(subject, first, None)
     refined = _cases_to_refine(spec, criteria, options)
     kept = tuple(case for case in spec.load_cases if case not in refined)
@@ -1284,7 +1316,9 @@ def analyze(
         finer = [sizes.scaled(1 / REFINEMENT) for sizes in size_fields]
         seed = first if options.seed_contact else None
         try:
-            fine = _mesh_and_solve(subject, stls, finer, work, "fine", options, log, seed, first, refined, members)
+            fine = _mesh_and_solve(
+                subject, stls, finer, work, "fine", options, log, seed, first, refined, members, attempts=attempts
+            )
         except (SolverTimeoutError, SolverMemoryError) as exc:
             log(f"    {exc}: keeping the coarse mesh's results")
             criteria = _coarse_only(result, first, criteria, refined, exc)
@@ -1547,8 +1581,9 @@ def run_checks(
         note(f"{name}:")
         began = time.monotonic()
         target: MaterialPart | BondedCheck = bonded[name] if name in bonded else parts[name]
+        attempts: list[FailedAttempt] = []
         try:
-            result = analyze(target, out_dir, options, note)
+            result = analyze(target, out_dir, options, note, attempts=attempts)
         except (RuntimeError, applied.SpecError) as exc:
             note(f"  check could not be run: {exc}")
             result = FemResult(
@@ -1556,6 +1591,7 @@ def run_checks(
                 notes=[f"the check could not be run: {exc}"],
                 official=not options.quick,
                 error=str(exc) or type(exc).__name__,
+                failed_attempts=attempts,
             )
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "report.md").write_text(markdown(result))
