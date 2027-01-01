@@ -58,6 +58,11 @@ notes, the `notes.fem` path in the part's JSON (relative to the repository root)
   problem of cadder's or CalculiX's. A crash stops the check
   without a verdict, and keeps the input file it names (`crashed_*.inp`). The check may be run again, but report the
   crash even if that passes.
+- **Joints:** a spec may say what holds the part (`Screwed`, `Resting`, `Pinned`, `Glued`), and cadder makes the supports.
+  The report's *Joints* section gives the face and the screws that were found: check that they are the real ones.
+  Supports named `<joint>/...` belong to one. `slip/<joint>` is the force along the face at the screw that carries most,
+  against friction × preload (less where the load lifts the face). If it fails, the other results of that load case
+  are for a joint that holds. `uv run cadder help fem slip` explains it.
 - **Modeling limits:** supports are fixed constraints without friction; push-only ones only
   push, on the faces that stay in contact; `radial` ones are a pin in a hole (held only along
   the radius, push-only, free to turn and slide); a support with `preload` is a screw's head seat:
@@ -157,11 +162,12 @@ notes, the `notes.fem` path in the part's JSON (relative to the repository root)
   model and not in reality.
 - **Supports that pull.** Report each support that the summary names, with its figures, also for a passing part. Say from
   its description what it stands for:
-  - a screwed or resting face: the verdict is not reliable, mainly for deflection. Recommend a push-only base, the screw
-    heads' seats with `preload`, and friction round the screws;
-  - a pin or a rod in a hole, held all round: the far side pulls. Recommend a `radial` support;
+  - a screwed or resting face: the verdict is not reliable, mainly for deflection. Recommend the
+    joint `Screwed` or `Resting`;
+  - a pin or a rod in a hole, held all round: the far side pulls. Recommend the joint `Pinned`;
   - a patch that stands in for a nut or a head on the other side: the net force is real, but the part is held too stiffly there;
-  - a face that is really glued or welded: the pull is right.
+  - a face that is really glued or welded: the pull is right. Recommend the joint `Glued`, which says so;
+  - a `Glued` joint isn't named. Ask whether the face really is glued or welded, over all of it.
 
   Below 0.5 it can still matter for a part near a deflection limit.
 - **Displacements** are checked per direction. Say which direction limits are exceeded and by
@@ -169,7 +175,7 @@ notes, the `notes.fem` path in the part's JSON (relative to the repository root)
   sideways).
 - **Change since the previous run:** say what moved and whether it matches the change you were
   told about.
-- **Sensitivity.** When the result depends on an assumed value (a preload, material strength,
+- **Sensitivity.** When the result depends on an assumed value (a preload, friction, material strength,
   knockdowns), say which one and roughly how it would change the verdict. You may estimate by
   scaling (results are linear in load) but do not edit anything; propose the change.
 

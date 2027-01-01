@@ -23,6 +23,8 @@ class Bracket:
     #: ASSUMED: the screw's pull (N) at a light 0.25 N·m, by F = T / (0.2 × d). It presses the plastic under the
     #: head with about half its strength.
     screw_preload: float = 300
+    #: ASSUMED: friction between the printed foot and the base plate, a low value for plastic on metal.
+    foot_friction: float = 0.2
 
     @property
     def screw_hole_dia(self) -> float:

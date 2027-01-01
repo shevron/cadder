@@ -22,6 +22,25 @@ Any `MaterialPart` (a plate, a tube cut to length, a purchased part; its `kind` 
 be checked; a `PrintedPart` adds the print profile and its knockdowns. The part is registered in the project's `parts` registry, and
 `cadder part NAME [--json]` prints it.
 
+A bracket that one M4 screw clamps to a plate, with 50 N on top of its wall. `foot` and `screw` are the part's own
+handles:
+
+```python
+from cadder.joints import Screwed
+from cadder.part import DisplacementLimit, FemSpec, Force, LoadCase
+from cadder.regions import Box
+
+TOP = Box((-1, -1, 34.5), (6, 31, 35.5), facing=(0, 0, 1))  # the top face of the wall
+
+fem = FemSpec(
+    load_cases=(LoadCase("push", "5 kg on top of the wall", (Force(TOP, (0, 0, -50)),), "assumed"),),
+    joints=(Screwed(face="foot", screws=("screw",), preload_n=300, friction=0.2, source="assumed"),),
+    displacement_limits=(DisplacementLimit("top", TOP, 0.2),),
+)
+```
+
+Say how the part is held with [joints](#joints). Write [supports](#supports) yourself only for what no joint describes.
+
 ### Frame
 
 `frame="installed"` (the part's assembly frame, easiest for loads; the part then
@@ -67,6 +86,69 @@ couple as linearly varying forces), `Acceleration` (inertia of the whole part). 
 continuously (belt tension, a spring): they are judged against the material's creep-reduced
 strength. Keep magnitudes shared between parts in one project module, not repeated per part.
 
+### Joints
+
+A joint says what holds the part, by the names of the part's handles. The check makes the
+supports from it and from the part's geometry. They are in `cadder.joints`, and go into `FemSpec.joints`:
+
+| Joint | Use it for | What the check makes of it |
+|---|---|---|
+| `Screwed(face=, screws=, preload_n=, friction=, source=)` | A face screwed to something stiffer | A base that only pushes, each screw's head pressing with the preload, friction round each screw |
+| `Resting(face)` | A face that only lies on something | A base that only pushes, without friction |
+| `Pinned(at)` | A hole on a pin, or a pin in a hole | The wall is pushed along its radius only. The part turns on the pin and slides along it |
+| `Glued(face)` | A face glued or welded down | The whole face is held in every direction |
+
+```python
+joints = (
+    Screwed(
+        face="foot", screws=("screw_left", "screw_right"), preload_n=2000, friction=0.15, source="M5 at 2 N·m, dry"
+    ),
+)
+joints = (Pinned("pivot", shoulder_dia=14), Resting("stop"))
+```
+
+- **Handles:** a face's lies on it. A screw's is of kind `"hole"`, lies where the head sits and has the screw's `size`.
+  A pin's lies at the mouth of its hole (or at the pin's end, kind `"shaft_end"`), with its diameter as `size`. A group
+  of handles is one name. In a bonded check a handle is `"<member>/<handle>"`.
+- **The face** is all of the part's surface in the handle's plane that faces the same way. Where the neighbor covers
+  only a piece of it, give that piece as a box: `within=Box(...)`.
+- **`preload_n` and `friction` have no default.** They count as assumed until you set `assumed=False`, with a `source`
+  that is a measurement or a data sheet. A screw tightened with the torque T pulls with about T / (0.2 × d).
+- **`head_dia`** is the diameter that presses on the part: give a washer's, or that of a head that isn't a socket head
+  (ISO 4762). The pressure is taken to spread at 30° from there through the part, and friction acts
+  where it reaches the base.
+- **`Pinned`** holds the part along the pin, both ways, if you give the `shoulder_dia` of a washer, a collar or a
+  shoulder at the handle. Otherwise something else must.
+- **Not enough on its own:** `Resting` and `Pinned` leave the part free to slide or turn. The check says so before it
+  meshes, and how.
+- **Names:** results name a joint after its first handle (`foot`), or its `name`. Its supports are `foot/base`,
+  `foot/screw head`, `foot/screw friction`. The report lists the joints, with the size of the face and of each head that
+  was found: read that once.
+- **A joint that doesn't fit is an error** before the part is meshed: a handle that doesn't exist, no face there, a hole that isn't in
+  the face, no room for a head. `pytest` finds it too (`test_fem_joints_fit_the_part`).
+- **Only along x, y and z** of the spec's frame, like the supports.
+- **Not covered,** to be written as supports: countersunk heads, a base that gives, play, a pin that reaches only part
+  of its hole, a screw held by something that moves.
+
+#### Slip of a screwed joint
+
+A screwed face is held sideways by friction only. Each load case gets a criterion `slip/<joint>` for each `Screwed`:
+the force along the face at the screw that carries most, in N, against what friction holds there.
+
+- **The force at a screw** comes from the reactions of the whole joint, shared as in a bolt group: the force evenly,
+  the moment about the middle of the screws by their distance from it and by the friction round each.
+- **What holds** is friction × preload at each screw. Where the load lifts some of the face off its base, it is
+  friction × the force that is left there, shared evenly. A load that presses the face on its base adds nothing.
+- **PASS** up to 85 %, **MARGINAL** up to 100 %, **FAIL** beyond (reason `slip`). No safety factor is added:
+  choose the friction and the preload low instead.
+- **One screw hardly holds a turn.** Friction acts only a few mm from its axis, so a force 30 mm beside an M4
+  counts about seven times. Two screws, a pin or an edge to lie against hold it.
+- **After a slip** a screw's shank would come to bear on its hole. That isn't modeled: the other results of that
+  load case are for a joint that holds.
+
+Example: 80 N pulls along the face, through the middle of two screws of 300 N each, friction 0.2. Each
+carries 40 N, and friction holds 0.2 × 300 = 60 N: 67 %, PASS. Beside the middle by 50 mm it would FAIL.
+
 ### Supports
 
 A `Support` is a region held fixed in the directions marked in `constrain`. Make the set
@@ -79,7 +161,7 @@ singular system) fails with an error naming the motion, e.g. *it can turn about 
 preload, so the part must be held along the screw by something else while it is applied. A
 bonded check is one body.
 
-Supports are fixed constraints, with no bolt preload: a face held in every direction is glued, not screwed (see
+For a screwed, resting, pinned or glued face, use a [joint](#joints) instead. A face held in every direction is glued, not screwed (see
 [Pull at the supports](#pull-at-the-supports)).
 
 #### Push-only supports: a part resting on a base
@@ -128,12 +210,13 @@ change).
 
 #### A foot clamped to its base by screws
 
-Model it with three kinds of support:
+`Screwed` ([Joints](#joints)) makes these supports, and also checks slip. Write them yourself only where it
+doesn't fit:
 
 - its underside is a push-only support;
 - each screw's head seat is a support with `preload` (the screw's pull on it, e.g.
   `(0, 0, -150)`), held across the screw;
-- friction is a zone of radius `BOND_RADIUS` (8 mm) round the screw (`regions.bond_zone`),
+- friction is a zone round the screw (`regions.clamp_zone`, or `bond_zone` with a radius of 8 mm),
   held only in the plane of the base.
 
 The check first solves the preloads alone, with the seats free along the screws, so they
@@ -146,6 +229,8 @@ sustained cases judge it against the creep-reduced strength. Where a stiff part 
 support in that direction, not a load.
 
 #### Radial supports: a pin in a hole
+
+`Pinned` ([Joints](#joints)) makes this support for a whole hole.
 
 `radial="outward"` on a support with a `Cylinder` region makes it a pin in a hole. The hole's
 wall is held only along the radius through each node, and only pushed, as a push-only support
@@ -428,7 +513,8 @@ hand). An isotropic material is judged by its von Mises stress over its strength
 `von Mises`). The report's detail line for strength gives the
 governing point, the stress components there in MPa with their allowables, and the distance to
 the nearest load or support patch. Displacements are the largest absolute value along the
-stated direction over the nodes of the region.
+stated direction over the nodes of the region. A screwed joint is also judged for
+[slip](#slip-of-a-screwed-joint).
 
 ### Thresholds
 
@@ -471,11 +557,11 @@ push-only nor radial, the report and `pulls` in `result.json` give, per load cas
   pulls 416 N on the part, 6.9 times the load (side); a screw or a base can only push*. The threshold is assumed
   (`cadder.fem.reasons.PULL_NAMED_FROM`).
 - **It changes no verdict.** It says that a support does what the real one can't, not how much that changes the
-  result. A long lever makes a large pull. If the support stands for a screw or a base, model it as one (a clamped
-  foot, under [Supports](#a-foot-clamped-to-its-base-by-screws)) and compare. If the face really is glued or welded, the pull is right: say so in the
-  support's description.
+  result. A long lever makes a large pull. If the support stands for a screw or a base, use the [joint](#joints)
+  `Screwed` or `Resting` and compare. If the face really is glued or welded, use `Glued`: its pull is reported, and not
+  remarked on.
 - **A pin or a rod held all round** pulls on its far side, and takes couples that a loose fit doesn't, with a large
-  push and pull at the two ends of the hole. A `radial` support is the better model, and can change the result a lot.
+  push and pull at the two ends of the hole. `Pinned` is the better model, and can change the result a lot.
 - **A patch can stand in for a fastener on the other side,** such as the underside of a plate that an anchor's nut holds
   down from above. The net force is then real. What the patch gets wrong is that it also stops the plate from
   bending there: hold the nut's seat and let the underside only push.
@@ -486,7 +572,7 @@ push-only nor radial, the report and `pulls` in `result.json` give, per load cas
 - **Only what the support holds counts.** A friction zone, held in the plane of its face, shows no pull. A preloaded
   seat normally pushes; if it pulls, the load lifts the screw's head off. An elastic support pulls like a rigid one.
 - **Not covered:** held rigid bodies, which are pins, and sliding: a support that holds a face sideways does so with
-  any force.
+  any force. Only a `Screwed` joint is checked for [slip](#slip-of-a-screwed-joint).
 - **In a bonded check** the supports of all members are listed. What a bond or a fastening pulls is not.
 
 ### Failed attempts
@@ -528,6 +614,7 @@ Every result that is no plain PASS says why: `reasons` in `result.json`, and in 
 |---|---|---|---|
 | `over_limit` | FAIL | A criterion is over its limit | [Criteria](#criteria) |
 | `near_limit` | MARGINAL | A criterion is over 85 % of its limit | [Thresholds](#thresholds) |
+| `slip` | FAIL, MARGINAL | A screwed joint slips, or nearly | [Slip](#slip-of-a-screwed-joint) |
 | `raw_peak` | MARGINAL | The stress right beside a load, a support or a bond is over the limit, where strength isn't judged | [Raw peaks](#raw-peaks-and-hot-spots) |
 | `not_converged` | INCONCLUSIVE | The two meshes disagree on how stiff the part is | [Sanity checks](#sanity-checks) |
 | `unbalanced` | INCONCLUSIVE | The reactions don't balance the loads | [Sanity checks](#sanity-checks) |
@@ -747,8 +834,9 @@ BondedCheck(
 
 - FDM parts are not solid: the infill knockdown is a guess, and layer adhesion and under-extrusion
   vary. Expect ±30-50 % on stress and stiffness; hence the large safety factors.
-- No friction or nonlinear material; bolted joints are supports, rigid bodies bonded on their
-  seats, or preloads on a push-only base. Contact is only the push-only supports, against a rigid base, and the contacts
+- No sliding or nonlinear material. Friction holds a face round its screws without giving way, and only
+  `Screwed` compares it with what it can hold. Bolted joints are preloads on a push-only base, or rigid bodies bonded on
+  their seats. Contact is only the push-only supports, against a rigid base, and the contacts
   between the members of a bonded check: frictionless, with no gap at the start.
 - Loads are uniform traction over the covered area unless `bearing=True` (axle bores); a flat
   patch can put a stress step at its edge.

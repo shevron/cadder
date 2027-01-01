@@ -167,7 +167,7 @@ broken one raises `cadder.checks.DesignError`.
 ## Tests
 
 cadder's pytest plugin adds the tests that every project wants from its registries, shown as
-`cadder::test_...`: prints are one piece and fit the bed, handles sit on faces, FEM regions touch the
+`cadder::test_...`: prints are one piece and fit the bed, handles sit on faces, FEM joints fit and regions touch the
 part, assemblies build, the design rules pass. They run when pytest gets no paths; `--cadder-skip` leaves
 them out.
 

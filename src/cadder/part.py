@@ -8,8 +8,8 @@
 * :class:`PurchasedPart`: bought, not made (no STL); :mod:`cadder.hardware` subclasses it.
 * :class:`MaterialPart`: a concrete part of a known material (a plywood or metal plate, a tube
   cut to length, a purchased part, a print; its ``kind`` says which), with an optional
-  :class:`FemSpec`: load cases, supports, allowed deflections and the stiff bodies fastened to it
-  (:class:`RigidBody`, such as a motor on its plate).
+  :class:`FemSpec`: load cases, how it is held (joints or supports), allowed deflections and the stiff bodies
+  fastened to it (:class:`RigidBody`, such as a motor on its plate).
 * :class:`PrintedPart`: an FDM print, adding the print profile and the build direction (layer
   normal), which is also the material's axis.
 
@@ -32,7 +32,8 @@ from cadder import cad
 from cadder.cad import Solid
 from cadder.component import Component, transform_handles
 from cadder.geometry import lever_couple
-from cadder.handles import compose, mirror_matrix
+from cadder.handles import Handle, compose, mirror_matrix
+from cadder.joints import AnyJoint, Handles, JointError
 from cadder.materials import Material, PrintProfile
 from cadder.miters import NO_MITER, Miter, end_miters
 from cadder.naming import CUST, VEND, BomInfo, check_ipn, humanize, slug
@@ -374,7 +375,8 @@ class FemSpec:
     """What the FEM check needs besides geometry and material."""
 
     load_cases: tuple[LoadCase, ...]
-    supports: tuple[Support, ...]
+    #: what holds the part, region by region, for what no joint describes
+    supports: tuple[Support, ...] = ()
     displacement_limits: tuple[DisplacementLimit, ...] = ()
     safety_factor: float = DEFAULT_SAFETY_FACTOR
     #: Allowed displacement (mm) of the whole part when no limits are given; ``None``: strength
@@ -387,6 +389,8 @@ class FemSpec:
     #: for printed parts): elsewhere elements are ``GRADING`` times as large. About a third of
     #: the thinnest wall that carries load; ``None``: the default
     mesh_size_mm: float | None = None
+    #: How the part is joined to what holds it (:mod:`cadder.joints`), by its handles: the check makes the supports
+    joints: tuple[AnyJoint, ...] = ()
 
     def __post_init__(self) -> None:
         """Check names, supports and references between the pieces."""
@@ -395,8 +399,11 @@ class FemSpec:
         names = [c.name for c in self.load_cases]
         if not names or len(set(names)) != len(names):
             raise ValueError("load case names must be unique and there must be at least one")
-        if not self.supports and not any(any(b.held) for b in self.rigid_bodies):
-            raise ValueError("a part needs at least one support (or a held rigid body)")
+        if not self.supports and not self.joints and not any(any(b.held) for b in self.rigid_bodies):
+            raise ValueError("a part needs at least one joint or support (or a held rigid body)")
+        labels = [joint.label for joint in self.joints]
+        if len(set(labels)) != len(labels):
+            raise ValueError(f"joint names must be unique, got {', '.join(labels)}: give one a name")
         known = set(names)
         for limit in self.displacement_limits:
             if limit.limit_mm <= 0 or not set(limit.load_cases) <= known:
@@ -422,6 +429,7 @@ class FemSpec:
         for case in self.load_cases:
             kind = "sustained" if case.sustained else "peak"
             lines.append(f"  load case {case.name} ({kind}): {case.description}")
+        lines += [f"  {joint.describe()}" for joint in self.joints]
         lines += [f"  support {s.name}: {s.description}" for s in self.supports]
         for limit in self.displacement_limits:
             along = f"along {limit.direction}" if limit.direction else "magnitude"
@@ -432,8 +440,8 @@ class FemSpec:
         lines += [f"  limit {r.name}: {r.limit:g} {r.unit} of rigid body {r.body}" for r in self.rigid_limits]
         return lines
 
-    def to_dict(self) -> dict[str, object]:
-        """The specification as JSON-ready data."""
+    def to_dict(self, handles: Handles) -> dict[str, object]:
+        """The specification as JSON-ready data, with where the ``handles`` are that its joints name."""
         limits = self.displacement_limits
         data: dict[str, object] = {
             "safety_factor": self.safety_factor,
@@ -445,6 +453,8 @@ class FemSpec:
         if self.rigid_bodies:  # only when used, so the spec hashes of other parts don't change
             data["rigid_bodies"] = plain(self.rigid_bodies)
             data["rigid_limits"] = plain(self.rigid_limits)
+        if self.joints:  # likewise
+            data["joints"] = [{**_plain_fields(joint), "places": joint.places(handles)} for joint in self.joints]
         return data
 
     @property
@@ -661,10 +671,20 @@ class MaterialPart(Part):
             raise ValueError(f"part {self.name}: zero material axis")
         if self.fem is not None and not self.structural:
             raise ValueError(f"part {self.name}: a non-structural part has no FEM spec")
+        if self.fem is not None and self.fem.joints:
+            check_joints(f"part {self.name}", self.fem, self.analysis_handles())
 
     def analysis_geometry(self) -> Solid:
         """The part in its analysis frame: the model frame, or the output frame."""
         return self.solid() if self.frame == "installed" else self.print_solid()
+
+    def analysis_handles(self) -> dict[str, tuple[Handle, ...]]:
+        """The handles in the analysis frame, each name's as a group: what the joints of its FEM spec name."""
+        pose = None if self.frame == "installed" else self.print_pose
+        return {
+            name: tuple(h if pose is None else h.transformed(pose) for h in self.handle_group(name))
+            for name in self.handles
+        }
 
     def _mirrored_fields(self, normal: Sequence[float], pose: Matrix | None) -> dict[str, object]:
         """The image is covered by this part's FEM check; its material axis is mirrored."""
@@ -780,7 +800,7 @@ class MaterialPart(Part):
             "effective_properties": self.effective_properties(),
         }
         if self.fem is not None:
-            data["fem"] = self.fem.to_dict()
+            data["fem"] = self.fem.to_dict(self.analysis_handles() if self.fem.joints else {})
         return data
 
     def _axis_entry(self) -> dict[str, object]:
@@ -854,6 +874,16 @@ class PurchasedPart(Part):
     kind: PartKind = PartKind.PURCHASED
 
 
+def check_joints(owner: str, spec: FemSpec, handles: Handles) -> None:
+    """Raise :class:`~cadder.joints.JointError` if a joint of ``spec`` names a handle that ``handles`` of ``owner``
+    lacks, or one that can't be what the joint needs."""
+    for joint in spec.joints:
+        try:
+            joint.check(handles)
+        except JointError as error:
+            raise JointError(f"{owner}: {error}") from None
+
+
 def _mirrored_pose(pose: Matrix, normal: Sequence[float]) -> Matrix:
     """The print pose of a mirror image: the original's print, mirrored through a vertical plane,
     so it lies on the bed the same side up (through x = 0 if the mirror plane lies flat)."""
@@ -883,6 +913,13 @@ def part_fields(part: Part) -> dict[str, object]:
         elif dataclasses.is_dataclass(value) and hasattr(value, "name"):
             found[item.name] = value.name
     return found
+
+
+def _plain_fields(obj: object) -> dict[str, object]:
+    """A dataclass as :func:`plain` gives it."""
+    data = plain(obj)
+    assert isinstance(data, dict)
+    return data
 
 
 def plain(obj: object) -> object:

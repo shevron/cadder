@@ -50,6 +50,17 @@ class SupportPull:
     force_n: float  #: summed over the faces that pull
     load_share: float | None  #: ``force_n`` over the size of the case's load (``None``: there is no load)
     area_share: float  #: of the support's area
+    may_pull: bool = False  #: a joint says that the face is glued
+
+
+@dataclass(frozen=True)
+class JointResult:
+    """What a joint of the specification was made into, and what it carries."""
+
+    kind: str  #: its class, such as ``"Screwed"``
+    made_of: str  #: what its supports were made from
+    supports: list[str]  #: their names, as in the reactions and pulls
+    reactions: dict[str, list[float]]  #: the force it puts on the part (N), by load case
 
 
 @dataclass(frozen=True)
@@ -89,6 +100,8 @@ class FemResult:
     #: the couple each support puts on the part (N·mm) about the middle of the faces in its region,
     #: by load case and support name
     couples: dict[str, dict[str, list[float]]] = field(default_factory=dict)
+    #: the joints of the spec, by name (:mod:`cadder.joints`)
+    joints: dict[str, JointResult] = field(default_factory=dict)
     #: the pull of each support that isn't push-only, by load case and support name; it never affects the status
     pulls: dict[str, dict[str, SupportPull]] = field(default_factory=dict)
     #: the meshes whose solve failed, in order, whatever was done then; they never affect the status

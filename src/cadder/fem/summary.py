@@ -121,7 +121,7 @@ def summary_of(data: Data) -> dict[str, object]:
     ``passing`` and ``criteria`` (counts), ``change`` (what moved most since the baseline run),
     ``mesh_change`` (the same between the two meshes), ``convergence`` (the compliance change
     between them), ``failed_checks`` (names), ``reasons`` (why it is no plain PASS,
-    :func:`grouped`), ``pulling_supports`` (those that pull on the part
+    :func:`grouped`), ``joints`` (each one's kind, by name), ``pulling_supports`` (those that pull on the part
     too hard for a screw or a base; they don't affect the verdict), ``failed_attempts`` (the meshes whose solve
     failed, :func:`~cadder.fem.reasons.counted_attempts`; nor do they), ``mesher``, ``sheet`` (the governing case's
     overview picture, relative to the result's folder; ``None`` if not drawn)."""
@@ -135,6 +135,8 @@ def summary_of(data: Data) -> dict[str, object]:
     assert isinstance(mesh, Mapping)
     attempts = data.get("failed_attempts") or []
     assert isinstance(attempts, list)
+    joints = data.get("joints") or {}
+    assert isinstance(joints, Mapping)
     return {
         "part": data.get("part", ""),
         "verdict": data.get("status", ""),
@@ -146,6 +148,7 @@ def summary_of(data: Data) -> dict[str, object]:
         "convergence": _convergence(checks),
         "failed_checks": [c["name"] for c in checks if not c["ok"]],
         "reasons": grouped(_reasons(data)),
+        "joints": {name: joint["kind"] for name, joint in joints.items()},
         "pulling_supports": pulling_supports(data.get("pulls")),
         "failed_attempts": counted_attempts(attempts),
         "mesher": mesh.get("mesher", ""),
@@ -274,6 +277,10 @@ def block(info: Data, rows: Sequence[Data], folder: Path) -> str:
             out.append(f"  {_reason_line(reason)}")
         else:  # the line above says why
             out.append(f"  {reason['code']}, a remark: {reason['settle']} ({reason['guide']})")
+    joints = info.get("joints") or {}
+    assert isinstance(joints, Mapping)
+    if joints:
+        out.append(f"  held by: {', '.join(f'{name} ({kind})' for name, kind in joints.items())}")
     out.append(f"  report: {folder / 'report.md'}; log: {folder / 'run.log'}")
     return "\n".join(out)
 
@@ -297,6 +304,10 @@ def markdown(summary: Data) -> list[str]:
         lines.append(f"- convergence (compliance, between the meshes): {float(summary['convergence']):.1%}")  # type: ignore[arg-type]
     if summary["failed_checks"]:
         lines.append(f"- failed sanity checks: {', '.join(summary['failed_checks'])}")  # type: ignore[arg-type]
+    joints = summary.get("joints") or {}
+    assert isinstance(joints, Mapping)
+    if joints:
+        lines.append(f"- held by: {', '.join(f'{name} ({kind})' for name, kind in joints.items())}")
     return lines + [f"- {_reason_line(reason)}" for reason in _group_rows(summary)]
 
 

@@ -54,6 +54,7 @@ from cadder.fem.evaluate import (
     stress_result,
 )
 from cadder.fem.export import FEM_FACETS, export_part_stl
+from cadder.fem.joints import PlacedJoint, member_surfaces, place_joints, with_supports
 from cadder.fem.mesh import (
     ATTEMPTS,
     GMSH,
@@ -73,13 +74,15 @@ from cadder.fem.mesh import (
 from cadder.fem.mobility import Members, mechanism, moving_members
 from cadder.fem.pull import support_pulls
 from cadder.fem.quick import quick_refusal
-from cadder.fem.reasons import RawPeak, of_criterion, status_of
+from cadder.fem.reasons import RawPeak, of_criterion, of_slip, status_of
 from cadder.fem.report import geometry_hash, markdown, update_verdicts
-from cadder.fem.result import Check, Criterion, FailedAttempt, FemResult, criterion_key
+from cadder.fem.result import Check, Criterion, FailedAttempt, FemResult, JointResult, criterion_key
+from cadder.fem.slip import slip_of
 from cadder.fem.solve import FixedEdge, Forces, Solved, solve_cases
 from cadder.fem.stl import COLLAPSE_TOL, CleanStl, clean_stl, place_stl, read_triangles
 from cadder.fem.summary import block, elapsed_text
 from cadder.fem.viz import node_utilization, render, write_case_data
+from cadder.joints import JointError, Screwed
 from cadder.part import FemSpec, LoadCase, MaterialPart
 from cadder.regions import Cylinder, Region
 from cadder.types import Matrix, Vec3
@@ -137,6 +140,8 @@ class Subject:
     pieces: tuple[Piece, ...]
     bonds: tuple[Bond, ...] = ()
     contacts: tuple[Contact, ...] = ()
+    #: the spec's joints on the part's surface (:func:`with_joints`); ``spec`` then has their supports too
+    joints: tuple[PlacedJoint, ...] = ()
 
     @property
     def name(self) -> str:
@@ -157,6 +162,20 @@ def subject_of(target: MaterialPart | BondedCheck) -> Subject:
     if target.fem is None:
         raise applied.SpecError(f"{target.name} has no FEM spec (fem_status: {target.fem_status})")
     return Subject(target, target.fem, (Piece(target.name, target, target.axis),))
+
+
+def with_joints(subject: Subject, stls: Sequence[Path]) -> Subject:
+    """``subject`` with the supports that the joints of its spec stand for, made on the surfaces of its pieces'
+    ``stls``."""
+    if not subject.spec.joints:
+        return subject
+    names = [piece.name for piece in subject.pieces]
+    surfaces = {name: read_triangles(path) for name, path in zip(names, stls, strict=True)}
+    try:
+        placed = place_joints(subject.spec, subject.target.analysis_handles(), member_surfaces(surfaces))
+    except JointError as error:
+        raise applied.SpecError(f"{subject.name}: {error}") from error
+    return dataclasses.replace(subject, spec=with_supports(subject.spec, placed), joints=placed)
 
 
 @dataclass(frozen=True)
@@ -971,7 +990,62 @@ def _judge(
                     f"motion of rigid body {rigid.body}",
                 )
             )
+        rows += _slip_rows(subject.joints, solved, case)
     return rows
+
+
+def _slip_rows(joints: Sequence[PlacedJoint], solved: Solved, case: LoadCase) -> list[Criterion]:
+    """Whether each screwed joint slips in a load case: the force along its face at the screw that carries most,
+    against what friction holds there."""
+    rows = []
+    for placed in joints:
+        joint = placed.joint
+        if placed.clamp is None or not isinstance(joint, Screwed):
+            continue
+        slip = slip_of(
+            placed.clamp,
+            joint.preload_n,
+            joint.friction,
+            solved.mesh.nodes,
+            solved.supports[case.name],
+            solved.results[case.name],
+        )
+        name = f"slip/{joint.label}"
+        value, limit, util = round(slip.demand_n, 3), round(slip.held_n, 3), slip.demand_n / slip.held_n
+        count = len(placed.clamp.screws)
+        rows.append(
+            Criterion(
+                name,
+                case.name,
+                value,
+                limit,
+                "N",
+                round(util, 3),
+                of_slip(name, case.name, util, value, limit),
+                f"joint {joint.label} (Screwed) passes on {slip.force_n:.4g} N along its face and "
+                f"{abs(slip.moment_n_mm):.4g} N·mm about the middle of its {count} screw{'s' if count > 1 else ''}: "
+                f"{slip.demand_n:.4g} N at the one that carries most. Friction {joint.friction:g} holds "
+                f"{slip.held_n:.4g} N at each (preload {joint.preload_n:g} N; the base presses on the face with "
+                f"{slip.press_n:.4g} N in all)",
+            )
+        )
+    return rows
+
+
+def _joint_results(subject: Subject, reactions: Mapping[str, Mapping[str, Sequence[float]]]) -> dict[str, JointResult]:
+    """What each joint of the spec was made into, and the force it puts on the part in each load case."""
+    return {
+        placed.joint.label: JointResult(
+            placed.joint.kind,
+            placed.made_of,
+            [support.name for support in placed.supports],
+            {
+                case: [round(sum(found[s.name][i] for s in placed.supports), 3) for i in range(3)]
+                for case, found in reactions.items()
+            },
+        )
+        for placed in subject.joints
+    }
 
 
 def _equilibrium(cases: Sequence[LoadCase], solved: Solved) -> list[Check]:
@@ -1258,7 +1332,6 @@ def analyze(
     """
     attempts = [] if attempts is None else attempts
     subject = subject_of(target)
-    spec = subject.spec
     started = time.time()
     work = out_dir / subject.name
     work.mkdir(parents=True, exist_ok=True)
@@ -1274,6 +1347,8 @@ def analyze(
         result.baseline = _baseline(work / PREVIOUS_RESULT, "the previous run")
 
     cleans = _prepare_geometry(subject, work, options, stl, log)
+    subject = with_joints(subject, [c.path for c in cleans])
+    spec = subject.spec
     size_fields = [
         _size_field(
             spec,
@@ -1357,6 +1432,7 @@ def analyze(
     result.checks += _bond_mesh_checks(groups)
     reactions = {case: found for group in groups for case, found in _reactions(group.cases, group.solved).items()}
     result.reactions = {case.name: reactions[case.name] for case in spec.load_cases}
+    result.joints = _joint_results(subject, result.reactions)
     couples = {case: found for group in groups for case, found in _support_couples(group.cases, group.solved).items()}
     result.couples = {case.name: couples[case.name] for case in spec.load_cases}
     pulls = {case.name: support_pulls(spec, case, group.solved) for group in groups for case in group.cases}
@@ -1394,7 +1470,7 @@ def analyze(
     result.notes.append(
         "Supports are fixed constraints (push-only ones keep only the nodes in contact, radial ones hold "
         "only along the radius, elastic ones are springs; no friction "
-        "or preload), loads are spread over regions; "
+        f"or preload{' but those of the joints' if subject.joints else ''}), loads are spread over regions; "
         f"strength is judged away from the edges of loaded and supported patches "
         f"({_judging_distances(subject, groups)})"
         + (
@@ -1527,6 +1603,7 @@ def _assumed_inputs(subject: Subject) -> list[str]:
     items: list[str] = []
     for piece in subject.pieces:
         items += [item for item in piece.part.assumed_inputs() if item not in items]
+    items += [item for joint in spec.joints for item in joint.assumed_inputs()]
     items += [f"load case {c.name}: {c.source}" for c in spec.load_cases if c.assumed]
     items += [f"limit {lim.name}" for lim in spec.displacement_limits if lim.assumed]
     items += [f"limit {rigid.name}" for rigid in spec.rigid_limits if rigid.assumed]
