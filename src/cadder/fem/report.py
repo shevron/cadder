@@ -117,7 +117,8 @@ def _attempt_lines(result: FemResult) -> list[str]:
         "|---|---|---|---|---|",
         *(
             f"| {a.mesh}, {a.tets} tets | {a.case or '-'} | {FAILURE_WORDS[a.kind]} | {elapsed_text(a.seconds)} | "
-            f"{' '.join(a.error.split()).replace('|', '/')} |"
+            f"{' '.join(a.error.split()).replace('|', '/')}"
+            f"{f'; input kept as `{a.kept_input}`' if a.kept_input else ''} |"
             for a in result.failed_attempts
         ),
     ]

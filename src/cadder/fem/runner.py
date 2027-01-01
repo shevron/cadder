@@ -26,6 +26,7 @@ from cadder.fem.ccx import (
     ContactJoint,
     Results,
     SolveError,
+    SolverCrashError,
     SolverMaterial,
     SolverMemoryError,
     SolverMissingError,
@@ -108,6 +109,8 @@ GRADING, MAX_FAR_SIZE = 2.5, 6.0
 REFINE_BAND = (0.6, 1.6)
 #: The result of the run before, kept next to the new one for the comparison in the report.
 PREVIOUS_RESULT = "previous_result.json"
+#: How the name of the kept input file starts on which CalculiX crashed last. Later runs leave it there.
+CRASHED_INPUT = "crashed_"
 #: The log of the run, next to its result.
 RUN_LOG = "run.log"
 #: A quick run's mesh: its element sizes are this many times the official ones (unless ``--size``).
@@ -342,8 +345,8 @@ def _mesh_and_solve(
     """Mesh every piece and solve its load cases (only ``cases``, if given; push-only contact
     starting from ``seed``'s, if given; ``members`` that contacts let move on their own), each
     CalculiX run within the time ``reference``'s runs predict (see :func:`ccx_limit`); if CalculiX
-    fails on the mesh, mesh again the next way (:data:`ATTEMPTS`). Each solve that fails is added to
-    ``attempts``, whatever follows."""
+    fails on the mesh, mesh again the next way (:data:`ATTEMPTS`), but not if it crashes. Each solve
+    that fails is added to ``attempts``, whatever follows."""
     first = 0
     failed: RuntimeError | None = None  # CalculiX, on the mesh before
     while first < len(ATTEMPTS):
@@ -397,6 +400,16 @@ def _mesh_and_solve(
                 cases,
                 _contact_joints(subject, mesh, views, touching),
             )
+        except SolverCrashError as exc:
+            kept = _keep_crashed(exc.inp)
+            crash = SolverCrashError(
+                f"CalculiX crashed on the {tag} mesh ({len(mesh.tets)} tets), load case {exc.case} ({exc}). Its input "
+                f"is kept as {kept}. It is no fault of the mesh; the check can be run again, as a crash can be random",
+                kept,
+            )
+            seconds = round(time.monotonic() - began, 1)
+            attempts.append(FailedAttempt(tag, len(mesh.tets), exc.case, exc.kind, str(exc), seconds, kept.name))
+            raise crash from exc
         except SolveError as exc:
             seconds = round(time.monotonic() - began, 1)
             attempts.append(FailedAttempt(tag, len(mesh.tets), exc.case, exc.kind, str(exc), seconds))
@@ -420,6 +433,14 @@ def _mesh_and_solve(
     raise RuntimeError(f"no usable {tag} mesh of {subject.name}")
 
 
+def _keep_crashed(inp: Path) -> Path:
+    """Keep the deck ``inp``, on which CalculiX crashed, under a name that later runs leave alone, in place of the one
+    kept before (they are tens of MB each); its new path."""
+    for old in inp.parent.glob(f"{CRASHED_INPUT}*.inp"):
+        old.unlink()
+    return inp.replace(inp.with_name(CRASHED_INPUT + inp.name))
+
+
 def _rough_contact(
     subject: Subject,
     stls: Sequence[Path],
@@ -433,13 +454,13 @@ def _rough_contact(
     """The load cases solved on a mesh rougher than the coarse one, where finding the contact of
     the push-only supports and the members takes the same passes for a fraction of the cost; ``None``
     without either, when not seeding, or if the rough mesh can't be solved (the coarse one then searches
-    from scratch). Its failed solves are added to ``attempts``."""
+    from scratch; a crash of CalculiX stops the check). Its failed solves are added to ``attempts``."""
     if not options.seed_contact or not (subject.contacts or any(s.push_only for s in subject.spec.supports)):
         return None
     rougher = [sizes.scaled(REFINEMENT) for sizes in size_fields]
     try:
         return _mesh_and_solve(subject, stls, rougher, work, "rough", options, log, members=members, attempts=attempts)
-    except SolverMissingError:
+    except SolverMissingError, SolverCrashError:
         raise
     except (RuntimeError, applied.CoarseMeshError) as exc:
         log(f"  no contact from a rough mesh ({str(exc)[:70]}); the coarse mesh searches from scratch")
@@ -1244,7 +1265,7 @@ def analyze(
     if (work / "result.json").is_file():
         (work / "result.json").replace(work / PREVIOUS_RESULT)
     for old in work.glob("*"):
-        if old.is_file() and old.name != PREVIOUS_RESULT:
+        if old.is_file() and old.name != PREVIOUS_RESULT and not old.name.startswith(CRASHED_INPUT):
             old.unlink()
     result = FemResult(subject.name, official=not options.quick, failed_attempts=attempts)
     if options.reference is not None:

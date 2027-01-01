@@ -53,10 +53,18 @@ the diagonal, which on a 3.3 m tube is more than its 2.6 mm wall, and it returne
 
 ### When a solve fails
 
-If CalculiX fails on a mesh, cadder meshes again the next way, because most often the mesh is to blame. That also gets past
-a fault of CalculiX itself, so a failure is never only logged: each one is in the result (`FemResult.failed_attempts`),
-with a remark. In one check CalculiX crashed on four fine meshes, and the fifth's result was recorded, after 102 minutes
-instead of 17, with no word of it.
+If CalculiX fails on a mesh, cadder meshes again the next way, because most often the mesh is to blame. Each failure
+is in the result (`FemResult.failed_attempts`), with a remark.
+
+**A crash stops the check at once** (C26), on any mesh. It is a fault of CalculiX or of the deck, and another mesh would
+only hide it: in one check CalculiX crashed on four fine meshes, and the fifth's result was recorded, after 102 minutes
+instead of 17, with no word of it. The price is that a random crash leaves the check without a new verdict until it is run
+again. It ends as a check that could not be run, also on the fine mesh: the coarse mesh's results are no verdict there.
+
+The deck that crashed is moved to `crashed_<mesh>_<case>.inp`, which later runs don't clear. Only the latest is kept, as it
+can take tens of MB. Like any official check that could not be run, one that crashed leaves a report but no `result.json`:
+with one, `--stale` would take the check for done. If load cases solved in parallel fail together, the crash is what is
+reported.
 
 `ccx.failure_kind` tells the failures apart:
 
@@ -67,8 +75,8 @@ instead of 17, with no word of it.
 | A message about the Jacobian, memory, convergence or reading the deck | That kind. CalculiX exits with 201 for nearly all of them, so the code doesn't tell |
 | Its CPU limit's signal, or no progress | Out of time |
 
-The kind is only reported. What happens next depends on the exception's class: a `CalculixError` leads to another mesh,
-the other `SolveError`s don't.
+What happens next depends on the exception's class: a `CalculixError` leads to another mesh, the other `SolveError`s
+(`SolverCrashError` among them) don't. A run that was killed from outside is a `CalculixError`: it is no fault of CalculiX.
 
 ### Two meshes
 

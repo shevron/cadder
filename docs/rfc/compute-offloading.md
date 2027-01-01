@@ -389,7 +389,7 @@ it instead of calling `solve_cases`. [Meshing the exact geometry](fem-from-brep.
 this seam, not the seam.
 
 **Errors.** The runner reacts to their types: `SolverTimeoutError` and `SolverMemoryError` on the fine mesh
-keep the coarse results, `DeckError` and `SolverMissingError` stop at once, and a `CalculixError` makes it mesh
+keep the coarse results, `DeckError`, `SolverCrashError` and `SolverMissingError` stop at once, and a `CalculixError` makes it mesh
 again. `SolveTask` lists these (§4.3).
 
 ### 7.2 What it packs

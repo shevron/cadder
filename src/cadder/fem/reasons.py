@@ -113,7 +113,7 @@ KINDS = {
     ),
     Code.SOLVER_FAULT: Kind(
         "A sound deck does neither, whatever the mesh: report it as a problem of cadder's or CalculiX's, with the "
-        "check's `run.log`.",
+        "check's `run.log` and, after a crash, the input file kept beside it (`crashed_*.inp`).",
         "fem failed attempts",
     ),
     Code.SOLVE_FAILED: Kind(

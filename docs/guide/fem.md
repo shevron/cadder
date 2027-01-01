@@ -491,14 +491,14 @@ push-only nor radial, the report and `pulls` in `result.json` give, per load cas
 
 ### Failed attempts
 
-When CalculiX fails on a mesh, cadder makes another one in another way and solves again, and the verdict rests on that
-one. The result says so: the line that `cadder fem` prints counts the failures (*4 failed attempts: 4 crashed (fine
-mesh, half)*), and the report and `failed_attempts` in `result.json` have each one's mesh, load case, kind, time and
-message. They change no verdict.
+When CalculiX fails on a mesh, cadder mostly makes another one in another way and solves again, and the verdict rests
+on that one. A crash stops the check instead. The result says what failed: the line that `cadder fem` prints counts
+the failures (*2 failed attempts: 2 bad elements (fine mesh, half)*), and the report and `failed_attempts` in
+`result.json` have each one's mesh, load case, kind, time and message. They change no verdict.
 
 | Kind | Means | Then |
 |---|---|---|
-| `crashed` | CalculiX ended by a fault of its own (a signal such as SIGSEGV) | Another mesh |
+| `crashed` | CalculiX ended by a fault of its own (a signal such as SIGSEGV) | The check stops, without a verdict |
 | `refused_deck` | CalculiX can't read its input file | The check stops, or another mesh if CalculiX doesn't say which card it was |
 | `bad_elements` | Elements without a volume, or inside out | Another mesh |
 | `not_converged` | CalculiX's iterations, or cadder's search for what stays in contact, found no solution | Another mesh for the first; the check stops for the second |
@@ -507,9 +507,14 @@ message. They change no verdict.
 | `out_of_time` | It reached its [time limit](#time-limits), or hung | The check stops, or keeps the coarse mesh's results if it was the fine one |
 | `other` | None of these; the message has what CalculiX printed | Another mesh, or the check stops if the results can't be read |
 
-- **A crash or a refused input file is not the mesh's fault,** even if another mesh gets through. Report it.
-- **On the rough mesh,** where the contact is first looked for, any failure that stops the check elsewhere only makes
-  the coarse mesh search from scratch.
+- **A crash or a refused input file is not the mesh's fault,** even if another mesh would get through. Report it, with
+  `run.log`. The next run replaces that file, so copy it first.
+- **The input file of a crash is kept** in the check's results folder, as `crashed_<mesh>_<case>.inp`, and the message and
+  the report name it. Later runs leave it there, until CalculiX crashes on that check again: only the latest is
+  kept, as it can take tens of MB. Delete it when you no longer need it. A quick run keeps its own, in its own folder.
+- **A crash can be random.** Running the check again may then give a verdict, but the fault is still there.
+- **On the rough mesh,** where the contact is first looked for, any failure but a crash only makes the coarse mesh
+  search from scratch.
 - **A failed attempt costs time:** the meshing and all solves up to the failure.
 
 ### The verdict and its reasons

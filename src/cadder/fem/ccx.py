@@ -83,6 +83,17 @@ class CalculixError(SolveError):
         self.kind = kind
 
 
+class SolverCrashError(SolveError):
+    """CalculiX crashed: a fault of its own or of the deck, which another mesh would only hide."""
+
+    kind = Failure.CRASHED
+
+    def __init__(self, message: str, inp: Path) -> None:
+        """A crash on the deck ``inp``, described by ``message``."""
+        super().__init__(message)
+        self.inp = inp
+
+
 class SolverMissingError(RuntimeError):
     """The CalculiX binary was built without the solver the input asks for (``--solver``)."""
 
@@ -777,7 +788,10 @@ def run_ccx(inp: Path, threads: int = 1, limit_s: float | None = None, stop: thr
             name = _signal_name(-returncode)
             ended = f"crashed ({name})" if kind is Failure.CRASHED else f"killed from outside ({name})"
             said = f"{ended}{f'; {said}' if said else ''}"
-        raise CalculixError(f"CalculiX failed on {inp.name}: {said or text[-300:]}", kind)
+        message = f"CalculiX failed on {inp.name}: {said or text[-300:]}"
+        if kind is Failure.CRASHED:
+            raise SolverCrashError(message, inp)
+        raise CalculixError(message, kind)
     results = dataclasses.replace(read_frd(frd), cpu_s=cpu_s)
     dat = inp.with_suffix(".dat")
     if not dat.is_file():

@@ -62,6 +62,7 @@ class FailedAttempt:
     kind: Failure
     error: str
     seconds: float  #: wall time it took, meshing and waiting for memory included
+    kept_input: str = ""  #: the input file of a crash, kept in the check's results folder
 
 
 @dataclass

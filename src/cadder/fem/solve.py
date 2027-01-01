@@ -26,6 +26,7 @@ from cadder.fem.ccx import (
     Results,
     RigidTie,
     SolveError,
+    SolverCrashError,
     SolverTimeoutError,
     Supports,
     run_ccx,
@@ -755,7 +756,7 @@ def solve_cases(
                 if len(bases) > 1:
                     log(f"    a load case failed ({str(failure)[:70]}); stopping the others")
                 _stop_all(futures, stop)
-                raise failure
+                raise _crash(futures) or failure
         solved = dict(zip(bases, (f.result() for f in futures), strict=True))
         results: dict[str, Results] = {}
         ended: dict[str, Touching] = {}
@@ -795,6 +796,14 @@ def _first_failure[T](futures: Sequence[Future[T]]) -> BaseException | None:
         failure = next((f.exception() for f in futures if f in done and f.exception() is not None), None)
         if failure is not None or not pending:
             return failure
+
+
+def _crash[T](futures: Sequence[Future[T]]) -> SolverCrashError | None:
+    """The first crash of CalculiX among ``futures``, once all have ended: another failure at the same time must not
+    hide it."""
+    wait(futures)
+    errors = (f.exception() for f in futures if not f.cancelled())
+    return next((error for error in errors if isinstance(error, SolverCrashError)), None)
 
 
 def _seed(
