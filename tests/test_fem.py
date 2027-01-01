@@ -11,6 +11,7 @@ import re
 import signal
 import threading
 import time
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -1235,6 +1236,29 @@ def test_calculix_reads_a_spring_of_any_stiffness(tmp_path, nodal_stiffness):
     write_input(deck, mesh, [body], supports, {4: (0.0, 0.0, -LOAD_N)})
     displacement = run_ccx(deck).displacement
     assert nodal_stiffness * sum(displacement[n][2] for n in (5, 6, 7)) == pytest.approx(-LOAD_N, rel=1e-3)
+
+
+def test_the_card_blocks_of_a_deck_do_not_grow_with_its_springs(tmp_path):
+    """CalculiX links the blocks of cards it reads in the same turn, and may misread a deck of over
+    100,000: ``*ELEMENT`` and ``*SPRING`` cards that alternate make two a spring."""
+
+    def blocks(faces: int) -> tuple[int, int]:
+        """The springs of a bed of ``faces`` faces, and the deck's changes between elements and other cards."""
+        nodes = {n: (float(n), 0.0, 0.0) for n in range(1, 6 * faces + 1)}
+        bed = [
+            TriFace((n, n + 1, n + 2, n + 3, n + 4, n + 5), (0, 0, 0), (0, 0, -1), 1.0)
+            for n in range(1, 6 * faces + 1, 6)
+        ]
+        support = Supports(frozenset(nodes), (True, True, True), "bed", stiffness=10.0)
+        deck = tmp_path / f"{faces}.inp"
+        write_input(deck, Mesh(nodes, [], bed, 1.0), (), [support], {})
+        cards = [line.split(",")[0] for line in deck.read_text().splitlines() if line.startswith("*")]
+        turns = [card == "*ELEMENT" for card in cards]
+        return cards.count("*SPRING"), sum(a != b for a, b in pairwise(turns))
+
+    (few, few_blocks), (many, many_blocks) = blocks(1), blocks(20)
+    assert (few, many) == (9, 180)
+    assert many_blocks == few_blocks
 
 
 def test_bending_is_judged_against_the_bending_strength_and_the_section_mean_against_tension():

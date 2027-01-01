@@ -211,6 +211,17 @@ the solver (`quick`): it would fail the same way, at a higher price.
 **Known gap:** the hashes don't include the solver's own version. A change to cadder's FEM model
 doesn't mark verdicts stale, and a change to what is hashed marks them all stale without saying why.
 
+## A limit of CalculiX's deck reader
+
+CalculiX splits a deck into blocks of cards that it reads in the same turn (`*NODE`, `*ELEMENT`, `*NSET`, … and
+"everything else"), and links the blocks of each kind. Version 2.24 doesn't initialize the link of a new block. The
+first 100,000 blocks are in zeroed memory, where that does no harm. With more, it may follow a stray link: the same
+valid deck is then mostly read well, and now and then crashes it or is refused (`element 0 is already defined`).
+
+So **the number of blocks must not grow with the mesh**. Cards of one kind in a row are one block; cards that
+alternate are a block each. `ccx.write_input` therefore writes the `*ELEMENT` cards of all springs before their
+`*SPRING` cards. CalculiX reads all elements first anyway, so the order changes no result.
+
 ## Several checks at once
 
 CalculiX's direct solver needs memory that grows faster than the mesh, and a run that doesn't fit swaps
