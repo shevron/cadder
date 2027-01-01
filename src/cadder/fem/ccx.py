@@ -610,10 +610,13 @@ def write_input(
                 axes = support.radial.frame(mesh.nodes[n])
                 loads[n] = [sum(loads[n][i] * axis[i] for i in range(3)) for axis in axes]
     grounded = springs(mesh, supports) + [spring for joint in joints for spring in joint.springs()]
-    for element, spring in enumerate(grounded, start=len(mesh.tets) + 1):
+    # every *ELEMENT card, then every *SPRING card: alternating, they make two blocks a spring, and
+    # CalculiX (2.24) misreads a deck of over 100,000 blocks at random (see docs/design/fem.md)
+    numbered = list(enumerate(grounded, start=len(mesh.tets) + 1))
+    for element, spring in numbered:
+        out += [f"*ELEMENT, TYPE=SPRING1, ELSET=SPR{element}", f"{element},{spring.node}"]
+    for element, spring in numbered:
         out += [
-            f"*ELEMENT, TYPE=SPRING1, ELSET=SPR{element}",
-            f"{element},{spring.node}",
             f"*SPRING, ELSET=SPR{element}",
             str(spring.axis + 1),
             f"{spring.stiffness:#.8g}",  # "#": without a decimal point CalculiX reads no data
