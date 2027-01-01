@@ -65,13 +65,14 @@ cadder step [OPTIONS] [names]...
 
 Export parts and assemblies to STEP, into step/.
 
-The files have exact surfaces, names, face colors and placements, and one shape per distinct part. A name that is both a part and an assembly gives NAME.step and NAME_assembly.step.
+The files have exact surfaces, names, face colors and placements, and one shape per distinct part. A name that is both a part and an assembly gives NAME.step and NAME_assembly.step. With --no-reference the assembly goes into NAME-no-reference.step without walls, floors and other reference geometry.
 
 | Argument or option | What it does | Default |
 |---|---|---|
 | `names...` | Part or assembly names (default: the assemblies and the made parts). |  |
 | `--out <path>` | Output folder. |  |
 | `--print-frame`, `--no-print-frame` | Export parts as they are printed (default: their model frame). |  |
+| `--reference`, `--no-reference` | Include reference geometry in assemblies. | on |
 
 ## `export`
 
@@ -86,7 +87,7 @@ Without names, everything is written in those of the formats that fit it: an STL
 | Argument or option | What it does | Default |
 |---|---|---|
 | `names...` | Part or assembly names (default: the assemblies and the made parts). |  |
-| `--format <str>` | Formats, separated by commas: stl, step, bom (assemblies only). |  |
+| `--format <str>` | Formats, separated by commas: stl, step, step-no-reference and bom (last two for assemblies only). |  |
 | `--out <path>` | Output folder. |  |
 
 ## `render`

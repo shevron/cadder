@@ -47,7 +47,9 @@ current parameters. Reference geometry counts in neither.
 criteria and pictures, and **Run the check** ([more](fem.md#running-a-check)).
 
 **Download.** A part as STEP, a printed one also as STL (as printed); an assembly or sub-assembly as one STEP
-file or as its BOM in CSV. The command for it is
+file or as its BOM in CSV. **STEP** includes reference geometry, even if hidden in the view. If the assembly
+has both reference geometry and parts to make or buy, **STEP without reference geometry** leaves out walls,
+floors and other reference parts. The command for it is
 [`cadder export`](getting-started.md#exporting-files), which also writes an STL of a part that isn't printed.
 
 **PNG** in the same menu is a picture of the whole 3D view as it is now, whatever is selected: its camera, hidden
