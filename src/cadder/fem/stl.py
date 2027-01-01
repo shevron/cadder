@@ -11,6 +11,7 @@ import manifold3d
 import numpy as np
 from numpy.typing import NDArray
 
+from cadder._manifold import from_mesh
 from cadder.types import Vec3
 
 #: Vertices closer than this (mm) are welded together.
@@ -244,11 +245,8 @@ def collapse_needles(source: Path, dest: Path, tolerance: float = COLLAPSE_TOL) 
     :data:`MIN_DOUBLE_AREA`, but gmsh fails to rebuild a surface containing them.
     """
     points, triangles = read_triangles(source)
-    solid = manifold3d.Manifold(
-        manifold3d.Mesh(vert_properties=points.astype(np.float32), tri_verts=triangles.astype(np.uint32))
-    )
-    if solid.status() != manifold3d.Error.NoError:
-        raise RuntimeError(f"{source.name} is not a closed surface: {solid.status()}")
+    mesh = manifold3d.Mesh(vert_properties=points.astype(np.float32), tri_verts=triangles.astype(np.uint32))
+    solid = from_mesh(mesh, f"{source.name} is not a closed surface", RuntimeError)
     simplified = solid.simplify(tolerance).to_mesh()
     vertices = simplified.vert_properties[:, :3]
     lines = ["solid part"]

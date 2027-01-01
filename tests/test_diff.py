@@ -162,8 +162,23 @@ def test_report_needs_the_built_page(tmp_path: Path) -> None:
         write_report(before, after, compare_snapshots(before, after), tmp_path, template=tmp_path / "missing.html")
 
 
-def test_solid_diff_of_boxes() -> None:
+def test_solid_diff_rejects_an_open_mesh() -> None:
+    closed = box(1, 1, 1)
+    with pytest.raises(ValueError, match="mesh is not a closed solid"):
+        solid_diff(closed, closed[:-1])
 
+
+def test_solid_diff_keeps_disjoint_additions() -> None:
+    original = box(1, 1, 1)
+    additions = [box(1, 1, 1, at=3), box(1, 1, 2, at=6)]
+    result = solid_diff(original, np.concatenate([original, *additions]))
+    assert result.added_volume == pytest.approx(3)
+    assert result.added is not None
+    assert same_surface(result.added, np.concatenate(additions), tolerance=1e-6)
+    assert result.removed is None
+
+
+def test_solid_diff_of_boxes() -> None:
     # A 1×1×1 box grows to 1×1×2 and loses nothing; a box shifted by 0.5 in x gains and loses
     # a 0.5×1×1 slab.
     grown = solid_diff(box(1, 1, 1), box(1, 1, 2))
