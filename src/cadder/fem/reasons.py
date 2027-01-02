@@ -29,6 +29,7 @@ class Code(StrEnum):
 
     OVER_LIMIT = "over_limit"
     NEAR_LIMIT = "near_limit"
+    SLIP = "slip"  #: a screwed joint slips, or nearly
     RAW_PEAK = "raw_peak"
     NOT_CONVERGED = "not_converged"
     UNBALANCED = "unbalanced"
@@ -65,6 +66,12 @@ KINDS = {
         "Go through the assumed inputs in the report: if one of them may be worse than assumed, make the part "
         "stronger or stiffer there.",
         "fem verdict",
+    ),
+    Code.SLIP: Kind(
+        "Use more screws, place them nearer to the load's line or further apart, or tighten them more if the material "
+        "under their heads takes it; or let a pin or a shoulder take the force, and model that. A higher friction "
+        "needs a source.",
+        "fem slip of a screwed joint",
     ),
     Code.RAW_PEAK: Kind(
         "Look at that spot in the pictures, and by hand compare the force there over the area it really acts on with "
@@ -221,6 +228,29 @@ def of_criterion(
     return tuple(found)
 
 
+def of_slip(criterion: str, case: str, utilization: float, value: float, limit: float) -> tuple[Reason, ...]:
+    """Why a screwed joint is no plain PASS: the force along its face at a screw (``value``, N) is over what friction
+    holds there (``limit``), or over :data:`MARGINAL_FROM` of it. Empty if it isn't."""
+    if utilization <= MARGINAL_FROM:
+        return ()
+    slips = utilization > 1
+    state = "slips" if slips else f"holds, but with over {MARGINAL_FROM:.0%} of its friction"
+    return (
+        Reason(
+            code=Code.SLIP,
+            status=Status.FAIL if slips else Status.MARGINAL,
+            why=f"{label(criterion, case)}: the screwed joint {criterion.partition('/')[2]} {state}: {value:.4g} N "
+            f"along its face at a screw, where friction holds {limit:.4g} N ({used(utilization)}).",
+            criterion=criterion,
+            case=case,
+            value=value,
+            limit=limit,
+            unit="N",
+            near=f"joint {criterion.partition('/')[2]}",
+        ),
+    )
+
+
 def used(utilization: float) -> str:
     """``utilization`` in percent, with decimals only where rounding would put it on a band's edge."""
     for decimals in (0, 1, 2):
@@ -333,8 +363,8 @@ def not_run(error: str) -> Reason:
 
 def pulling_supports(pulls: object) -> list[dict[str, object]]:
     """The supports that pull on the part with more than :data:`PULL_NAMED_FROM` of the load (``pulls``: a result's,
-    by load case and support), each in the load case where its share is largest (``support``, ``case``, ``force_n``,
-    ``load_share``), the largest first."""
+    by load case and support) and aren't glued, each in the load case where its share is largest (``support``,
+    ``case``, ``force_n``, ``load_share``), the largest first."""
     largest: dict[str, dict[str, object]] = {}
     shares: dict[str, float] = {}
     pulls = pulls or {}
@@ -342,7 +372,7 @@ def pulling_supports(pulls: object) -> list[dict[str, object]]:
     for case, supports in pulls.items():
         for name, pull in supports.items():
             share = pull["load_share"]
-            if share is not None and share > max(PULL_NAMED_FROM, shares.get(name, 0.0)):
+            if share is not None and not pull.get("may_pull") and share > max(PULL_NAMED_FROM, shares.get(name, 0.0)):
                 shares[name] = share
                 largest[name] = {"support": name, "case": case, "force_n": pull["force_n"], "load_share": share}
     return sorted(largest.values(), key=lambda row: -shares[str(row["support"])])

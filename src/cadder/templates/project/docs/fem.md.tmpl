@@ -5,13 +5,15 @@ modeling choices, for people and for the `cadder:fem-analyst` sub-agent (`PROJEC
 where each part's loads come from, which values are assumed, and why supports and limits are
 modeled as they are.
 
-- `bracket`: an example load of 50 N on top of the wall, assumed. One M4 screw clamps the foot to the base plate, so
-  the model has a base that only pushes, the screw's head pressing on the foot, and friction round the screw in the
-  plane of the base.
-    - **Not the whole underside held in every direction:** that glues the foot down. It makes little difference while the
+- `bracket`: an example load of 50 N on top of the wall, assumed. One M4 screw clamps the foot to the base plate: the
+  joint `Screwed` in its FEM spec, which gives a base that only pushes, the screw's head pressing on the foot, and friction
+  round the screw (`uv run cadder help fem joints`).
+    - **Not `Glued`, and no support on the whole underside:** that glues the foot down. It makes little difference while the
       load presses the foot on its base, but under a load that lifts part of it, such as a sideways one, the bracket
       looks far stiffer than it is. The report's *Pull at the supports* shows this.
     - **The preload is assumed:** 300 N, what a light 0.25 N·m gives an M4 (F = T / (0.2 × d)). It presses the plastic
       under the head with about half its short-term strength. The print creeps, so the real pull drops with time.
+    - **The friction is assumed:** 0.2, a low value for plastic on metal. This load needs none of it. A sideways one would
+      turn the foot about its only screw, and the check would say that it slips (`slip/foot`).
     - **The verdict is MARGINAL** although no criterion is near its limit: the raw peak at the edge of the head's seat
       is over the limit. It comes from the preload, not from the load. `uv run cadder help fem raw peaks` says more.

@@ -10,6 +10,7 @@ from cadder.fem import applied
 from cadder.fem.mesh import Cover, Mesh, cover_region
 from cadder.fem.result import SupportPull
 from cadder.fem.solve import PULL_TOL, Solved
+from cadder.joints import Glued
 from cadder.part import FemSpec, Force, LoadCase, Moment, RigidLoad
 from cadder.types import Vec3
 
@@ -18,7 +19,9 @@ def support_pulls(spec: FemSpec, case: LoadCase, solved: Solved) -> dict[str, Su
     """The pull of each support that isn't push-only in a ``case`` of ``spec``, by name.
 
     The reactions at a node that several supports hold count for the first of those that can pull, never for a
-    push-only one: that would hide a pull."""
+    push-only one: that would hide a pull. That of a :class:`~cadder.joints.Glued` joint is marked as one that may
+    be."""
+    glued = {f"{joint.label}/face" for joint in spec.joints if isinstance(joint, Glued)}
     regions = {support.name: support.region for support in spec.supports}
     fixed = [support for support in solved.supports[case.name] if not support.push_only]
     load = load_size(case, solved)
@@ -26,7 +29,7 @@ def support_pulls(spec: FemSpec, case: LoadCase, solved: Solved) -> dict[str, Su
     for support, forces in zip(fixed, applied.support_forces(solved.results[case.name], fixed), strict=True):
         force, area_share = pull_on(cover_region(solved.mesh, regions[support.name]), forces)
         found[support.name] = SupportPull(
-            round(force, 3), round(force / load, 3) if load else None, round(area_share, 3)
+            round(force, 3), round(force / load, 3) if load else None, round(area_share, 3), support.name in glued
         )
     return found
 

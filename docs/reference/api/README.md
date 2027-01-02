@@ -17,6 +17,7 @@ are not listed are for cadder's own use.
 | Module | About |
 |---|---|
 | [`cadder.part`](part.rst) | Parts, printed, cut and bought, and what a FEM check needs to know about them |
+| [`cadder.joints`](joints.rst) | How a part is held in a FEM check: screwed, resting, pinned or glued |
 | [`cadder.handles`](handles.rst) | The places where parts connect, and how two of them mate |
 | [`cadder.component`](component.rst) | What parts and assemblies have in common |
 | [`cadder.assembly`](assembly.rst) | Assemblies by connected handles, and checks of several parts together |

@@ -11,14 +11,14 @@ from `cadder.regions`.
   mechanism may hide it.
 - **The author doesn't judge the design** (C6). Results are read by an independent analyst, and loads,
   limits and safety factors are never changed to make a part pass.
-- **The specification is data on the part:** load cases, supports, limits and rigid bodies, given as
-  regions in space and not as mesh faces. It survives a change of geometry and is part of what a
+- **The specification is data on the part:** load cases, joints or supports, limits and rigid bodies, given by
+  the part's handles and as regions in space, not as mesh faces. It survives a change of geometry and is part of what a
   verdict is recorded for.
 
 ## From part to verdict
 
 ```
-B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → CalculiX per load case
+B-rep → coarse STL → cleaned STL → joints become supports → supports hold it? → tet10 mesh → CalculiX per load case
       → failure index and displacements → second mesh if near a limit → verdict, report, pictures
 ```
 
@@ -26,11 +26,13 @@ B-rep → coarse STL → cleaned STL → supports hold it? → tet10 mesh → Ca
 |---|---|---|
 | Export | `export`, `cadder.report` | The exact solid, tessellated coarsely in a subprocess. Not the mesh boolean: its needles moved results |
 | Clean | `stl` | Welds vertices and removes slivers |
+| Joints | `joints` | Finds each joint's face, holes and seats on the cleaned STL, and makes its supports |
 | Mobility | `mobility` | Finds a part that can still move before meshing, and says how. CalculiX need not notice a singular system |
 | Mesh | `mesh`, `tetwild` | gmsh with several settings, then with needles collapsed, then fTetWild |
 | Loads and supports | `applied` | Regions become nodal forces and held nodes, by the area they cover |
 | Solve | `solve`, `ccx`, `memory` | Proportional load cases are scaled, not solved again. Push-only supports are found by repeated solves |
 | Look at the supports | `pull` | How hard each one pulls on the part, which only glue can do |
+| Slip | `slip` | The force across each screw of a screwed joint, against what friction holds |
 | Judge | `evaluate` | Transversely isotropic materials (C10): transverse and axial modes, or von Mises |
 | Say why | `reasons` | What each verdict rests on. The verdict is computed from it |
 | Record | `report`, `summary`, `verdicts` | |
@@ -122,6 +124,33 @@ mid-edge node of the finer mesh's face gets an extra node whose displacement is 
 - **Reactions are corrected.** CalculiX leaves an equation's forces out of the reactions of the nodes in it, and counts
   the load on a node into the force of its gap. `ccx.with_gap_forces` puts both right.
 
+### Joints
+
+An author who writes supports has to know which ones stand for a screwed foot, and a wrong set looks as good in the
+results as a right one. So a spec says what the joint is (`cadder.joints`), and `fem.joints` makes the supports. The
+solver knows nothing of joints.
+
+| Choice | Because |
+|---|---|
+| Joints name handles | The part's handles already hold the face, each hole's place and direction, and the screw's size |
+| Supports are made on the cleaned STL, before meshing | Only there is it known how large the face is and whether a head has room. A wrong joint costs no mesh |
+| Where a joint's handles are is part of the spec's hash | A moved handle moves a support, and the handles are in no other recorded data. A spec without joints has the hash it had |
+| The friction zone follows the pressure cone under the head (`clamp_zone`) | The fixed 8 mm of `bond_zone` doesn't know the head or the part's thickness |
+| The head's seat is held across the screw too | As in the supports that projects write. Free, the plate's hole would move under a clamped head |
+| `Glued` is the only joint that may pull | It says aloud what a plain fixed `Support` only implies |
+
+**Slip** is judged after the solve, because friction is a fixed constraint in the model and holds any force:
+
+- **The joint's force and moment are shared as in a bolt group,** not read at each screw. Rigid supports at two screws
+  strain the part between them, and those forces cancel out; real friction would give way a little instead.
+- **A screw's own turning counts,** at the mean radius of the friction round it. Without it, a single screw would seem to hold any
+  moment.
+- **Friction holds the smaller of the preload and the base's push.** Screws are held where the preload left them, so a
+  load that lifts the face takes from the push. A load that presses it isn't credited: it may not press at the
+  screw that needs it.
+- **It fails the check.** The force is carried by nothing in the model once friction is used up, so the other results no
+  longer hold. Bearing of the shank on the hole would need contact with play.
+
 ### Pull at the supports
 
 A support that isn't push-only holds a face as if glued. Under a screwed foot that is wrong, and nothing else in a result
@@ -136,6 +165,7 @@ shows it: the balance and the convergence are perfect. So each solve is followed
 | A node that a push-only support holds too counts for the one that can pull | Which support is listed first must not hide a pull |
 | Compared with the forces of the load, not with their moments | A force at a long lever is a load that a glued face carries too easily, and is what should show |
 | Couples count only without any force, at half the diagonal of the mesh | A couple alone has no net force, and the comparison needs some scale |
+| Nothing said of a `Glued` joint's pull | The author has said that the face is glued |
 | Reported, without effect on the verdict | It says that a support is unreal, not how much that matters, and the threshold (0.5 of the load, assumed) rests on few parts |
 
 It is not a sanity check, because a failed one makes a check INCONCLUSIVE.

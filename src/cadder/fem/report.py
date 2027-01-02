@@ -75,6 +75,24 @@ def _vector(components: Sequence[float]) -> str:
     return f"({', '.join(f'{c:g}' for c in components)})"
 
 
+def _joint_lines(result: FemResult) -> list[str]:
+    """The joints of the spec: what each was made into, and the force it puts on the part."""
+    if not result.joints:
+        return []
+    lines = [
+        "",
+        "## Joints",
+        "",
+        "How the part is joined to what holds it, as its spec says, and the force each joint puts on the part (N, "
+        "x y z). Its supports are named `<joint>/<support>` in the sections below.",
+        "",
+    ]
+    for name, joint in result.joints.items():
+        forces = "; ".join(f"{case} {_vector(force)}" for case, force in joint.reactions.items())
+        lines.append(f"- **{name}** ({joint.kind}): {joint.made_of}. Force: {forces}")
+    return lines
+
+
 def _pull_lines(result: FemResult) -> list[str]:
     """How hard each support that isn't push-only pulls on the part."""
     if not any(result.pulls.values()):
@@ -99,8 +117,9 @@ def _pull(pull: SupportPull) -> str:
     """``"416 N (6.9 times the load, over 48% of its area)"``."""
     if not pull.force_n:
         return "none"
+    glued = "; glued, so it may" if pull.may_pull else ""
     share = "no load to compare with" if pull.load_share is None else f"{digits(pull.load_share, 2)} times the load"
-    return f"{digits(pull.force_n, 3)} N ({share}, over {pull.area_share:.0%} of its area)"
+    return f"{digits(pull.force_n, 3)} N ({share}, over {pull.area_share:.0%} of its area{glued})"
 
 
 def _attempt_lines(result: FemResult) -> list[str]:
@@ -144,6 +163,7 @@ def markdown(result: FemResult) -> str:
     lines += ["", "## Sanity checks", ""]
     lines += [f"- {'ok' if c.ok else '**FAILED**'} {c.name}: {c.detail}" for c in result.checks]
     lines += _attempt_lines(result)
+    lines += _joint_lines(result)
     if result.reactions:
         lines += [
             "",

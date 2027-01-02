@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cadder.assembly.model import IDENTITY, AssemblyModel
-from cadder.handles import compose, invert
-from cadder.part import OMIT_DEFAULT, FemSpec, MaterialPart, PartKind, plain
+from cadder.handles import Handle, compose, invert
+from cadder.part import OMIT_DEFAULT, FemSpec, MaterialPart, PartKind, check_joints, plain
 from cadder.regions import Region
 from cadder.types import Matrix, Vec3
 
@@ -172,6 +172,16 @@ class BondedCheck:
                 raise ValueError(f"bonded check {self.name}: {label} must join two members")
         if any(m.mesh_size_mm is not None and m.mesh_size_mm <= 0 for m in self.members):
             raise ValueError(f"bonded check {self.name}: mesh_size_mm must be > 0")
+        if self.fem.joints:
+            check_joints(f"bonded check {self.name}", self.fem, self.analysis_handles())
+
+    def analysis_handles(self) -> dict[str, tuple[Handle, ...]]:
+        """The members' handles in the check's frame, as ``"<member>/<handle>"``: what its joints name."""
+        return {
+            f"{member.name}/{name}": tuple(handle.transformed(member.placement) for handle in group)
+            for member in self.members
+            for name, group in member.part.analysis_handles().items()
+        }
 
     def member(self, name: str) -> Member:
         """The member called ``name``."""
@@ -211,7 +221,7 @@ class BondedCheck:
             "units": "mm, N, MPa, degrees, mm/s²; displacement and loads in the check's frame",
             "members": [m.to_dict() for m in self.members],
             "bonds": plain(self.bonds),
-            "fem": self.fem.to_dict(),
+            "fem": self.fem.to_dict(self.analysis_handles() if self.fem.joints else {}),
             "source": self.source,
             **({"contacts": plain(self.contacts)} if self.contacts else {}),
         }

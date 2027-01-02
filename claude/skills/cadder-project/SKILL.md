@@ -16,7 +16,7 @@ code and process are cadder's, and the project adds only its own.
   (hand-over checks, design for making, FEM checks, measuring). In a project developed beside cadder they are at
   `../cadder/`; otherwise at <https://github.com/shevron/cadder>.
 - cadder's guide, a section at a time: `cadder help` lists the topics, `cadder help fem` the sections of one, and
-  `cadder help fem supports` prints one. It is the guide of the installed cadder. Part of a name is enough.
+  `cadder help fem joints` prints one. It is the guide of the installed cadder. Part of a name is enough.
 
 ## Where code goes
 
@@ -99,6 +99,10 @@ and missing values you don't have, to the owner.
 
 For a structural part that is new or whose load path changed: define or update its
 `PrintedPart` or `MaterialPart` FEM spec, then ask the **`cadder:fem-analyst`** sub-agent with the part names and what changed.
+Say how the part is held with **joints** from `cadder.joints`, by its handles: `Screwed`, `Resting`, `Pinned` or `Glued`
+(`cadder help fem joints`). Write a `Support` only for what they don't cover: a plain one holds its region as if glued, so a
+screwed foot would look stiffer than it is. Give a screw's preload and friction with their source. A joint that slips
+fails the check: more screws, or something to lie against, not a higher friction.
 Parts glued together over whole faces (`Bond`), or lying on each other and screwed (`Contact`), are
 checked together as a `BondedCheck` (`cadder help fem bonded checks`); the sub-agent takes its name like a part's.
 Several parts: **one sub-agent for all the parts the change touched** (about 6 at most), not one per

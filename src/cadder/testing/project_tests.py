@@ -5,7 +5,7 @@ its code follows the rules no linter checks. Purchased parts and reference geome
 for their handles only.
 
 Each test names what it runs on by its parameter (``part``, ``assembly``, ``check``, ``region``,
-``bonded``, ``bonded_region``);
+``bonded``, ``bonded_region``, ``jointed``);
 :func:`pytest_generate_tests` fills them in from the project's registries, and a test of parts
 names the ones it checks in its name (:data:`PART_TESTS`).
 """
@@ -16,12 +16,14 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
 
 from cadder.assembly import Assembly, AssemblyCheck, BondedCheck
 from cadder.assembly.bonded import covering_checks, joint_labels
 from cadder.bom import bom
 from cadder.cad import union
+from cadder.fem.joints import Surface, member_surfaces, place_joints
 from cadder.layout import pack
 from cadder.part import MaterialPart, Part
 from cadder.project import Project
@@ -83,6 +85,10 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     elif "bonded" in metafunc.fixturenames:
         bonded = project.bonded_checks()
         metafunc.parametrize("bonded", list(bonded.values()), ids=list(bonded))
+    if "jointed" in metafunc.fixturenames:
+        checked: dict[str, MaterialPart | BondedCheck] = {**project.material_parts(), **project.bonded_checks()}
+        names = [name for name, item in checked.items() if item.fem is not None and item.fem.joints]
+        metafunc.parametrize("jointed", [checked[n] for n in names], ids=names)
     if "region" in metafunc.fixturenames:
         params = [
             pytest.param(part, region, id=f"{name}-{label}")
@@ -154,12 +160,25 @@ def test_material_part_is_registered_and_serializes(part: MaterialPart, cadder_p
         assert data["fem_status"] == "missing"  # checked with the parts it is glued to
     else:
         assert data["fem_status"] == "specified", "a structural part needs an FEM spec (or a bonded check)"
-        assert data["fem"]["load_cases"] and data["fem"]["supports"]
+        assert data["fem"]["load_cases"] and (data["fem"]["supports"] or data["fem"].get("joints"))
 
 
 def test_fem_region_touches_the_part(part: MaterialPart, region: Region) -> None:
     """Every load, support and displacement-limit region reaches the part's material."""
     assert shared_volumes(part.analysis_geometry(), [region.solid()])[0] > OVERLAP
+
+
+def test_fem_joints_fit_the_part(jointed: MaterialPart | BondedCheck) -> None:
+    """Each joint of a FEM spec finds its face, its holes and room for its screws' heads, as the check will."""
+    assert jointed.fem is not None
+    solids = _placed(jointed) if isinstance(jointed, BondedCheck) else {jointed.name: jointed.analysis_geometry()}
+    surfaces = member_surfaces({name: _surface(solid) for name, solid in solids.items()})
+    assert place_joints(jointed.fem, jointed.analysis_handles(), surfaces)
+
+
+def _surface(solid: Solid) -> Surface:
+    points, faces = solid.mesh(triangulate=True)
+    return np.asarray(points, dtype=np.float64), np.asarray(faces, dtype=np.int64)
 
 
 def _placed(check: BondedCheck) -> dict[str, Solid]:

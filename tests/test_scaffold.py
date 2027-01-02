@@ -87,7 +87,7 @@ def test_the_example_bracket_rests_on_its_base_and_is_not_glued_to_it(tmp_path: 
     )
     assert check.returncode == 0, check.stdout + check.stderr
     result = json.loads((project / "fem" / "results" / "_quick" / "bracket" / "result.json").read_text())
-    assert result["reactions"]["push"]["screw_head"][2] < 0  # the head presses the foot down
+    assert result["reactions"]["push"]["foot/screw head"][2] < 0  # the head presses the foot down
     assert result["summary"]["pulling_supports"] == []
 
 

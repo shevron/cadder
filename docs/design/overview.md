@@ -34,7 +34,7 @@ checks, stock, drilled boards, FreeCAD assemblies.
 - **cadder never imports a project** (C1). The dependency goes one way, enforced by ruff and
   `tests/test_boundary.py`.
 - **Generated tests.** cadder's pytest plugin adds the checks every project wants (prints are one
-  piece and fit the bed, handles sit on faces, FEM regions touch the part, assemblies build) from the
+  piece and fit the bed, handles sit on faces, FEM joints fit and regions touch the part, assemblies build) from the
   registries, so a project gets them for each new part (`cadder.testing.project_tests`).
 
 ## Layers
@@ -44,7 +44,7 @@ A module uses those above it or beside it, not those below (type hints aside).
 | Layer | Modules |
 |---|---|
 | Geometry | `cadder.cad`, `geometry`, `regions` |
-| Object model | `handles`, `component`, `materials`, `naming`, `part`, `hardware`, `assembly` |
+| Object model | `handles`, `component`, `materials`, `naming`, `joints`, `part`, `hardware`, `assembly` |
 | Derived data | `bom`, `ledger`, `cutlist`, `cutplan`, `layout`, `loads` |
 | Project | `project`, `checks` |
 | Outputs | `render`, `step`, `formats`, `drilling`, `fem`, `freecad`, `diff`, `illustrate`, `docs`, `testing` |
